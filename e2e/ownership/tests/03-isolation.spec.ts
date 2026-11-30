@@ -115,6 +115,9 @@ test('saved PDF: owner gets the stored report, B gets 404, anonymous gets 401', 
   expect(score).not.toBeNull();
   expect(Number(score![1])).toBe(record.body.total_score);
 
+  expect(text).toContain(`Methodology: ${record.body.calculation_provenance.methodology.id}`);
+  expect(text).toContain(`Benchmark country: ${record.body.calculation_provenance.location.benchmark_country}`);
+
   await signInUI(page, userB, SPECIALIST_PASSWORD, '/history');
   const tokenB = (await sessionToken(page))!;
   const bRes = await fetch(pdfUrl, { headers: apiHeaders(tokenB) });

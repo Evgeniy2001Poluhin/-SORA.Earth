@@ -38,5 +38,52 @@ def render_saved_evaluation(row):
         text = "Not recorded" if value is None else str(value)
         pdf.set_x(pdf.l_margin)
         pdf.multi_cell(0, 7, f"{label}: {text}", align="L")
+    pdf.ln(3)
+    pdf.set_font("DejaVu", "B", 14)
+    pdf.set_x(pdf.l_margin)
+    pdf.multi_cell(0, 8, "Calculation provenance", align="L")
+    pdf.set_font("DejaVu", "", 10)
+    provenance = getattr(row, "calculation_provenance", None)
+    if not provenance:
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(
+            0, 7,
+            "Not recorded for this legacy evaluation. Current models and reference data were not used to reconstruct it.",
+            align="L",
+        )
+    else:
+        methodology = provenance.get("methodology") or {}
+        location = provenance.get("location") or {}
+        model = provenance.get("model") or {}
+        model_text = model.get("identity") or model.get("status") or "unknown"
+        provenance_fields = [
+            ("Snapshot schema", provenance.get("schema_version")),
+            ("Methodology", methodology.get("id")),
+            ("Country", location.get("country")),
+            ("Benchmark country", location.get("benchmark_country")),
+            ("Region", location.get("region")),
+            ("Model", model_text),
+        ]
+        for label, value in provenance_fields:
+            pdf.set_x(pdf.l_margin)
+            pdf.multi_cell(0, 6, f"{label}: {'Not recorded' if value is None else value}")
+        pdf.set_font("DejaVu", "B", 11)
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(0, 7, "Stored inputs")
+        pdf.set_font("DejaVu", "", 10)
+        for item in provenance.get("inputs") or []:
+            unit = f" {item.get('unit')}" if item.get("unit") else ""
+            pdf.set_x(pdf.l_margin)
+            pdf.multi_cell(0, 6, f"{item.get('name')}: {item.get('value')}{unit}")
+        pdf.set_font("DejaVu", "B", 11)
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(0, 7, "Values used in the calculation")
+        pdf.set_font("DejaVu", "", 10)
+        for item in provenance.get("calculation_values") or []:
+            unit = f" {item.get('unit')}" if item.get("unit") else ""
+            source = item.get("source") or "source unknown"
+            period = item.get("period") or "period unknown"
+            pdf.set_x(pdf.l_margin)
+            pdf.multi_cell(0, 6, f"{item.get('name')}: {item.get('value')}{unit}; {source}; {period}")
     result = pdf.output(dest="S")
     return result.encode("latin-1") if isinstance(result, str) else bytes(result)

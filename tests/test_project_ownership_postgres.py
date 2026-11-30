@@ -230,7 +230,8 @@ def _save(engine, owner_id):
     return evaluation_store.save_evaluation(
         owner_user_id=owner_id, project=_project(), result=RESULT, recommendation="r",
         region_name="Europe", lat=50.0, lon=10.0, latency_ms=3.0, model_version="unknown",
-        threshold=0.5, session_factory=sessionmaker(bind=engine))
+        threshold=0.5, calculation_provenance={"schema_version": 1},
+        session_factory=sessionmaker(bind=engine))
 
 
 def test_a_save_is_one_commit_holding_both_rows(scratch_db):

@@ -52,7 +52,9 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", db_url)
+# ConfigParser interpolates percent signs; URL-encoded sockets/passwords
+# must survive that layer unchanged before SQLAlchemy parses the URL.
+config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
 target_metadata = Base.metadata
 
 

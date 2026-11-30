@@ -1,0 +1,241 @@
+"""A saved ESG score carries the evidence needed to inspect that exact run."""
+from io import BytesIO
+from types import SimpleNamespace
+import uuid
+
+from fastapi import HTTPException
+from pypdf import PdfReader
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.orm import sessionmaker
+
+from app import database, external_data, project_audit
+from app.database import Base, Evaluation, PredictionLog
+from app.services import evaluation_store
+from tests._auth_tokens import bearer
+from tests.postgres_scratch import _migrate, empty_scratch_database, requires_postgres
+
+
+PROJECT = {
+    "name": "Provenance solar",
+    "budget": 250000,
+    "co2_reduction": 210,
+    "social_impact": 8,
+    "duration_months": 24,
+    "category": "Solar Energy",
+    "region": "Germany",
+}
+
+
+def _save(client, account, monkeypatch, payload=None):
+    monkeypatch.setattr(external_data, "get_country_context", lambda _country: {
+        "country": "Germany",
+        "indicators": {"gdp_per_capita": 56000},
+        "indicator_sources": {"gdp_per_capita": "world_bank"},
+        "indicator_periods": {"gdp_per_capita": "2024"},
+    })
+    response = client.post(
+        "/api/v1/evaluate?save=true",
+        json=payload or PROJECT,
+        headers=bearer(account.username),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["evaluation_id"]
+
+
+def _detail(client, account, evaluation_id):
+    response = client.get(f"/api/v1/history/{evaluation_id}", headers=bearer(account.username))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _pdf_text(response):
+    assert response.status_code == 200, response.text
+    return "\n".join(page.extract_text() for page in PdfReader(BytesIO(response.content)).pages)
+
+
+def test_persistence_and_detail_keep_the_exact_standard_inputs_and_sources(client, make_account, monkeypatch):
+    owner = make_account(prefix="prov-standard")
+    evaluation_id = _save(client, owner, monkeypatch)
+
+    detail = _detail(client, owner, evaluation_id)
+    snapshot = detail["calculation_provenance"]
+    assert snapshot["schema_version"] == 1
+    assert snapshot["methodology"]["id"] == "sora-esg-project-v1"
+    assert snapshot["location"] == {"country": "Germany", "region": "Europe", "benchmark_country": "Germany"}
+    assert {i["name"]: i["value"] for i in snapshot["inputs"]}["budget"] == 250000
+    values = {i["name"]: i for i in snapshot["calculation_values"]}
+    assert values["co2_per_capita"] == {
+        "name": "co2_per_capita", "value": 6.9,
+        "unit": "tCO2e/person/year", "source": "World Bank",
+        "series": "EN.GHG.CO2.PC.CE.AR5", "period": 2024,
+        "retrieved_at": "2026-09-29", "status": "known",
+    }
+    assert snapshot["response_context"]["used_in_score"] is False
+    with database.SessionLocal() as session:
+        stored = session.get(Evaluation, evaluation_id).calculation_provenance
+    assert stored == snapshot
+
+
+def test_evaluate_macro_records_effective_formula_values_and_no_model(client, make_account, monkeypatch):
+    owner = make_account(prefix="prov-macro")
+    evaluation_id = _save(client, owner, monkeypatch, {**PROJECT, "renewable_share": 55})
+
+    snapshot = _detail(client, owner, evaluation_id)["calculation_provenance"]
+    assert snapshot["methodology"]["id"] == "sora-esg-macro-v1"
+    assert snapshot["model"]["status"] == "not_applicable"
+    assert snapshot["model"]["identity"] is None
+    values = {i["name"]: i for i in snapshot["calculation_values"]}
+    assert values["renewable_share"]["value"] == 55
+    assert values["renewable_share"]["source"] == "request"
+    assert values["co2_per_capita"]["value"] == 7.5
+
+
+def test_immutable_detail_and_pdf_do_not_read_changed_benchmarks(client, make_account, monkeypatch):
+    from app import country_benchmarks
+
+    owner = make_account(prefix="prov-immutable")
+    evaluation_id = _save(client, owner, monkeypatch)
+    before = _detail(client, owner, evaluation_id)["calculation_provenance"]
+    monkeypatch.setitem(country_benchmarks.BENCHMARKS["Germany"], "co2_per_capita", 999)
+    monkeypatch.setitem(country_benchmarks.SOURCES["co2_per_capita"], "source", "Changed later")
+
+    after = _detail(client, owner, evaluation_id)["calculation_provenance"]
+    assert after == before
+    pdf = client.get(
+        f"/api/v1/history/{evaluation_id}/report.pdf", headers=bearer(owner.username)
+    )
+    text = _pdf_text(pdf)
+    assert "Methodology: sora-esg-project-v1" in text
+    assert "co2_per_capita: 6.9" in text
+    assert "Changed later" not in text
+    assert "999" not in text
+
+
+def test_legacy_detail_and_pdf_say_provenance_was_not_recorded(client, make_account):
+    owner = make_account(prefix="prov-legacy")
+    with database.SessionLocal() as session:
+        row = Evaluation(
+            name="Legacy", budget=1, owner_user_id=owner.id, data_scope="pilot",
+            calculation_provenance=None,
+        )
+        session.add(row)
+        session.commit()
+        evaluation_id = row.id
+
+    assert _detail(client, owner, evaluation_id)["calculation_provenance"] is None
+    response = client.get(
+        f"/api/v1/history/{evaluation_id}/report.pdf", headers=bearer(owner.username)
+    )
+    assert "Not recorded for this legacy evaluation" in _pdf_text(response)
+
+
+def test_atomic_save_rolls_back_evaluation_and_log_when_snapshot_cannot_serialize(tmp_path):
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'atomic.db'}")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    project = SimpleNamespace(**PROJECT)
+    result = {
+        "total_score": 60, "environment_score": 60, "social_score": 60,
+        "economic_score": 60, "success_probability": 70, "risk_level": "Medium",
+    }
+    snapshot = {"schema_version": 1, "cannot_encode": object()}
+    with pytest.raises((TypeError, sa.exc.StatementError)):
+        evaluation_store.save_evaluation(
+            owner_user_id=uuid.uuid4(), project=project, result=result,
+            recommendation="r", region_name="Europe", lat=50, lon=10,
+            latency_ms=1, model_version="unknown", threshold=0.5,
+            calculation_provenance=snapshot, session_factory=Session,
+        )
+    with Session() as session:
+        assert session.query(Evaluation).count() == 0
+        assert session.query(PredictionLog).count() == 0
+    engine.dispose()
+
+
+def test_ownership_and_mandatory_admin_audit_do_not_leak_provenance(client, make_account, monkeypatch):
+    owner = make_account(prefix="prov-owner")
+    stranger = make_account(prefix="prov-stranger")
+    admin = make_account(prefix="prov-admin", role="admin")
+    evaluation_id = _save(client, owner, monkeypatch)
+    secret = "sora-esg-project-v1"
+
+    for suffix in ("", "/report.pdf"):
+        foreign = client.get(
+            f"/api/v1/history/{evaluation_id}{suffix}", headers=bearer(stranger.username)
+        )
+        assert foreign.status_code == 404
+        assert secret not in foreign.text
+
+    def refuse(_session):
+        raise HTTPException(status_code=503, detail="Audit unavailable")
+
+    monkeypatch.setattr(project_audit, "commit_or_refuse", refuse)
+    for suffix in ("", "/report.pdf"):
+        audited = client.get(
+            f"/api/v1/history/{evaluation_id}{suffix}", headers=bearer(admin.username)
+        )
+        assert audited.status_code == 503
+        assert secret not in audited.text
+
+
+@requires_postgres
+def test_migration_preserves_a_populated_legacy_row_and_fresh_database_has_jsonb():
+    with empty_scratch_database() as url:
+        _migrate(url, "ab38fbd20f71")
+        engine = sa.create_engine(url)
+        with engine.begin() as conn:
+            conn.execute(sa.text(
+                "INSERT INTO evaluations (id, name, budget, data_scope) "
+                "VALUES (901, 'before provenance', 1, 'public')"
+            ))
+        engine.dispose()
+        _migrate(url, "head")
+        engine = sa.create_engine(url)
+        try:
+            with engine.connect() as conn:
+                row = conn.execute(sa.text(
+                    "SELECT name, calculation_provenance FROM evaluations WHERE id = 901"
+                )).one()
+            column = next(c for c in sa.inspect(engine).get_columns("evaluations")
+                          if c["name"] == "calculation_provenance")
+            assert tuple(row) == ("before provenance", None)
+            assert str(column["type"]) == "JSONB"
+            assert column["nullable"] is True
+        finally:
+            engine.dispose()
+
+
+@pytest.mark.parametrize("supplied,expected_source", [
+    ({}, "SORA.Earth methodology default"),
+    ({"co2_per_capita": 0}, "SORA.Earth methodology default"),
+    ({"co2_per_capita": 3.2}, "request"),
+])
+def test_macro_provenance_distinguishes_defaults_from_supplied_values(supplied, expected_source):
+    from app.api.evaluate import _macro_esg_from_payload
+    context = []
+    _macro_esg_from_payload(supplied, calculation_context_out=context)
+    values = {item["name"]: item for item in context[0]["calculation_values"]}
+    assert values["co2_per_capita"]["source"] == expected_source
+    assert values["co2_per_capita"]["value"] == (3.2 if supplied.get("co2_per_capita") else 7.5)
+
+
+def test_saved_macro_keeps_the_requested_zero_separate_from_effective_default(client, make_account, monkeypatch):
+    owner = make_account(prefix="prov-macro-zero")
+    evaluation_id = _save(client, owner, monkeypatch, {**PROJECT, "co2_per_capita": 0})
+    snapshot = _detail(client, owner, evaluation_id)["calculation_provenance"]
+    inputs = {item["name"]: item for item in snapshot["inputs"]}
+    effective = {item["name"]: item for item in snapshot["calculation_values"]}
+    assert inputs["co2_per_capita"]["value"] == 0
+    assert effective["co2_per_capita"]["value"] == 7.5
+    assert effective["co2_per_capita"]["source"] == "SORA.Earth methodology default"
+
+
+def test_duration_adjustment_and_benchmark_location_are_part_of_saved_evidence(client, make_account, monkeypatch):
+    owner = make_account(prefix="prov-duration")
+    evaluation_id = _save(client, owner, monkeypatch, {**PROJECT, "duration_months": 60})
+    snapshot = _detail(client, owner, evaluation_id)["calculation_provenance"]
+    assert snapshot["location"]["benchmark_country"] == "Germany"
+    values = {item["name"]: item for item in snapshot["calculation_values"]}
+    assert values["duration_factor"]["value"] == 0.9
+    assert values["duration_factor"]["source"] == "SORA.Earth methodology"

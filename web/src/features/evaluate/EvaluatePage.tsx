@@ -483,6 +483,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs }: {
         As stored when it was saved; not recalculated. The record keeps the region, not the country,
         so a new calculation needs a country chosen.
       </p>
+      <SavedProvenance provenance={it.calculation_provenance}/>
       <button type="button" className="ev-btn" disabled={pdfPending} onClick={downloadSavedPdf}>
         {pdfPending ? "Preparing report…" : "Download saved PDF"}
       </button>
@@ -499,6 +500,49 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs }: {
         <button type="button" className="ev-tab" onClick={onClose}>Close</button>
       </div>
       <div className="card-body">{body}</div>
+    </section>
+  );
+}
+
+function provenanceValue(value: unknown) {
+  if (value === null || value === undefined || value === "") return "Not recorded";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function SavedProvenance({provenance}:{provenance:HistoryItem["calculation_provenance"]}) {
+  if (!provenance) return (
+    <section className="ev-provenance" aria-label="Calculation provenance">
+      <h4>Calculation provenance</h4>
+      <p>Not recorded for this legacy evaluation. Current models and reference data were not used to reconstruct it.</p>
+    </section>
+  );
+  const model = provenance.model.identity ?? provenance.model.status;
+  return (
+    <section className="ev-provenance" aria-label="Calculation provenance">
+      <h4>Calculation provenance</h4>
+      <dl>
+        <div><dt>Methodology</dt><dd>{provenance.methodology.id}</dd></div>
+        <div><dt>Snapshot schema</dt><dd>{provenance.schema_version}</dd></div>
+        <div><dt>Country</dt><dd>{provenanceValue(provenance.location.country)}</dd></div>
+        <div><dt>Benchmark country</dt><dd>{provenanceValue(provenance.location.benchmark_country)}</dd></div>
+        <div><dt>Region</dt><dd>{provenanceValue(provenance.location.region)}</dd></div>
+        <div><dt>Model</dt><dd>{provenanceValue(model)}</dd></div>
+      </dl>
+      <h5>Stored inputs</h5>
+      <ul>
+        {provenance.inputs.map((item) => <li key={item.name}>
+          <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
+        </li>)}
+      </ul>
+      <h5>Values used in the calculation</h5>
+      <ul>
+        {provenance.calculation_values.map((item) => <li key={item.name}>
+          <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
+          {`; ${item.source ?? "source unknown"}; ${item.period ?? "period unknown"}`}
+        </li>)}
+      </ul>
+      {provenance.response_context && <p>Additional response context was stored separately and was not used in the score.</p>}
     </section>
   );
 }

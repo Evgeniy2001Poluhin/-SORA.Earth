@@ -43,6 +43,12 @@ class Evaluation(Base):
     lon = Column(Float, default=10.0)
     created_at = Column(DateTime, default=datetime.utcnow)
     saved_at_utc = Column(DateTime(timezone=True), nullable=True)
+    # Immutable, versioned evidence for the calculation that produced this
+    # row. Null means the row predates provenance capture; it must never be
+    # reconstructed from today's models or reference data.
+    calculation_provenance = Column(
+        sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=True
+    )
 
     # Ownership: see the note after PredictionLog.
     owner_user_id = Column(

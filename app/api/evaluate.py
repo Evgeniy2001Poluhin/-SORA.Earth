@@ -51,7 +51,7 @@ def _clamp(x, lo=0.0, hi=100.0):
     return max(lo, min(hi, float(x)))
 
 
-def _macro_esg_from_payload(payload: dict):
+def _macro_esg_from_payload(payload: dict, calculation_context_out=None):
     co2 = float(payload.get("co2_per_capita", 7.5) or 7.5)
     renewable = float(payload.get("renewable_share", 35.0) or 35.0)
     gdp = float(payload.get("gdp_per_capita", 20000) or 20000)
@@ -60,6 +60,39 @@ def _macro_esg_from_payload(payload: dict):
     energy_intensity = float(payload.get("energy_intensity", 3.0) or 3.0)
     political = float(payload.get("political_stability", 0.5) or 0.5)
     rule = float(payload.get("rule_of_law", 1.0) or 1.0)
+
+    if calculation_context_out is not None:
+        units = {
+            "co2_per_capita": "tCO2e/person/year", "renewable_share": "%",
+            "gdp_per_capita": "current USD/person", "forest_area": "%",
+            "industrial_share": "%", "energy_intensity": "index",
+            "political_stability": "estimate", "rule_of_law": "estimate",
+        }
+        effective = {
+            "co2_per_capita": co2, "renewable_share": renewable,
+            "gdp_per_capita": gdp, "forest_area": forest,
+            "industrial_share": industrial, "energy_intensity": energy_intensity,
+            "political_stability": political, "rule_of_law": rule,
+        }
+        calculation_context_out.append({
+            "methodology_id": "sora-esg-macro-v1",
+            "calculation_kind": "macro_formula",
+            "weights": {"environment": 0.4, "social": 0.3, "economic": 0.3},
+            # Preserve requested values separately: the existing formula uses
+            # defaults for missing/null/zero values. Recording a zero as the
+            # effective value would misdescribe the score that actually ran.
+            "inputs": [
+                {"name": name, "value": payload[name], "unit": units[name]}
+                for name in effective if name in payload
+            ],
+            "calculation_values": [
+                {"name": name, "value": value, "unit": units[name],
+                 "source": "request" if payload.get(name) else "SORA.Earth methodology default",
+                 "series": None, "period": None,
+                 "retrieved_at": None, "status": "known"}
+                for name, value in effective.items()
+            ],
+        })
 
     env = (
         35
@@ -195,13 +228,15 @@ async def evaluate_project(
         "political_stability", "rule_of_law"
     }
 
+    calculation_context = []
     if any(k in payload and payload.get(k) is not None for k in macro_keys):
-        result = _macro_esg_from_payload(payload)
+        result = _macro_esg_from_payload(payload, calculation_context_out=calculation_context)
         # No model computed this probability: it is a formula over the payload.
         model_version = "formula:macro"
     else:
         provenance = []
-        result = calculate_esg(project, region_name, provenance_out=provenance)
+        result = calculate_esg(project, region_name, provenance_out=provenance,
+                               calculation_context_out=calculation_context)
         model_version = provenance[0] if provenance else "unknown"
 
     latency_ms = round((time.perf_counter() - start) * 1000, 2)
@@ -224,6 +259,14 @@ async def evaluate_project(
         # used to be `app.main.log_prediction`, a separate commit that
         # swallowed its own failure.
         from app.main import best_threshold
+        from app.services.evaluation_provenance import build_snapshot
+        snapshot = build_snapshot(
+            project=project,
+            region_name=region_name,
+            model_identity=model_version,
+            calculation=calculation_context[0],
+            response_context=result.get("external_context"),
+        )
         try:
             evaluation_id = save_evaluation(
                 owner_user_id=uuid.UUID(caller.user_id),
@@ -237,6 +280,7 @@ async def evaluate_project(
                 latency_ms=latency_ms,
                 model_version=model_version,
                 threshold=best_threshold,
+                calculation_provenance=snapshot,
             )
         except SQLAlchemyError as exc:
             logger.error("evaluation could not be saved: %s", type(exc).__name__)
@@ -277,9 +321,13 @@ def _saved_at_utc(row):
     return value.astimezone(timezone.utc)
 
 
-def _evaluation_view(row, *, service: bool) -> EvaluationView:
+def _evaluation_view(row, *, service: bool, include_provenance: bool = True) -> EvaluationView:
     """A row as the API shows it. Ownership only on the administrator's view."""
     fields = {f: getattr(row, f) for f in _EVALUATION_FIELDS}
+    if not include_provenance:
+        # History pages stay small. Opening one item fetches its immutable
+        # provenance through the audited detail route.
+        fields.pop("calculation_provenance", None)
     fields["saved_at_utc"] = _saved_at_utc(row)
     if service:
         fields["owner_user_id"] = str(row.owner_user_id) if row.owner_user_id else None
@@ -347,7 +395,7 @@ def get_history(
             q = q.filter(Evaluation.total_score <= max_score)
         total = q.count()
         rows = _newest_first(q).offset(offset).limit(limit).all()
-        items = [_evaluation_view(r, service=service) for r in rows]
+        items = [_evaluation_view(r, service=service, include_provenance=False) for r in rows]
         if service:
             project_audit.record(
                 db, actor=actor, request=request, action="list", status_code=200,

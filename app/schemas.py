@@ -994,6 +994,10 @@ class EvaluationView(BaseModel):
     saved_at_utc: Optional[datetime] = Field(
         default=None, description="Confirmed UTC save time. Null for records without a known timezone."
     )
+    calculation_provenance: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Versioned snapshot of the inputs, methodology, source values and model identity used for this saved calculation. Null for legacy rows.",
+    )
     owner_user_id: Optional[str] = None
     data_scope: Optional[str] = None
 

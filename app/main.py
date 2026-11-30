@@ -710,26 +710,76 @@ def _esg_components(budget, co2_reduction, social_impact, cb, rf):
     return (score_env, score_soc, score_eco)
 
 
-def calculate_esg(project, region_name: str = "Europe", provenance_out=None):
+def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
+                  calculation_context_out=None):
     """ESG score and the champion's success probability.
 
     `provenance_out`, when a list, receives the identity of the model that
     computed `success_probability`, taken together with the model itself before
     the prediction -- not re-read afterwards, when a reload may have replaced it.
     """
-    rf = REGIONAL_FACTORS.get(region_name, REGIONAL_FACTORS["Europe"])
+    rf = dict(REGIONAL_FACTORS.get(region_name, REGIONAL_FACTORS["Europe"]))
     try:
-        from app.country_benchmarks import BENCHMARKS, GLOBAL_AVG
+        from app.country_benchmarks import BENCHMARKS, GLOBAL_AVG, RETRIEVED, SOURCES
         country_key = getattr(project, "region", None) or "Global Average"
-        cb = BENCHMARKS.get(country_key, GLOBAL_AVG) if BENCHMARKS else GLOBAL_AVG
+        cb = dict(BENCHMARKS.get(country_key, GLOBAL_AVG) if BENCHMARKS else GLOBAL_AVG)
     except Exception:
+        BENCHMARKS = {}
+        country_key = "Global Average"
         cb = {"co2_per_capita": 4.7, "renewable_share": 28.3, "hdi": 0.739, "gdp_per_capita": 20000}
+        RETRIEVED = None
+        SOURCES = {}
+
+    duration_factor = 0.9 if project.duration_months > 48 else (0.95 if project.duration_months > 36 else 1.0)
+
+    if calculation_context_out is not None:
+        units = {
+            "co2_per_capita": "tCO2e/person/year",
+            "renewable_share": "% electricity output",
+            "hdi": "index 0-1",
+            "gdp_per_capita": "current USD/person",
+        }
+        values = []
+        for indicator in ("co2_per_capita", "renewable_share", "hdi", "gdp_per_capita"):
+            source = SOURCES.get(indicator, {})
+            values.append({
+                "name": indicator,
+                "value": cb.get(indicator),
+                "unit": units[indicator],
+                "source": source.get("source"),
+                "series": source.get("series"),
+                "period": source.get("year") or source.get("years"),
+                "retrieved_at": RETRIEVED,
+                "status": "known" if source.get("source") else "unknown",
+            })
+        values.append({
+            "name": "regional_factors",
+            "value": dict(rf),
+            "unit": None,
+            "source": "SORA.Earth methodology",
+            "series": None,
+            "period": None,
+            "retrieved_at": None,
+            "status": "known",
+        })
+        values.append({
+            "name": "duration_factor", "value": duration_factor,
+            "unit": "multiplier", "source": "SORA.Earth methodology",
+            "series": None, "period": None, "retrieved_at": None,
+            "status": "known",
+        })
+        calculation_context_out.append({
+            "methodology_id": "sora-esg-project-v1",
+            "calculation_kind": "project_formula_with_experimental_model",
+            "weights": {"environment": 0.4, "social": 0.3, "economic": 0.3},
+            "calculation_values": values,
+            "benchmark_country": country_key if country_key in BENCHMARKS else "Global Average",
+        })
 
     score_env, score_soc, score_eco = _esg_components(
         project.budget, project.co2_reduction, project.social_impact, cb, rf
     )
 
-    duration_factor = 0.9 if project.duration_months > 48 else (0.95 if project.duration_months > 36 else 1.0)
     total = round((score_env * 0.4 + score_soc * 0.3 + score_eco * 0.3) * duration_factor * 100, 2)
     total = min(total, 100.0)
     features_scaled = make_features(project)

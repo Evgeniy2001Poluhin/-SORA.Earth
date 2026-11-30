@@ -37,6 +37,24 @@ const ROW = {
   region: "Europe", lat: 50, lon: 10, created_at: "2026-10-20T08:00:00Z",
 };
 const NULL_ROW = Object.fromEntries(Object.keys(ROW).map((k) => [k, k === "id" ? 7 : null]));
+const PROVENANCE = {
+  schema_version: 1,
+  methodology: {
+    id: "sora-esg-project-v1",
+    calculation_kind: "project_formula_with_experimental_model",
+    weights: { environment: 0.4, social: 0.3, economic: 0.3 },
+  },
+  location: { country: "Germany", region: "Europe" },
+  inputs: [
+    { name: "budget", value: 250000, unit: "USD" },
+    { name: "duration_months", value: 30, unit: "months" },
+  ],
+  calculation_values: [
+    { name: "co2_per_capita", value: 6.9, unit: "tCO2e/person/year", source: "World Bank", period: 2024 },
+  ],
+  model: { status: "confirmed", identity: "seed:20261114", role: "experimental success probability" },
+  response_context: { used_in_score: false as const, values: { indicators: { gdp_per_capita: 56000 } } },
+};
 
 const renderAt = (path: string) =>
   renderWithQuery(<MemoryRouter initialEntries={[path]}><EvaluatePage /></MemoryRouter>);
@@ -93,6 +111,27 @@ describe("the record as stored", () => {
 
     expect(await within(card()).findByText("Unnamed evaluation")).toBeInTheDocument();
     expect(within(card()).getByRole("button", { name: "Inputs incomplete: cannot reuse" })).toBeDisabled();
+  });
+
+  it("shows the stored calculation provenance without recomputing it", async () => {
+    routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: PROVENANCE })]], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+
+    const provenance = await screen.findByRole("region", { name: "Calculation provenance" });
+    expect(provenance).toHaveTextContent("sora-esg-project-v1");
+    expect(provenance).toHaveTextContent("seed:20261114");
+    expect(provenance).toHaveTextContent("budget: 250000 USD");
+    expect(provenance).toHaveTextContent("co2_per_capita: 6.9 tCO2e/person/year; World Bank; 2024");
+    expect(provenance).toHaveTextContent("was not used in the score");
+  });
+
+  it("labels missing provenance as legacy instead of using current settings", async () => {
+    routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: null })]], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+
+    const provenance = await screen.findByRole("region", { name: "Calculation provenance" });
+    expect(provenance).toHaveTextContent("Not recorded for this legacy evaluation");
+    expect(provenance).toHaveTextContent("were not used to reconstruct it");
   });
 
   it("reuses the inputs, but not the region as the country", async () => {

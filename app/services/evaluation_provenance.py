@@ -1,0 +1,80 @@
+"""Versioned, user-facing provenance for a saved ESG evaluation.
+
+The snapshot is assembled from values already captured by the calculation.
+It must never look up a benchmark or a model again: doing that at save or read
+time would describe the current system rather than the calculation that ran.
+"""
+from copy import deepcopy
+
+
+SCHEMA_VERSION = 1
+
+PROJECT_INPUT_UNITS = {
+    "budget": "USD",
+    "co2_reduction": "tCO2e/year",
+    "social_impact": "score 0-10",
+    "duration_months": "months",
+    "category": None,
+    "country": None,
+}
+
+
+def _input(name, value):
+    return {"name": name, "value": value, "unit": PROJECT_INPUT_UNITS[name]}
+
+
+def build_snapshot(*, project, region_name, model_identity, calculation, response_context=None):
+    """Return JSON-safe provenance without consulting mutable global state."""
+    model_identity = str(model_identity or "unknown")
+    if calculation["calculation_kind"] == "macro_formula":
+        model = {
+            "status": "not_applicable",
+            "identity": None,
+            "role": "success_probability is produced by the macro formula",
+        }
+    elif model_identity == "unknown":
+        model = {
+            "status": "unknown",
+            "identity": None,
+            "role": "experimental success probability",
+        }
+    else:
+        model = {
+            "status": "confirmed",
+            "identity": model_identity,
+            "role": "experimental success probability",
+        }
+
+    snapshot = {
+        "schema_version": SCHEMA_VERSION,
+        "methodology": {
+            "id": calculation["methodology_id"],
+            "calculation_kind": calculation["calculation_kind"],
+            "weights": deepcopy(calculation["weights"]),
+        },
+        "location": {
+            "country": getattr(project, "region", None),
+            "region": region_name,
+            "benchmark_country": calculation.get("benchmark_country"),
+        },
+        "inputs": [
+            _input("budget", project.budget),
+            _input("co2_reduction", project.co2_reduction),
+            _input("social_impact", project.social_impact),
+            _input("duration_months", project.duration_months),
+            _input("category", getattr(project, "category", None)),
+            _input("country", getattr(project, "region", None)),
+        ],
+        "calculation_values": deepcopy(calculation["calculation_values"]),
+        "model": model,
+    }
+    snapshot["inputs"].extend(deepcopy(calculation.get("inputs", [])))
+    if response_context is not None:
+        # This data was returned beside the score but did not enter the score.
+        # Keeping the distinction explicit prevents a specialist from treating
+        # a live API value as evidence for a formula that used a static value.
+        snapshot["response_context"] = {
+            "used_in_score": False,
+            "values": deepcopy(response_context),
+        }
+    return snapshot

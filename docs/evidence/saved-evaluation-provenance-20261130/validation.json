@@ -1,0 +1,46 @@
+{
+  "base_commit": "20bdea1f1eef62c5555b74e236b18c742571c169",
+  "verified_at": "2026-12-01",
+  "backend": {
+    "tests": 192,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "ui": {
+    "passed": 11,
+    "build": "passed; Node22; real API build, mocks off"
+  },
+  "browser": {
+    "expected": 2,
+    "unexpected": 0,
+    "skipped": 0,
+    "flaky": 0
+  },
+  "database": "disposable PostgreSQL14, Unix socket only; populated and fresh migration tests included",
+  "new_migration": "c6e4a91d2b70",
+  "bound_source_sha256": {
+    "alembic/env.py": "73dd2fdc44e911e4926c4b143b43e873559acc1a19242019639917228a622096",
+    "alembic/versions/c6e4a91d2b70_add_saved_evaluation_provenance.py": "f2aa33aad30f1cf3000d3b0a6940a560aa315969029fb253d58ccbe9aa8c571c",
+    "app/api/evaluate.py": "183fc67845348821eeba81ba0eb9ad99485b5573a11e230b9fe0b6ae924d5bf2",
+    "app/database.py": "7b20f3abd5613c9fb7ec1ba3b39133d2fb34a2f95844aee9524a8ddb4c554ed8",
+    "app/main.py": "7f9f855db9a7567163b4a3189b6a11baeb33bcaaba69ed3aa7e2d279cec03a76",
+    "app/schemas.py": "8f1445cd512b219c97dd81359ee42e4c3c6ff515c647e2f38a97835ea9d31e2b",
+    "app/services/evaluation_report.py": "347827a87d7f2e8a8da5e75b8c5f77260cf5b0402132dc415e3c9ef82183f99e",
+    "app/services/evaluation_store.py": "5b6a569c9ab7710e65639e6a722220c1c4657e1a3c3adffd2bf1c8b4e0769b28",
+    "app/services/evaluation_provenance.py": "00586d9b3954c91045677ece3569b4eef3ce62527624c296ef0f9c01e8f7ce50",
+    "e2e/ownership/tests/02-specialist-a-saves.spec.ts": "7874de0981d0d60dd62dfcc7be3ec78036bdb67df9ea75c2d86f13242dd4e3ee",
+    "e2e/ownership/tests/03-isolation.spec.ts": "393ee58d58229a973490f96b34903fd736389243a946a0f371a3c0470515c08c",
+    "tests/test_project_ownership_postgres.py": "e033165c6f4ce368a54bbee0b37adcd57efbbdda81f3e0745e7ec50fc54a957f",
+    "tests/test_saved_evaluation_provenance.py": "25e48876478fc39ab2c348db1af4a3012fa2450ce0eacc51b36f9914d48cea6c",
+    "web/src/api/endpoints/history.ts": "0e173605801b92568aac99bc166e01b9c5c8420aedcae8228953988a2c8c28b1",
+    "web/src/features/evaluate/EvaluatePage.snapshot.test.tsx": "8aac49e25e39967e8e870aaf921ed32ecd297d6e419c0f77371564cf063fb120",
+    "web/src/features/evaluate/EvaluatePage.tsx": "504c7f1e2a50ffdd59d1f95b1d7f25749f43516fdb750f26fd17189493b7dab1"
+  },
+  "scope_limits": [
+    "Local validation, not a production deployment",
+    "Browser app startup tasks disabled; no forecast training or external data refresh",
+    "Saved experimental probability remains unvalidated",
+    "Variants/parent links and real participant pilot not included"
+  ]
+}

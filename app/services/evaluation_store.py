@@ -57,7 +57,7 @@ def prediction_log_row(*, endpoint, project, result, latency_ms, model_version,
 
 
 def evaluation_row(*, project, result, recommendation, region_name, lat, lon,
-                   owner_user_id, data_scope):
+                   owner_user_id, data_scope, calculation_provenance):
     saved_at = datetime.now(timezone.utc)
     return Evaluation(
         name=project.name,
@@ -74,6 +74,7 @@ def evaluation_row(*, project, result, recommendation, region_name, lat, lon,
         risk_level=result["risk_level"],
         created_at=saved_at.astimezone().replace(tzinfo=None),
         saved_at_utc=saved_at,
+        calculation_provenance=calculation_provenance,
         region=region_name,
         lat=lat,
         lon=lon,
@@ -84,6 +85,7 @@ def evaluation_row(*, project, result, recommendation, region_name, lat, lon,
 
 def save_evaluation(*, owner_user_id: uuid.UUID, project, result, recommendation,
                     region_name, lat, lon, latency_ms, model_version, threshold,
+                    calculation_provenance,
                     session_factory=None) -> int:
     """Write both rows in one transaction and return the evaluation's id.
 
@@ -95,6 +97,8 @@ def save_evaluation(*, owner_user_id: uuid.UUID, project, result, recommendation
         # The CHECK would refuse it too; this says why before the database has
         # to.
         raise ValueError("a saved evaluation needs an owner")
+    if not isinstance(calculation_provenance, dict) or calculation_provenance.get("schema_version") != 1:
+        raise ValueError("a saved evaluation needs versioned calculation provenance")
     # Looked up per call rather than bound at import, so the session factory
     # in force is the one the application is using now.
     factory = session_factory or database.SessionLocal
@@ -103,7 +107,8 @@ def save_evaluation(*, owner_user_id: uuid.UUID, project, result, recommendation
             evaluation = evaluation_row(
                 project=project, result=result, recommendation=recommendation,
                 region_name=region_name, lat=lat, lon=lon,
-                owner_user_id=owner_user_id, data_scope=PILOT)
+                owner_user_id=owner_user_id, data_scope=PILOT,
+                calculation_provenance=calculation_provenance)
             log_row = prediction_log_row(
                 endpoint="evaluate", project=project, result=result,
                 latency_ms=latency_ms, model_version=model_version,
