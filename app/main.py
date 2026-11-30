@@ -733,8 +733,9 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
     duration_factor = 0.9 if project.duration_months > 48 else (0.95 if project.duration_months > 36 else 1.0)
 
     if calculation_context_out is not None:
+        from app.services.evaluation_provenance import CO2_PER_PERSON_YEAR_UNIT
         units = {
-            "co2_per_capita": "tCO2e/person/year",
+            "co2_per_capita": CO2_PER_PERSON_YEAR_UNIT,
             "renewable_share": "% electricity output",
             "hdi": "index 0-1",
             "gdp_per_capita": "current USD/person",

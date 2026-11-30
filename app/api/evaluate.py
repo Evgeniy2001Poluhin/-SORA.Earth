@@ -62,8 +62,9 @@ def _macro_esg_from_payload(payload: dict, calculation_context_out=None):
     rule = float(payload.get("rule_of_law", 1.0) or 1.0)
 
     if calculation_context_out is not None:
+        from app.services.evaluation_provenance import CO2_PER_PERSON_YEAR_UNIT
         units = {
-            "co2_per_capita": "tCO2e/person/year", "renewable_share": "%",
+            "co2_per_capita": CO2_PER_PERSON_YEAR_UNIT, "renewable_share": "%",
             "gdp_per_capita": "current USD/person", "forest_area": "%",
             "industrial_share": "%", "energy_intensity": "index",
             "political_stability": "estimate", "rule_of_law": "estimate",

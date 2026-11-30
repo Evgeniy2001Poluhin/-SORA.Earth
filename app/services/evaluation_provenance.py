@@ -8,6 +8,7 @@ from copy import deepcopy
 
 
 SCHEMA_VERSION = 1
+CO2_PER_PERSON_YEAR_UNIT = "tCO2e/person/year"
 
 PROJECT_INPUT_UNITS = {
     "budget": "USD",
