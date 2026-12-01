@@ -331,7 +331,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install -r requirements.txt
-          pip install pytest pytest-timeout
+          pip install pytest pytest-timeout pypdf==5.1.0
 
       # The removed GAP-001 bootstrap script used to bring the schema up as a
       # side effect of its round-trip. The persistence tests need the tables to
@@ -517,6 +517,35 @@ jobs:
           DATABASE_URL: "postgresql://sora:sora2026@localhost:5432/sora_earth"
           TEST_DATABASE_URL: "postgresql://sora:sora2026@localhost:5432/sora_earth"
           REDIS_URL: ""
+
+      # These cases require PostgreSQL and are skipped in the SQLite backend
+      # job. Name them explicitly here; no model artifacts or startup jobs are
+      # needed to verify the persisted schema, snapshots and source relation.
+      - name: Saved evaluation provenance and variants against PostgreSQL
+        run: |
+          python -m pytest \
+            tests/test_saved_evaluation_provenance.py::test_migration_preserves_a_populated_legacy_row_and_fresh_database_has_jsonb \
+            tests/test_saved_evaluation_variants.py::test_variant_migration_keeps_legacy_values_and_adds_nullable_foreign_key \
+            tests/test_saved_evaluation_variants.py::test_postgres_source_delete_keeps_the_variant_and_historical_marker \
+            tests/test_saved_evaluation_variants.py::test_postgres_source_delete_cannot_race_a_variant_commit \
+            tests/test_saved_evaluation_variants.py::test_variant_downgrade_round_trip_preserves_populated_rows_and_historical_links \
+            -v --tb=short --timeout=300 \
+            --junitxml="$RUNNER_TEMP/saved-evaluations-postgres.xml"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          cases = list(ET.parse(Path(os.environ["RUNNER_TEMP"]) / "saved-evaluations-postgres.xml").iter("testcase"))
+          assert len(cases) == 5, f"Expected 5 PostgreSQL cases, got {len(cases)}"
+          assert all(case.find(kind) is None for case in cases for kind in ("failure", "error", "skipped"))
+          print("5 saved-evaluation PostgreSQL cases passed; 0 skipped")
+          PY
+        env:
+          DATABASE_URL: "postgresql://sora:sora2026@localhost:5432/sora_earth"
+          TEST_DATABASE_URL: "postgresql://sora:sora2026@localhost:5432/sora_earth"
+          REDIS_URL: ""
+          SORA_OFFLINE: "1"
+          RUN_SCHEDULER: "false"
 
       # The migration e8f9a1b2c3d4 appends stale_since and stale_reason to the
       # regional_esg_snapshot view. This test verifies that after upgrade head,
