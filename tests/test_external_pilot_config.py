@@ -57,3 +57,12 @@ def test_image_context_excludes_runtime_secrets_and_model_mount():
 
 def test_tmpfs_options_are_one_mount_not_two_yaml_items():
     assert CONFIG['services']['backend']['tmpfs'] == ['/tmp:mode=1777,size=64m']
+
+
+def test_redis_is_valid_isolated_and_backend_restart_is_bounded():
+    backend = CONFIG['services']['backend']
+    assert backend['environment']['REDIS_URL'] == 'redis://pilot-redis:6379/0'
+    assert backend['restart'] == 'on-failure:3'
+    redis = CONFIG['services']['pilot-redis']
+    assert redis['networks'] == ['pilot'] and not redis.get('ports')
+    assert redis['command'] == ['redis-server', '--save', '', '--appendonly', 'no']

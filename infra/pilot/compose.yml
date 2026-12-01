@@ -38,13 +38,25 @@ services:
     networks: [pilot]
     mem_limit: 768m
     cpus: 0.5
+  pilot-redis:
+    image: sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    restart: unless-stopped
+    command: [redis-server, --save, '', --appendonly, 'no']
+    networks: [pilot]
+    mem_limit: 96m
+    cpus: 0.25
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 20
   backend:
     image: ${PILOT_IMAGE:?}
-    restart: unless-stopped
+    restart: on-failure:3
     command: [python3, -m, uvicorn, 'app.main:app', --host, 0.0.0.0, --port, '8000', --lifespan, 'off', --workers, '1']
     environment:
       DATABASE_URL: postgresql+psycopg://pilot:${PILOT_PG_PASSWORD:?}@pilot-pg:5432/sora_pilot
-      REDIS_URL: ''
+      REDIS_URL: redis://pilot-redis:6379/0
       SORA_ENV: production
       SORA_OFFLINE: '1'
       RUN_SCHEDULER: 'false'
@@ -66,6 +78,7 @@ services:
     pids_limit: 256
     depends_on:
       pilot-pg: {condition: service_healthy}
+      pilot-redis: {condition: service_healthy}
   gateway:
     image: ${PILOT_NGINX_IMAGE:?}
     restart: unless-stopped
