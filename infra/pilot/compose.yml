@@ -1,0 +1,100 @@
+name: sora-pilot-20261201
+services:
+  pilot-pg:
+    image: ${PILOT_PG_IMAGE:?}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pilot
+      POSTGRES_DB: sora_pilot
+      POSTGRES_PASSWORD: ${PILOT_PG_PASSWORD:?}
+    volumes: [pilot_pgdata:/var/lib/postgresql/data]
+    networks: [pilot]
+    mem_limit: 256m
+    cpus: 0.5
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U pilot -d sora_pilot']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  migrate:
+    profiles: [setup]
+    image: ${PILOT_IMAGE:?}
+    entrypoint: [alembic, upgrade, head]
+    environment:
+      DATABASE_URL: postgresql+psycopg://pilot:${PILOT_PG_PASSWORD:?}@pilot-pg:5432/sora_pilot
+    networks: [pilot]
+    mem_limit: 768m
+    cpus: 0.5
+  provision:
+    profiles: [setup]
+    image: ${PILOT_IMAGE:?}
+    entrypoint: [python3, /pilot/provision.py]
+    environment:
+      DATABASE_URL: postgresql+psycopg://pilot:${PILOT_PG_PASSWORD:?}@pilot-pg:5432/sora_pilot
+      SORA_ENV: production
+    volumes:
+      - ./provision.py:/pilot/provision.py:ro
+      - ./private/accounts.json:/pilot/accounts.json:ro
+    networks: [pilot]
+    mem_limit: 768m
+    cpus: 0.5
+  pilot-redis:
+    image: sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    restart: unless-stopped
+    command: [redis-server, --save, '', --appendonly, 'no']
+    networks: [pilot]
+    mem_limit: 96m
+    cpus: 0.25
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  backend:
+    image: ${PILOT_IMAGE:?}
+    restart: on-failure:3
+    command: [python3, -m, uvicorn, 'app.main:app', --host, 0.0.0.0, --port, '8000', --lifespan, 'off', --workers, '1']
+    environment:
+      DATABASE_URL: postgresql+psycopg://pilot:${PILOT_PG_PASSWORD:?}@pilot-pg:5432/sora_pilot
+      REDIS_URL: redis://pilot-redis:6379/0
+      SORA_ENV: production
+      SORA_OFFLINE: '1'
+      RUN_SCHEDULER: 'false'
+      SORA_RUNTIME_DIR: /app/runtime
+      SORA_JWT_SECRET: ${PILOT_JWT_SECRET:?}
+      SORA_ADMIN_TOKEN: ${PILOT_ADMIN_TOKEN:?}
+      ADMIN_API_KEY: ${PILOT_ADMIN_API_KEY:?}
+      POSTGRES_PASSWORD: ${PILOT_PG_PASSWORD:?}
+      MLFLOW_TRACKING_URI: sqlite:////app/runtime/mlflow.db
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    volumes:
+      - ./models:/app/models:ro
+      - pilot_runtime:/app/runtime
+    tmpfs: ['/tmp:mode=1777,size=64m']
+    networks: [pilot]
+    mem_limit: 2300m
+    cpus: 1.0
+    pids_limit: 256
+    depends_on:
+      pilot-pg: {condition: service_healthy}
+      pilot-redis: {condition: service_healthy}
+  gateway:
+    image: ${PILOT_NGINX_IMAGE:?}
+    restart: unless-stopped
+    ports: ['8443:443']
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./private/gate.htpasswd:/etc/nginx/pilot.htpasswd:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    networks: [pilot, edge]
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 64
+    depends_on: [backend]
+networks:
+  pilot: {internal: true}
+  edge: {}
+volumes:
+  pilot_pgdata: {}
+  pilot_runtime: {}

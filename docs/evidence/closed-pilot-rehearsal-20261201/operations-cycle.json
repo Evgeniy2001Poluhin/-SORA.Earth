@@ -1,0 +1,54 @@
+{
+  "scope": "synthetic closed pilot operational cycle",
+  "backend_source": "d124fb9df50b9272bab271e9b46c4f4b7cec4641",
+  "ui_source": "9826f91a606e02b2de68dcca49e170a13d4cc2e4",
+  "pilot_image": "sha256:224d8692177b9a0177d38bc2186af07a0da6aae53f92fb7eb571c0776a823bdc",
+  "proxy_source": "a796240d49dfa1794073d9c4e08f460260746b8c",
+  "tls_hook_source": "cf4627c6c",
+  "targeted_tls_and_config_tests": 20,
+  "targeted_ui_tests": 33,
+  "pilot_and_regular_builds_passed": true,
+  "compiled_pilot_banner_on_regular_banner_off_verified": true,
+  "external_browser_viewports": [
+    320,
+    390,
+    1365
+  ],
+  "existing_token_valid": true,
+  "existing_synthetic_snapshots_unchanged": true,
+  "retained_old_assets": 78,
+  "offsite": {
+    "ciphertext_parts": 4,
+    "decryption_and_hash_match": true,
+    "tamper_refused_before_plaintext": true,
+    "independent_pg16_restore": true,
+    "six_tables_and_sequences_match": true,
+    "next_id_safe": true,
+    "temporary_server_stopped": true,
+    "temporary_plaintext_and_cluster_removed": true,
+    "temporary_prefix_link_removed": true,
+    "system_service_started": false,
+    "scope_limit": "One known synthetic snapshot; no scheduled offsite RPO or complete VPS recovery claim."
+  },
+  "tls": {
+    "hook_sha256": "82b58108df9a55330b9814d469c4189669c8479615413ed1c5a12a13d38c68b6",
+    "independent_deploy_hook_installed": true,
+    "existing_hooks_unchanged": 1,
+    "manual_current_certificate_hook_exit": 0,
+    "pilot_nginx_config_checked_and_reloaded": true,
+    "production_containers_unchanged": 9,
+    "real_certificate_renewal_executed": false,
+    "certbot_timer_status": "active"
+  },
+  "production_containers_unchanged": 9,
+  "new_head_full_ci": "See exact PR-head GitHub checks; this file records scoped and runtime evidence.",
+  "recovery_key_second_physical_copy": {
+    "verified": true,
+    "public_fingerprint_matches": true,
+    "decrypts_known_synthetic_snapshot": true,
+    "existing_usb_files_overwritten": false,
+    "filesystem": "FAT16; Unix permissions not enforced",
+    "safely_ejected": true
+  },
+  "qwen_profile": "Reviewed narrow decryption-vs-restore example; old-log replay corrected overclaim. No weight training or model tools."
+}

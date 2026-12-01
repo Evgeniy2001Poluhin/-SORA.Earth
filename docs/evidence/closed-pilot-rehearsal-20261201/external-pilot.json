@@ -1,0 +1,48 @@
+{
+  "url": "https://sora-earth.online:8443",
+  "application_source": "d124fb9df50b9272bab271e9b46c4f4b7cec4641",
+  "configuration_source": "8d43a04a7fa1cb199cc60170d28e1a1a5e611476",
+  "image": "sha256:da6e157d4d2d9e9065fc69dcbeda4df39b78017301a929789313debbaef03f18",
+  "runtime_config_sha256": {
+    "compose.yml": "f6d7024e7e744cff6153f219153094339b3e5b1380d536f675bb46cbf072e825",
+    "nginx.conf": "486a75aad6023b3ee89b3cf4aadf29375d1b3da1f96cc78f9cb7d8a1e7c68791",
+    "provision.py": "442b7b4c0be0f8b2b70695473631fe635acb8a4c3d6300a14ef11f71a6886cd6",
+    ".dockerignore": "2c6315894e03ee703be2ac1e2093c7b059598a07214a81e23795b56b1c29e2bb"
+  },
+  "local_configuration_tests": 12,
+  "scoped_native_secret_scan": "passed",
+  "external_api_checks": 16,
+  "five_specialists_verified": true,
+  "browser": {
+    "url": "https://sora-earth.online:8443",
+    "tls_certificate_verified": true,
+    "tour": true,
+    "ui_login": true,
+    "history": true,
+    "provenance": true,
+    "variant_link": true,
+    "open_original": true,
+    "owner_pdf_200": true,
+    "foreign_detail_404": true,
+    "foreign_pdf_404": true,
+    "anonymous_pdf_401": true,
+    "model_badge": "model: n/a",
+    "unexpected_server_failures": [],
+    "page_errors": [],
+    "synthetic_only": true
+  },
+  "known_limitation": "MLflow registry intentionally disconnected: /api/v2/model/version503; UI model:n/a. No fabricated version or training.",
+  "initial_browser_run": "Core save/variant/PDF assertions reached, overall failed on initially unclassified registry503; final read-only browser acceptance classified only exact expected503 and passed.",
+  "recovery": {
+    "synthetic_only": true,
+    "six_table_and_sequence_fingerprints_match": true,
+    "corrupt_archive_refused": true,
+    "source_unchanged": true,
+    "temporary_databases_dropped": 2,
+    "offsite_backup_verified": false
+  },
+  "production_containers_unchanged": 9,
+  "mac_preview_stopped": true,
+  "real_participants": 0,
+  "full_ci_evidence": "Application d124fb9: CI46677966278 all11 success; secret46677976879 success. New infrastructure verified separately; no full-CI claim for infrastructure HEAD."
+}
