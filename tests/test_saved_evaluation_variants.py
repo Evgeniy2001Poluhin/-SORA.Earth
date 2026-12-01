@@ -305,3 +305,21 @@ def test_variant_downgrade_round_trip_preserves_populated_rows_and_historical_li
         assert row.owner_user_id == owner.id and row.data_scope == "pilot"
         assert row.source_evaluation_id is None  # upgrade does not invent a lost navigation pointer
         assert row.variant_of_evaluation_id == source
+
+
+def test_variant_pdf_does_not_infer_deleted_source_from_a_missing_navigation_pointer(client, make_account):
+    owner = make_account(prefix="variant-pdf-missing-pointer")
+    source = save(client, owner).json()["evaluation_id"]
+    child = save(client, owner, source=source).json()["evaluation_id"]
+    # This is the data state produced by the separately exercised downgrade:
+    # the original still exists and the historical marker survives, but FK=NULL.
+    with database.SessionLocal() as db:
+        db.get(Evaluation, child).source_evaluation_id = None
+        db.commit()
+    assert detail(client, owner, source)["id"] == source
+    response = client.get(f"/api/v1/history/{child}/report.pdf", headers=bearer(owner.username))
+    assert response.status_code == 200
+    text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(response.content)).pages)
+    assert f"Variant of evaluation: {source}" in text
+    assert "Original link: Unavailable" in text
+    assert "No longer available" not in text

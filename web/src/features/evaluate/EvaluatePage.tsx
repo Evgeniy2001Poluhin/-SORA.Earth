@@ -505,7 +505,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
       {it.variant_of_evaluation_id != null && <p className="ev-save-note">
         Variant of evaluation #{it.variant_of_evaluation_id}. {it.source_evaluation_id != null
           ? <Link to={`/evaluate?snapshot=${it.source_evaluation_id}`}>Open original evaluation</Link>
-          : "Original evaluation is no longer available."}
+          : "Original link is unavailable. The historical source id is retained."}
       </p>}
       <SavedProvenance provenance={it.calculation_provenance}/>
       <button type="button" className="ev-btn" disabled={pdfPending} onClick={downloadSavedPdf}>

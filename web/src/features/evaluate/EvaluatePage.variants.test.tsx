@@ -66,7 +66,7 @@ describe("linked variants",()=>{
  it.each([7,null])("shows the original link only when available: %s",async source=>{
   serve({...ROW,variant_of_evaluation_id:7,source_evaluation_id:source});render();await screen.findByText("Peat restoration");
   if(source) expect(screen.getByRole("link",{name:"Open original evaluation"})).toHaveAttribute("href","/evaluate?snapshot=7");
-  else {expect(screen.queryByRole("link",{name:"Open original evaluation"})).not.toBeInTheDocument();expect(screen.getByText(/Original evaluation is no longer available/)).toBeInTheDocument();}
+  else {expect(screen.queryByRole("link",{name:"Open original evaluation"})).not.toBeInTheDocument();expect(screen.getByText(/Original link is unavailable/)).toBeInTheDocument();}
  });
  it.each([undefined,null,6])("does not confirm a save with an unconfirmed parent %s",source=>{
   expect(()=>confirmSaved(201,{saved:true,evaluation_id:8,variant_of_evaluation_id:source},7)).toThrow(/not confirmed/);

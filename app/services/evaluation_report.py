@@ -38,7 +38,7 @@ def render_saved_evaluation(row):
     if variant is not None:
         fields.append(("Variant of evaluation", variant))
         if getattr(row, "source_evaluation_id", None) is None:
-            fields.append(("Original evaluation", "No longer available"))
+            fields.append(("Original link", "Unavailable"))
     for label, value in fields:
         text = "Not recorded" if value is None else str(value)
         pdf.set_x(pdf.l_margin)

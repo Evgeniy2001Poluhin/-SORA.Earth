@@ -49,7 +49,8 @@ id, exposed as `variant_of_evaluation_id` in API responses.
 
 If an administrator deletes the original through the existing authorized path,
 the child remains, the navigation pointer becomes null, and the card/report say
-the original is no longer available. This does not grant specialists permission
+the original link is unavailable. A missing pointer alone is not proof that the
+original record was deleted. This does not grant specialists permission
 to delete records or administrators permission to derive someone else's project.
 
 A downgrade removes the new pointer; it does not erase the existing provenance
