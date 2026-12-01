@@ -66,6 +66,18 @@ function renderTour() {
 const SLOW = 20_000;
 
 describe("OnboardingTour", () => {
+  it("welcome card has an accessible name and description", async () => {
+    renderTour();
+    const card = await screen.findByRole("alertdialog", { name: "Welcome to SORA.Earth" });
+    expect(card).toHaveAccessibleDescription("AI platform for ESG project evaluation. Quick 60-second tour of the key features.");
+  }, SLOW);
+
+  it("welcome card receives focus before background navigation", async () => {
+    renderTour();
+    const next = await screen.findByRole("button", { name: /^Next/ });
+    await waitFor(() => expect(next).toHaveFocus());
+  }, SLOW);
+
   it("Skip sets sora_tour_done, and the tour stays closed on the next visit", async () => {
     const first = render(<OnboardingTour />);
     fireEvent.click(await screen.findByRole("button", { name: "Skip" }));

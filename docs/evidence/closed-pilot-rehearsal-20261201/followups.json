@@ -1,0 +1,36 @@
+{
+  "scope": "manual integration condition and accessible onboarding",
+  "source_sha256": {
+    ".github/workflows/ci.yml": "e95c0f1f3c4b0fa67783ee40c59169a2777524195e2fec27027792cd23650774",
+    "web/src/app/OnboardingTour.tsx": "502e59f03284ed36718e9ce1ce4a4121841f8ba49903379de49aaf8759c5cc7f",
+    "web/src/app/TourTooltip.tsx": "711801e2d1ea631a10747a432a109562f4e530ca73eba51d537ffc3976b49c61",
+    "web/src/app/OnboardingTour.test.tsx": "30eb6f9738a0784b9f1678d9ae0f6ae33b2edbb1c6300349194b6ead4f17e5e9",
+    "tests/test_manual_ci_integration.py": "159cd3de91abb2c90ef7da506620429b1af49167db9088b1fce3cfa30c11d4ac"
+  },
+  "workflow_tests": 18,
+  "tour_tests": 27,
+  "red_controls": {
+    "workflow": 1,
+    "tour": 2
+  },
+  "build": {
+    "exit": 0,
+    "seconds": 14.03,
+    "out_dir": "/private/tmp/sora-pilot-followups-20261201/spa-fixed",
+    "command": "npm run build -- --outDir ... --emptyOutDir"
+  },
+  "browser": {
+    "named_alertdialog": true,
+    "description_present": true,
+    "welcome_focus_next": true,
+    "tab_wrap": true,
+    "shift_tab_wrap": true,
+    "skip_persisted": true,
+    "reload_stays_closed": true,
+    "page_errors": [],
+    "build_dir": "/private/tmp/sora-pilot-followups-20261201/spa-fixed",
+    "temporary_http_port": 18871
+  },
+  "full_ci": "pending on new commit",
+  "live_preview_updated": false
+}
