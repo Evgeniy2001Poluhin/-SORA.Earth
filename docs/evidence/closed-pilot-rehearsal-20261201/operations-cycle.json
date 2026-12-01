@@ -41,7 +41,14 @@
     "certbot_timer_status": "active"
   },
   "production_containers_unchanged": 9,
-  "new_head_full_ci": "pending",
-  "recovery_key_second_physical_copy": "not verified",
+  "new_head_full_ci": "See exact PR-head GitHub checks; this file records scoped and runtime evidence.",
+  "recovery_key_second_physical_copy": {
+    "verified": true,
+    "public_fingerprint_matches": true,
+    "decrypts_known_synthetic_snapshot": true,
+    "existing_usb_files_overwritten": false,
+    "filesystem": "FAT16; Unix permissions not enforced",
+    "safely_ejected": true
+  },
   "qwen_profile": "Reviewed narrow decryption-vs-restore example; old-log replay corrected overclaim. No weight training or model tools."
 }
