@@ -59,7 +59,7 @@ services:
     volumes:
       - ./models:/app/models:ro
       - pilot_runtime:/app/runtime
-    tmpfs: [/tmp:mode=1777,size=64m]
+    tmpfs: ['/tmp:mode=1777,size=64m']
     networks: [pilot]
     mem_limit: 2300m
     cpus: 1.0

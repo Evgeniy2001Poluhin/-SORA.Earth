@@ -53,3 +53,7 @@ def test_provision_accepts_exact_isolated_target():
 def test_image_context_excludes_runtime_secrets_and_model_mount():
     rules = (ROOT/'infra/pilot/build.dockerignore').read_text().splitlines()
     assert 'private/' in rules and 'models/' in rules
+
+
+def test_tmpfs_options_are_one_mount_not_two_yaml_items():
+    assert CONFIG['services']['backend']['tmpfs'] == ['/tmp:mode=1777,size=64m']
