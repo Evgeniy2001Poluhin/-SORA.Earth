@@ -48,3 +48,8 @@ def test_provision_refuses_wrong_targets_before_database_import(url):
 
 def test_provision_accepts_exact_isolated_target():
     provision.check_target('postgresql+psycopg://pilot:not-a-real-secret@pilot-pg:5432/sora_pilot')
+
+
+def test_image_context_excludes_runtime_secrets_and_model_mount():
+    rules = (ROOT/'infra/pilot/build.dockerignore').read_text().splitlines()
+    assert 'private/' in rules and 'models/' in rules

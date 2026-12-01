@@ -1,0 +1,4 @@
+private/
+models/
+*.log
+production-before.json
