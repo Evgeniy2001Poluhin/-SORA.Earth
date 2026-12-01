@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import OnboardingTour from "./OnboardingTour";
+import { PilotBanner } from "./PilotBanner";
 import { useTheme } from "./theme-context";
 import { ModelBadge } from "../components/ModelBadge";
 import { HealthPill } from "../features/evaluate/HealthPill";
@@ -72,7 +73,7 @@ export function Shell() {
           )}
         </div>
       </header>
-      <main className="shell-main"><Outlet/></main>
+      <main className="shell-main"><PilotBanner /><Outlet/></main>
       <OnboardingTour runSignal={tour} />
     </div>
   );
