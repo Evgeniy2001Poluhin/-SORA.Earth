@@ -90,3 +90,17 @@ paths = [
 regexes = [
   '''^API_IFS_uncalibrated['"],\s*['"]API_IFS_bias365_min180['"]$''',
 ]
+
+# A historical provenance snapshot used this public physical unit inline.
+# The current code uses a named constant. Do not ignore the whole commit:
+# all three conditions must match, so any other secret in it remains visible.
+[[rules.allowlists]]
+description = "Historical CO2 physical unit, reviewed 2026-12-01"
+condition = "AND"
+commits = ["b6d2f986d2ccfcef289c40787b504131bdf5a46e"]
+regexTarget = "secret"
+paths = [
+  '''(^|/)app/api/evaluate\.py$''',
+  '''(^|/)app/main\.py$''',
+]
+regexes = ['''^tCO2e/person/year$''']
