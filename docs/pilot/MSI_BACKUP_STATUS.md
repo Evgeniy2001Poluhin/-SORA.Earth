@@ -1,0 +1,44 @@
+# MSI encrypted-backup status snapshot
+
+The existing `SoraBackupStatusFile` task runs quietly through its existing
+`wscript.exe` action. Its VBS wrapper invokes `scripts/write_msi_backup_status.py`
+inside the existing WSL distribution. The task schedule, principal and settings
+are unchanged; the task does not pull, decrypt or restore a backup.
+
+The previous wrapper appended `status_rc` and a date after JSON, making
+`status-latest.json` invalid as a single JSON document. The writer now replaces
+that file atomically with a versioned object containing `checked_at_utc`,
+`status`, `transport_exit_code`, `error_code` and `backup`.
+
+`backup` carries only the existing transport's seven status fields. A pass
+requires a zero transport exit code, valid fields and a fresh encrypted backup.
+Malformed output, command failure, stale backup or timeout produces a failed
+snapshot and a nonzero task result. A failed atomic write returns2 and preserves
+the previous snapshot. Neither stderr nor unvalidated raw output is copied into
+the report. The temporary file is created beside the target and removed after
+replacement or failure. An output symlink is refused.
+
+A snapshot is historical evidence. Always read its `checked_at_utc`; a cached
+pass is not a continuous availability/freshness monitor. The transport verifies
+only the latest completed encrypted backup, not every retained directory.
+`decryption: not_checked` remains explicit. A successful scheduled-task exit,
+valid JSON or matching encrypted checksums does not prove a restore succeeded.
+
+Operator example inside WSL (existing private paths, no credentials supplied):
+
+```sh
+python3 /mnt/c/Users/poluh/.sora-backups/control/write_msi_backup_status.py \
+  --transport /mnt/c/Users/poluh/.sora-backups/control/backup_transport.py \
+  --root /mnt/c/Users/poluh/.sora-backups/archives \
+  --output /mnt/c/Users/poluh/.sora-backups/status-latest.json
+```
+
+The Windows task uses the same fixed arguments and keeps window style0.
+Installation and rollback are operator actions: back up the previous wrapper
+and status file, verify the writer SHA256, and confirm the task XML and transport
+hash remain unchanged. No general MSI installer or new scheduled task is added
+by this change. Local machine paths are examples for the existing installation.
+
+Synthetic tests: `pytest tests/test_msi_backup_status.py -q`.
+Actual installation evidence and task outcome are recorded separately by the
+operator; this document alone is not proof of installation or recovery.
