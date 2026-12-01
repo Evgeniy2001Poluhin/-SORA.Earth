@@ -698,7 +698,18 @@ PY
 # is given. A breach writes why, kills this run's containers and TERMs the
 # script, which then exits 5 through the cleanup.
 (
-    trap 'exit 0' TERM
+    # The monitor's sleep inherits fd8. Reap it before the monitor exits:
+    # otherwise that orphan can retain the parent's deployment lock after
+    # cleanup and make the next rehearsal refuse a lock nobody is using.
+    stop_monitor() {
+        local child
+        for child in $(jobs -p); do
+            kill "$child" 2>/dev/null || true
+            wait "$child" 2>/dev/null || true
+        done
+        exit 0
+    }
+    trap stop_monitor TERM
     # Not under the script's `set -e`: the first `cat` of a pg_cid file that
     # does not exist yet ended this subshell silently, and a deployment that
     # began mid-run was never noticed.
