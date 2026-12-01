@@ -1,0 +1,55 @@
+{
+  "source_base": "2ee88d1974452b214cc36488c25b4d0ceba345e4",
+  "product_source": "e060621fd805481e17f679d233766b2e15b0b9f0",
+  "msi_source": "38507d30b042b12d1c60e084c7148d2623ef7dd8",
+  "date": "2026-12-01",
+  "source_sha256": {
+    "e2e/ownership/run-local.sh": "5873a2388064f1b3145778fb664bf348a63a86654f2801164a90e8a5ee2410f2",
+    "tests/test_native_pilot_launcher.py": "2ccfca1b29fd042157941398a0f32e338157f083eea0c9bde57f49ea5b70b8a4",
+    "scripts/write_msi_backup_status.py": "e5850a7f7d68ee6014853d981a048e9b44570bc302b268f1d0aea89b1225a2b6",
+    "tests/test_msi_backup_status.py": "7eab48e2456dda9bc3860d7a76c4d67fc75141ab11622a5d8a364e6b0bca31dd"
+  },
+  "focused_postgres": {
+    "tests": 60,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "required_postgres_cases": [
+    "test_migration_preserves_a_populated_legacy_row_and_fresh_database_has_jsonb",
+    "test_postgres_source_delete_cannot_race_a_variant_commit",
+    "test_postgres_source_delete_keeps_the_variant_and_historical_marker",
+    "test_variant_downgrade_round_trip_preserves_populated_rows_and_historical_links",
+    "test_variant_migration_keeps_legacy_values_and_adds_nullable_foreign_key"
+  ],
+  "postgres_version": "14.17 Homebrew",
+  "browser": {
+    "passed": 8,
+    "failed": 0,
+    "skipped": 0,
+    "retries": 0,
+    "seconds": 58.2
+  },
+  "serve_only": {
+    "ready": true,
+    "term_exit": 143,
+    "parent_env_sentinel_absent": true,
+    "own_backend_stopped": true,
+    "own_postgres_stopped": true
+  },
+  "build_failure_control": {
+    "intentional": true,
+    "launcher_exit": 1,
+    "own_postgres_stopped": true,
+    "backend_never_started": true
+  },
+  "models": "existing trusted core seed directory, no model training; optional stacking-v2 not accepted by this scope",
+  "scope_limits": [
+    "Local native PostgreSQL, not the existing Docker mode",
+    "Application startup hooks disabled, not an OS egress sandbox",
+    "Synthetic data and public development accounts on loopback only",
+    "Not public pilot deployment or real-user usability validation",
+    "No production/merge/real restore/scientific acceptance",
+    "Full CI results of parent PRs are not relabelled as CI of this candidate"
+  ]
+}

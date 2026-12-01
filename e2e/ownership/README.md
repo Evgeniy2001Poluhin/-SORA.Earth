@@ -112,3 +112,12 @@ rehearsal; the saved PDF was parsed with pypdf, not searched as compressed bytes
 Scenario7 follows the SPA navigation links. Repeated full document reloads
 unnecessarily redownload static assets and can spend the real100/minute request
 budget during a synthetic workflow; the application rate limiter is not disabled.
+
+## Native PostgreSQL / owner preview
+
+E2E_PG_MODE=native uses a new private Unix-socket cluster instead of Docker.
+E2E_BACKEND_PORT selects the loopback HTTP port; port8000 is refused.
+E2E_SERVE_ONLY=1 keeps the synthetic preview open until Ctrl-C instead of running
+Playwright. Local launcher startup hooks are disabled and its app/build/migration
+commands use an allowlisted environment.
+See [local rehearsal operation and limitations](../../docs/pilot/LOCAL_PILOT_REHEARSAL.md).
