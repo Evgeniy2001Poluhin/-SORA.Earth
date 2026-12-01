@@ -1,0 +1,23 @@
+[Unit]
+Description=Verified local dump of the isolated SORA pilot (not offsite recovery)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/sora-pilot-20261201/backup-local.sh
+RuntimeDirectory=sora-pilot-backup
+RuntimeDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=5min
+CPUQuota=25%
+MemoryMax=128M
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/sora-pilot-20261201/private/daily-backups
+StandardOutput=journal
+StandardError=journal
