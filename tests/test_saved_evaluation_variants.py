@@ -218,3 +218,90 @@ def test_postgres_source_delete_cannot_race_a_variant_commit(scratch_db):
         assert db.get(Evaluation, source) is not None
         assert db.get(Evaluation, child).source_evaluation_id == source
         assert db.query(PredictionLog).filter(PredictionLog.owner_user_id == owner.id).count() == 2
+
+
+def test_variant_history_pagination_keeps_every_owned_row_and_excludes_other_accounts(client, make_account):
+    import sqlalchemy as sa
+    from datetime import datetime
+    owner = make_account(prefix="variant-pages-owner")
+    other = make_account(prefix="variant-pages-other")
+    source = save(client, owner).json()["evaluation_id"]
+    owned = [source]
+    for number in range(23):
+        response = save(client, owner, source=source,
+                        payload={**PROJECT, "name": f"Owned variant {number}", "budget": 260000 + number})
+        assert response.status_code == 201, response.text
+        owned.append(response.json()["evaluation_id"])
+    hidden = save(client, other, payload={**PROJECT, "name": "Other account private project"})
+    assert hidden.status_code == 201
+    # Equal timestamps must still give a stable order across a page boundary.
+    with database.SessionLocal() as db:
+        db.execute(sa.update(Evaluation).where(Evaluation.owner_user_id == owner.id)
+                   .values(created_at=datetime(2026, 11, 30, 12)))
+        db.commit()
+    original_before = detail(client, owner, source)
+    pages = []
+    for offset in (0, 20, 40):
+        response = client.get(f"/api/v1/history?limit=20&offset={offset}", headers=bearer(owner.username))
+        assert response.status_code == 200
+        page = response.json()
+        assert page["total"] == 24
+        assert page["limit"] == 20 and page["offset"] == offset
+        pages.append(page["items"])
+    assert [len(page) for page in pages] == [20, 4, 0]
+    rows = [row for page in pages for row in page]
+    assert [row["id"] for row in rows] == sorted(owned, reverse=True)
+    assert len({row["id"] for row in rows}) == 24
+    for row in rows:
+        assert row["variant_of_evaluation_id"] == (None if row["id"] == source else source)
+        assert "calculation_provenance" not in row  # list does not export the full snapshot
+        assert row["id"] != hidden.json()["evaluation_id"]
+        assert row["name"] != "Other account private project"
+    assert detail(client, owner, source) == original_before
+
+
+@requires_postgres
+def test_variant_downgrade_round_trip_preserves_populated_rows_and_historical_links(scratch_db):
+    import os
+    import subprocess
+    import sys
+    import sqlalchemy as sa
+    from sqlalchemy.orm import sessionmaker
+    from app.services import evaluation_store
+    from tests.test_project_ownership_postgres import _user, _project, RESULT
+    engine, url = scratch_db
+    Session = sessionmaker(bind=engine)
+    owner = _user(Session, "variant-roundtrip-owner")
+    def put(source=None):
+        return evaluation_store.save_evaluation(owner_user_id=owner.id, project=_project(), result=RESULT,
+            recommendation="r", region_name="Europe", lat=50, lon=10, latency_ms=1,
+            model_version="unknown", threshold=.5, calculation_provenance={"schema_version":1},
+            source_evaluation_id=source, session_factory=Session)
+    source = put()
+    child = put(source)
+    def preserved_data():
+        with engine.connect() as conn:
+            evaluations = conn.execute(sa.text(
+                "SELECT id,name,budget,total_score,owner_user_id,data_scope,calculation_provenance "
+                "FROM evaluations ORDER BY id")).all()
+            logs = conn.execute(sa.text(
+                "SELECT id,owner_user_id,data_scope,probability,esg_total_score "
+                "FROM predictions_log ORDER BY id")).all()
+        return [tuple(row) for row in evaluations], [tuple(row) for row in logs]
+    before = preserved_data()
+    engine.dispose()
+    result = subprocess.run([sys.executable, "-m", "alembic", "downgrade", "c6e4a91d2b70"],
+        env={**os.environ, "DATABASE_URL":url.render_as_string(hide_password=False)},
+        capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "source_evaluation_id" not in {column["name"] for column in sa.inspect(engine).get_columns("evaluations")}
+    assert preserved_data() == before
+    engine.dispose()
+    _migrate(url)
+    assert preserved_data() == before
+    with Session() as db:
+        assert db.get(Evaluation, source) is not None
+        row = db.get(Evaluation, child)
+        assert row.owner_user_id == owner.id and row.data_scope == "pilot"
+        assert row.source_evaluation_id is None  # upgrade does not invent a lost navigation pointer
+        assert row.variant_of_evaluation_id == source

@@ -53,7 +53,11 @@ the original is no longer available. This does not grant specialists permission
 to delete records or administrators permission to derive someone else's project.
 
 A downgrade removes the new pointer; it does not erase the existing provenance
-JSON. Application/schema compatibility still requires the matching migration.
+JSON. After a downgrade/upgrade round trip the historical id survives, but the
+nullable navigation pointer stays null even if the original still exists. The
+application does not reconstruct that pointer from historical JSON; the
+original remains independently accessible to its owner in History.
+Application/schema compatibility still requires the matching migration.
 Neither nullable relation nor a source id conveys scientific validation.
 
 ## Local verification
