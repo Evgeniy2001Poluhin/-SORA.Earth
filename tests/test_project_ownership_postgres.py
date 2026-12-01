@@ -138,8 +138,10 @@ def test_the_constraints_defaults_and_indexes_are_there(scratch_db):
     schema = _schema(engine)
     for table in OWNED:
         assert (f"ck_{table}_owner_scope",) == tuple(n for n, _ in schema[table]["checks"])
-        assert schema[table]["fks"] == [
-            (f"fk_{table}_owner_user", ("owner_user_id",), "users", "RESTRICT")]
+        expected_fks = [(f"fk_{table}_owner_user", ("owner_user_id",), "users", "RESTRICT")]
+        if table == "evaluations":
+            expected_fks.append(("fk_evaluations_variant_source", ("source_evaluation_id",), "evaluations", "SET NULL"))
+        assert schema[table]["fks"] == expected_fks
         scope = [c for c in schema[table]["columns"] if c[0] == "data_scope"]
         assert scope == [("data_scope", "VARCHAR(16)", False, "'pilot'::character varying")]
     defs = dict(schema["indexes"])

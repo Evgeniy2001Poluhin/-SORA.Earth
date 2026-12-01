@@ -50,6 +50,22 @@ class Evaluation(Base):
         sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=True
     )
 
+    # This pointer supports opening a still-existing original. The immutable
+    # provenance retains its historical id if an administrator deletes it.
+    source_evaluation_id = Column(
+        Integer,
+        sa.ForeignKey("evaluations.id", name="fk_evaluations_variant_source", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    @property
+    def variant_of_evaluation_id(self):
+        snapshot = self.calculation_provenance
+        marker = snapshot.get("variant_of") if isinstance(snapshot, dict) else None
+        value = marker.get("evaluation_id") if isinstance(marker, dict) else None
+        return value if type(value) is int and value > 0 else None
+
     # Ownership: see the note after PredictionLog.
     owner_user_id = Column(
         sa.Uuid(as_uuid=True),

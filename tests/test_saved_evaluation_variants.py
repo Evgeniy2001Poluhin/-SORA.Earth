@@ -1,0 +1,220 @@
+"""A variant is a new private assessment, linked only to its owner's source."""
+from io import BytesIO
+from pypdf import PdfReader
+import pytest
+from app import database, external_data
+from app.database import Evaluation, PredictionLog
+from tests._auth_tokens import bearer
+
+PROJECT = {"name": "Original solar", "budget": 250000, "co2_reduction": 210,
+           "social_impact": 8, "duration_months": 24, "category": "Solar Energy", "region": "Germany"}
+
+@pytest.fixture(autouse=True)
+def offline_context(monkeypatch):
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+
+def save(client, actor, *, source=None, payload=None):
+    url = "/api/v1/evaluate?save=true"
+    if source is not None: url += f"&variant_of={source}"
+    return client.post(url, json=payload or PROJECT, headers=bearer(actor.username))
+
+def detail(client, actor, eid):
+    r = client.get(f"/api/v1/history/{eid}", headers=bearer(actor.username))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+def test_new_variant_keeps_original_and_appears_in_history(client, make_account):
+    owner = make_account(prefix="variant-owner")
+    original = save(client, owner); assert original.status_code == 201
+    source = original.json()["evaluation_id"]
+    before = detail(client, owner, source)
+    child = save(client, owner, source=source, payload={**PROJECT, "name": "Changed solar", "budget": 350000})
+    assert child.status_code == 201, child.text
+    eid = child.json()["evaluation_id"]; assert eid != source
+    stored = detail(client, owner, eid)
+    assert stored["source_evaluation_id"] == source
+    assert stored["variant_of_evaluation_id"] == source
+    assert stored["calculation_provenance"]["variant_of"] == {"evaluation_id": source}
+    assert stored["budget"] == 350000
+    assert detail(client, owner, source) == before
+    listing = client.get("/api/v1/history", headers=bearer(owner.username)).json()["items"]
+    assert next(r for r in listing if r["id"] == eid)["variant_of_evaluation_id"] == source
+
+@pytest.mark.parametrize("role", ["specialist", "admin"])
+def test_source_must_belong_to_the_saving_account_even_for_admin(client, make_account, role):
+    a = make_account(prefix="source-owner")
+    b = make_account(prefix="variant-other", role=role)
+    source = save(client, a).json()["evaluation_id"]
+    foreign = save(client, b, source=source)
+    missing = save(client, b, source=2000000000)
+    assert foreign.status_code == missing.status_code == 404
+    assert foreign.json() == missing.json()
+    with database.SessionLocal() as db:
+        assert db.query(Evaluation).filter(Evaluation.owner_user_id == b.id).count() == 0
+        assert db.query(PredictionLog).filter(PredictionLog.owner_user_id == b.id).count() == 0
+
+def test_variant_parameter_requires_an_explicit_save(client, make_account):
+    owner = make_account(prefix="variant-nosave")
+    source = save(client, owner).json()["evaluation_id"]
+    r = client.post(f"/api/v1/evaluate?variant_of={source}", json=PROJECT, headers=bearer(owner.username))
+    assert r.status_code == 422
+
+@pytest.mark.parametrize("key", ["variant_of", "source_evaluation_id", "variant_of_evaluation_id"])
+def test_variant_link_cannot_be_forged_in_the_body(client, make_account, key):
+    owner = make_account(prefix="variant-forged")
+    r = save(client, owner, payload={**PROJECT, key: 1})
+    assert r.status_code == 422
+    assert key in r.json()["detail"]["fields"]
+
+@pytest.mark.parametrize("source", [0, -1, "not-an-id"])
+def test_variant_source_must_be_a_positive_id(client, make_account, source):
+    owner = make_account(prefix="variant-invalid")
+    r = save(client, owner, source=source)
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize("role", ["analyst", "viewer"])
+def test_read_only_roles_cannot_create_a_variant(client, make_account, role):
+    owner = make_account(prefix="variant-read-source")
+    source = save(client, owner).json()["evaluation_id"]
+    actor = make_account(prefix="variant-reader", role=role)
+    assert save(client, actor, source=source).status_code == 403
+    r = client.post(f"/api/v1/evaluate?save=true&variant_of={source}", json=PROJECT)
+    assert r.status_code == 401
+
+
+def test_legacy_private_evaluation_can_be_a_source_without_inventing_its_provenance(client, make_account):
+    owner = make_account(prefix="variant-legacy")
+    with database.SessionLocal() as db:
+        row = Evaluation(name="Legacy private", budget=1000, owner_user_id=owner.id,
+                         data_scope="pilot", calculation_provenance=None)
+        db.add(row);db.commit();source = row.id
+    child = save(client, owner, source=source)
+    assert child.status_code == 201
+    assert detail(client, owner, source)["calculation_provenance"] is None
+    assert detail(client, owner, child.json()["evaluation_id"])["variant_of_evaluation_id"] == source
+
+
+def test_failed_flush_rolls_back_the_variant_and_log_together(client, make_account):
+    import sqlalchemy as sa
+    owner = make_account(prefix="variant-atomic")
+    source = save(client, owner).json()["evaluation_id"]
+    seen = []
+    def fail_after_both_writes(session, context):
+        seen.append((session.query(Evaluation).filter(Evaluation.owner_user_id == owner.id).count(),
+                     session.query(PredictionLog).filter(PredictionLog.owner_user_id == owner.id).count()))
+        raise sa.exc.SQLAlchemyError("synthetic post-flush refusal")
+    cls = database.SessionLocal.class_
+    sa.event.listen(cls, "after_flush_postexec", fail_after_both_writes)
+    try:
+        r = save(client, owner, source=source)
+    finally:
+        sa.event.remove(cls, "after_flush_postexec", fail_after_both_writes)
+    assert r.status_code == 503
+    assert seen == [(2, 2)]
+    with database.SessionLocal() as db:
+        assert db.query(Evaluation).filter(Evaluation.owner_user_id == owner.id).count() == 1
+        assert db.query(PredictionLog).filter(PredictionLog.owner_user_id == owner.id).count() == 1
+
+
+def test_variant_pdf_names_the_original_without_recalculating_it(client, make_account):
+    owner = make_account(prefix="variant-pdf")
+    source = save(client, owner).json()["evaluation_id"]
+    child = save(client, owner, source=source).json()["evaluation_id"]
+    r = client.get(f"/api/v1/history/{child}/report.pdf", headers=bearer(owner.username))
+    assert r.status_code == 200
+    text = "\n".join(p.extract_text() for p in PdfReader(BytesIO(r.content)).pages)
+    assert f"Variant of evaluation: {source}" in text
+
+
+from tests.postgres_scratch import _migrate, empty_scratch_database, requires_postgres, scratch_db
+
+
+@requires_postgres
+def test_variant_migration_keeps_legacy_values_and_adds_nullable_foreign_key():
+    import sqlalchemy as sa
+    with empty_scratch_database() as url:
+        _migrate(url, "c6e4a91d2b70")
+        engine = sa.create_engine(url)
+        with engine.begin() as conn:
+            conn.execute(sa.text("INSERT INTO evaluations (id,name,budget,data_scope) VALUES (801,'legacy variant base',12345,'public')"))
+        engine.dispose()
+        _migrate(url)
+        engine = sa.create_engine(url)
+        try:
+            with engine.connect() as conn:
+                assert tuple(conn.execute(sa.text("SELECT name,budget,source_evaluation_id,calculation_provenance FROM evaluations WHERE id=801")).one()) == ("legacy variant base",12345,None,None)
+            fk = next(f for f in sa.inspect(engine).get_foreign_keys("evaluations") if f["name"] == "fk_evaluations_variant_source")
+            assert fk["options"]["ondelete"] == "SET NULL"
+        finally:
+            engine.dispose()
+
+
+@requires_postgres
+def test_postgres_source_delete_keeps_the_variant_and_historical_marker(scratch_db):
+    import sqlalchemy as sa
+    from sqlalchemy.orm import sessionmaker
+    from app.services import evaluation_store
+    from tests.test_project_ownership_postgres import _user, _project, RESULT
+    engine, url = scratch_db
+    Session = sessionmaker(bind=engine)
+    owner = _user(Session,"variant-delete-source")
+    def put(source=None):
+        return evaluation_store.save_evaluation(owner_user_id=owner.id,project=_project(),result=RESULT,
+            recommendation="r",region_name="Europe",lat=50,lon=10,latency_ms=1,
+            model_version="unknown",threshold=.5,calculation_provenance={"schema_version":1},
+            source_evaluation_id=source,session_factory=Session)
+    source = put();child = put(source)
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM evaluations WHERE id=:i"),{"i":source})
+    with Session() as db:
+        row = db.get(Evaluation,child)
+        assert row.source_evaluation_id is None
+        assert row.variant_of_evaluation_id == source
+        assert row.total_score == RESULT["total_score"]
+        assert row.owner_user_id == owner.id
+
+
+@requires_postgres
+def test_postgres_source_delete_cannot_race_a_variant_commit(scratch_db):
+    """The save holds its source lock until its real commit, not only lookup."""
+    import sqlalchemy as sa
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from sqlalchemy.orm import sessionmaker
+    from app.services import evaluation_store
+    from tests.test_project_ownership_postgres import _user, _project, RESULT
+    engine, _ = scratch_db
+    Session = sessionmaker(bind=engine)
+    owner = _user(Session, "variant-concurrent-delete")
+    def put(source=None, factory=Session):
+        return evaluation_store.save_evaluation(owner_user_id=owner.id, project=_project(), result=RESULT,
+            recommendation="r", region_name="Europe", lat=50, lon=10, latency_ms=1,
+            model_version="unknown", threshold=.5, calculation_provenance={"schema_version":1},
+            source_evaluation_id=source, session_factory=factory)
+    source = put()
+    at_commit, release_commit = Event(), Event()
+    def waiting_factory():
+        session = Session()
+        def pause_before_commit(_):
+            at_commit.set()
+            if not release_commit.wait(10):
+                raise AssertionError("the delete probe did not release the commit")
+        sa.event.listen(session, "before_commit", pause_before_commit, once=True)
+        return session
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(put, source, waiting_factory)
+        try:
+            assert at_commit.wait(10), "variant never reached commit"
+            with pytest.raises(sa.exc.DBAPIError) as refused:
+                with engine.begin() as conn:
+                    conn.execute(sa.text("SET LOCAL lock_timeout='200ms'"))
+                    conn.execute(sa.text("DELETE FROM evaluations WHERE id=:i"), {"i":source})
+            assert refused.value.orig.pgcode == "55P03"  # lock_not_available
+        finally:
+            release_commit.set()
+        child = future.result(timeout=10)
+    with Session() as db:
+        assert db.get(Evaluation, source) is not None
+        assert db.get(Evaluation, child).source_evaluation_id == source
+        assert db.query(PredictionLog).filter(PredictionLog.owner_user_id == owner.id).count() == 2

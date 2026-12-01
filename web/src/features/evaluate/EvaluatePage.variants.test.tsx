@@ -1,0 +1,78 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+vi.mock("@/api/mock", async (original) => ({...await original<typeof import("@/api/mock")>(), isMock:false}));
+vi.mock("@/components/ModelBadge", () => ({ ModelBadge: () => null }));
+vi.mock("@/app/OnboardingTour", () => ({ default: () => null }));
+import { EvaluatePage } from "./EvaluatePage";
+import { evaluateApi, confirmSaved } from "@/api/endpoints/evaluate";
+import { useAuth } from "@/store/auth";
+import { callsOf } from "@/test/http";
+import { ADMIN, SPECIALIST_A, jsonResponse, renderWithQuery, routeFetch, seedSession } from "@/test/utils";
+const ROW = {id:7,name:"Peat restoration",budget:250000,co2_reduction:410,social_impact:6,duration_months:30,
+ total_score:64.2,environment_score:70.1,social_score:58.3,economic_score:61.9,success_probability:57.5,
+ recommendation:null,risk_level:"MED",region:"Europe",created_at:"2026-10-20T08:00:00Z",owner_user_id:SPECIALIST_A.user_id,
+ calculation_provenance:{schema_version:1,methodology:{id:"sora-esg-project-v1",calculation_kind:"project_formula_with_experimental_model",weights:{}},
+ location:{country:"Germany",region:"Europe"},inputs:[{name:"category",value:"Wind Energy",unit:"category"}],
+ calculation_values:[],model:{status:"unknown"},response_context:{used_in_score:false,values:{}}}};
+function serve(row: unknown = ROW) {
+ return routeFetch([["GET","/api/v1/history/7",()=>jsonResponse(row)],
+ ["GET","/api/v1/countries",()=>jsonResponse({Germany:"Europe",Sweden:"Europe"})],
+ ["POST",/\/api\/v1\/evaluate\?save=true/,()=>jsonResponse({total_score:60,environment_score:55,social_score:65,economic_score:60,success_probability:60,risk_level:"Medium",recommendations:[],region:"Europe",saved:true,evaluation_id:8,variant_of_evaluation_id:7},201)]],()=>jsonResponse({}));
+}
+function render() { return renderWithQuery(<MemoryRouter initialEntries={["/evaluate?snapshot=7"]}><EvaluatePage/></MemoryRouter>); }
+// The source is loaded asynchronously; allow bounded cold-render time when
+// this file runs beside the ownership/history suites, rather than a 1s default.
+async function link() { await userEvent.click(await screen.findByRole("button",{name:"Create linked variant"},{timeout:5000})); }
+beforeEach(()=>{vi.restoreAllMocks();seedSession(SPECIALIST_A,"tok-a");});
+describe("linked variants",()=>{
+ it("restores recorded country/category, sends the link in the query and saves once on double click",async()=>{
+  const stub=serve();render();await link();
+  expect(screen.getByRole("region",{name:"Variant source"})).toHaveTextContent("evaluation #7");
+  expect(screen.getByRole("region",{name:"Variant source"})).toHaveTextContent("Wind Energy");
+  expect(document.getElementById("ev-country-value")).toHaveTextContent("Germany");
+  await userEvent.dblClick(screen.getByRole("button",{name:"Calculate and save"}));
+  await screen.findByText(/Saved as evaluation #8/);
+  const posts=callsOf(stub).filter(c=>c.method==="POST" && c.url.includes("save=true"));expect(posts).toHaveLength(1);
+  expect(posts[0].url).toBe("/api/v1/evaluate?save=true&variant_of=7");
+  expect(posts[0].body).toMatchObject({category:"Wind Energy",country:"Germany",budget_usd:250000});
+  expect(posts[0].body).not.toHaveProperty("variant_of");
+ });
+ it("saves from the keyboard after selecting an original",async()=>{
+  const stub=serve();render();await link();const button=screen.getByRole("button",{name:"Calculate and save"});button.focus();
+  await userEvent.keyboard("{Enter}");await screen.findByText(/Saved as evaluation #8/);
+  expect(callsOf(stub).filter(c=>c.method==="POST" && c.url.includes("save=true"))).toHaveLength(1);
+ });
+ it("can detach before saving",async()=>{
+  const stub=serve();render();await link();await userEvent.click(screen.getByRole("button",{name:"Save independently"}));
+  expect(screen.queryByRole("region",{name:"Variant source"})).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button",{name:"Calculate and save"}));await screen.findByText(/Saved as evaluation #8/);
+  expect(callsOf(stub).find(c=>c.method==="POST")?.url).toBe("/api/v1/evaluate?save=true");
+ });
+ it("does not invent a country for a legacy source",async()=>{
+  serve({...ROW,calculation_provenance:null});render();await link();
+  expect(screen.getByRole("region",{name:"Variant source"})).toHaveTextContent("Country was not recorded");
+  expect(screen.getByRole("button",{name:"Calculate and save"})).toBeDisabled();
+ });
+ it("does not offer an admin a link to another owner's record",async()=>{
+  seedSession(ADMIN,"tok-admin");serve();render();await screen.findByText("Peat restoration");
+  expect(screen.queryByRole("button",{name:"Create linked variant"})).not.toBeInTheDocument();
+ });
+ it("clears the selected original on account change",async()=>{
+  serve();render();await link();await act(async()=>{ await useAuth.getState().logout(); });
+  await waitFor(()=>expect(screen.queryByRole("region",{name:"Variant source"})).not.toBeInTheDocument());
+ });
+ it.each([7,null])("shows the original link only when available: %s",async source=>{
+  serve({...ROW,variant_of_evaluation_id:7,source_evaluation_id:source});render();await screen.findByText("Peat restoration");
+  if(source) expect(screen.getByRole("link",{name:"Open original evaluation"})).toHaveAttribute("href","/evaluate?snapshot=7");
+  else {expect(screen.queryByRole("link",{name:"Open original evaluation"})).not.toBeInTheDocument();expect(screen.getByText(/Original evaluation is no longer available/)).toBeInTheDocument();}
+ });
+ it.each([undefined,null,6])("does not confirm a save with an unconfirmed parent %s",source=>{
+  expect(()=>confirmSaved(201,{saved:true,evaluation_id:8,variant_of_evaluation_id:source},7)).toThrow(/not confirmed/);
+ });
+ it("refuses an invalid source before issuing a request",async()=>{
+  const stub=serve();await expect(evaluateApi.save({project_name:"x",country:"Germany",budget_usd:1,co2_reduction_tons_per_year:1,social_impact_score:1,project_duration_months:1},{variantOf:-1})).rejects.toThrow(/Invalid source/);
+  expect(callsOf(stub)).toHaveLength(0);
+ });
+});

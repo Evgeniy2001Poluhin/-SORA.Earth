@@ -34,6 +34,11 @@ def render_saved_evaluation(row):
         ("Success probability (%)", row.success_probability),
         ("Recommendations", row.recommendation),
     ]
+    variant = getattr(row, "variant_of_evaluation_id", None)
+    if variant is not None:
+        fields.append(("Variant of evaluation", variant))
+        if getattr(row, "source_evaluation_id", None) is None:
+            fields.append(("Original evaluation", "No longer available"))
     for label, value in fields:
         text = "Not recorded" if value is None else str(value)
         pdf.set_x(pdf.l_margin)
