@@ -100,12 +100,15 @@ export class SaveNotConfirmedError extends Error {
 }
 
 /** Accept a save only on the full contract: 201, saved=true, a positive integer id. */
-export function confirmSaved(status: number, body: unknown): SavedEvaluation {
+export function confirmSaved(status: number, body: unknown, expectedVariantOf?: number): SavedEvaluation {
   if (status !== 201) throw new SaveNotConfirmedError("answered " + status + ", not 201");
   const b = body as Partial<SavedEvaluation> | null;
   if (!b || typeof b !== "object" || b.saved !== true) throw new SaveNotConfirmedError("the answer does not say saved");
   const id = b.evaluation_id;
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) throw new SaveNotConfirmedError("the answer carries no evaluation id");
+  if (expectedVariantOf !== undefined && b.variant_of_evaluation_id !== expectedVariantOf) {
+    throw new SaveNotConfirmedError("the selected original was not confirmed; check your history before trying again");
+  }
   return b as SavedEvaluation;
 }
 
@@ -116,10 +119,13 @@ export const evaluateApi = {
   /** Computes and writes nothing. */
   evaluate: (b: EvaluateRequest, opts: { signal?: AbortSignal } = {}) => isMock ? delay(mockEvaluate(b)) : api<EvaluateResponse>("/evaluate", { method:"POST", body: JSON.stringify(b), cache:"no-store", signal: opts.signal }),
   /** Computes again and saves under the signed-in account (specialist, admin). */
-  save: async (b: EvaluateRequest): Promise<SavedEvaluation> => {
-    if (isMock) return delay(confirmSaved(201, { ...mockEvaluate(b), saved: true, evaluation_id: ++mockSavedId }));
-    const { status, data } = await apiWithStatus<unknown>("/evaluate?save=true", { method:"POST", body: JSON.stringify(b), cache:"no-store" });
-    return confirmSaved(status, data);
+  save: async (b: EvaluateRequest, opts: { variantOf?: number } = {}): Promise<SavedEvaluation> => {
+    const source = opts.variantOf;
+    if (source !== undefined && (!Number.isSafeInteger(source) || source <= 0)) throw new RangeError("Invalid source evaluation id");
+    if (isMock) return delay(confirmSaved(201, { ...mockEvaluate(b), saved: true, evaluation_id: ++mockSavedId, variant_of_evaluation_id: source ?? null }, source));
+    const query = source === undefined ? "" : "&variant_of=" + source;
+    const { status, data } = await apiWithStatus<unknown>("/evaluate?save=true" + query, { method:"POST", body: JSON.stringify(b), cache:"no-store" });
+    return confirmSaved(status, data, source);
   },
   explain:  (b: EvaluateRequest) => isMock ? delay(mockExplain(b)) : api<ExplainResponse>("/predict/explain", { method:"POST", body: JSON.stringify(b) }),
   ranking:  (b: EvaluateProjectRequest) => isMock ? delay(mockRanking(b)) : api<EvaluateRankingResponse>("/evaluate/ranking", { method:"POST", body: JSON.stringify(b) }),

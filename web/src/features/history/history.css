@@ -26,3 +26,6 @@
 .hist-pager button { background:transparent; border:1px solid var(--line-2); color:var(--text); border-radius:6px; padding:6px 12px; font:inherit; cursor:pointer; }
 .hist-pager button:disabled { opacity:.35; cursor:default; }
 .hist-error { color:#E04A4A; padding:12px; border:1px solid #E04A4A; border-radius:6px; margin:12px 0; font-size:13px; }
+
+.hist-project { min-width:0; overflow-wrap:anywhere; }
+.hist-project small { display:block; color:var(--muted); margin-top:3px; }

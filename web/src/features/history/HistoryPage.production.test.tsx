@@ -242,6 +242,13 @@ describe("History is the account's own, and says so", () => {
     expect(header(container)).not.toMatch(/\b0 evaluations/);
   });
 
+  it("names a variant so it can be distinguished from its original", async () => {
+    stubJson({items:[{...row(9,70),name:"Вариант — wind",variant_of_evaluation_id:7}],total:1,limit:20,offset:0});
+    const {container}=renderPage();
+    await waitFor(()=>expect(container.querySelector(".hist-item")).not.toBeNull());
+    expect(container.querySelector(".hist-project")?.textContent).toBe("Вариант — windEurope · Variant of #7");
+  });
+
   it("renders a row whose nullable columns are all null", async () => {
     stubJson({
       items: [{ id: 9, name: null, budget: null, co2_reduction: null, social_impact: null, duration_months: null,
@@ -253,6 +260,6 @@ describe("History is the account's own, and says so", () => {
     const { container } = renderPage();
     await waitFor(() => expect(container.querySelector(".hist-item")).not.toBeNull());
     const cells = Array.from(container.querySelector(".hist-item")!.children).map((c) => c.textContent);
-    expect(cells).toEqual(["—", "—", "—", "—", "—", "—", "—"]);
+    expect(cells).toEqual(["—", "Unnamed evaluation—", "—", "—", "—", "—", "—"]);
   });
 });

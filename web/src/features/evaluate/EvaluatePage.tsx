@@ -73,6 +73,12 @@ export function EvaluatePage() {
   const canSave = saveAccess(user);
   const [form, setForm] = useState<EvaluateRequest>(PRESETS[0].body);
   const [activePreset, setActivePreset] = useState("solar");
+  const [variantSelection, setVariantSelection] = useState<{ id: number; account: string | null; epoch: number } | null>(null);
+  // Selection belongs to the session that made it. Derive visibility instead
+  // of resetting state from an effect after another account has rendered.
+  const variantOf = variantSelection && variantSelection.account === (user?.user_id ?? null) && variantSelection.epoch === epoch
+    ? variantSelection.id : null;
+  const setVariantOf = (id: number | null) => setVariantSelection(id === null ? null : { id, account: user?.user_id ?? null, epoch });
   const [run, setRun] = useState<Run | null>(null);
   const [busy, setBusy] = useState<null | "calculate" | "save">(null);
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
@@ -99,13 +105,17 @@ export function EvaluatePage() {
     retry: false,
   });
   const closeSnapshot = () => setSearchParams({}, { replace: true });
-  const applySnapshotInputs = (it: HistoryItem) => {
+  const applySnapshotInputs = (it: HistoryItem, linked = false) => {
     if (it.budget == null || it.co2_reduction == null || it.social_impact == null || it.duration_months == null) return;
-    // The stored region is a region, not the country it was computed for: the
-    // country is left for the user to choose before anything is calculated.
+    // A region alone cannot recover the country. Linked variants may reuse
+    // a country explicitly captured in the saved provenance.
+    const country = it.calculation_provenance?.location.country;
+    const category = it.calculation_provenance?.inputs.find((x) => x.name === "category");
+    setVariantOf(linked ? it.id : null);
     setForm({
       project_name: it.name ?? "",
-      country: "",
+      country: linked && typeof country === "string" ? country : "",
+      ...(category && (typeof category.value === "string" || category.value === null) ? { category: category.value } : {}),
       budget_usd: it.budget,
       co2_reduction_tons_per_year: it.co2_reduction,
       social_impact_score: it.social_impact,
@@ -115,7 +125,7 @@ export function EvaluatePage() {
   };
 
   const evalMut = useMutation({ mutationFn: (b: EvaluateRequest) => evaluateApi.evaluate(b) });
-  const saveMut = useMutation({ mutationFn: evaluateApi.save });
+  const saveMut = useMutation({ mutationFn: ({ payload, source }: { payload: EvaluateRequest; source?: number }) => evaluateApi.save(payload, { variantOf: source }) });
   const rankMut = useMutation({ mutationFn: evaluateApi.ranking });
   const mcMut = useMutation({ mutationFn: evaluateApi.monteCarlo });
   const explainMut = useMutation({ mutationFn: evaluateApi.explain });
@@ -149,7 +159,7 @@ export function EvaluatePage() {
   const service = useServiceSnapshot();
   const countryList = useMemo(()=> countries ? Object.keys(countries).sort() : [], [countries]);
   const setField = <K extends keyof EvaluateRequest>(k:K, v:EvaluateRequest[K]) => setForm(s=>({...s,[k]:v}));
-  const applyPreset = (id:string) => { const p=PRESETS.find(x=>x.id===id); if(!p) return; setForm(p.body); setActivePreset(id); };
+  const applyPreset = (id:string) => { const p=PRESETS.find(x=>x.id===id); if(!p) return; setForm(p.body); setActivePreset(id); setVariantOf(null); };
   const submit = async (mode: "calculate" | "save") => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -162,7 +172,7 @@ export function EvaluatePage() {
       if (mode === "save") {
         // Saving computes again on the server: what is shown is this call's
         // answer, the one that was stored -- not an earlier calculation.
-        const saved = await saveMut.mutateAsync(payload);
+        const saved = await saveMut.mutateAsync({ payload, source: variantOf ?? undefined });
         answer = saved;
         save = { kind: "saved", id: saved.evaluation_id };
       } else {
@@ -267,7 +277,8 @@ export function EvaluatePage() {
           query={snapshot}
           invalid={snapshotId == null}
           onClose={closeSnapshot}
-          onUseInputs={applySnapshotInputs}
+          onUseInputs={(it) => applySnapshotInputs(it)}
+          onCreateVariant={(it) => { applySnapshotInputs(it, true); closeSnapshot(); }}
         />
       )}
 
@@ -275,6 +286,12 @@ export function EvaluatePage() {
         <aside className="card">
           <div className="card-head"><h3>Project parameters</h3></div>
           <div className="card-body">
+            {variantOf !== null && <section aria-label="Variant source" className="ev-save-note">
+              <p>New variant of evaluation #{variantOf}. This uses the current calculation settings; the original stays unchanged.</p>
+              <p>Category: {form.category === undefined ? "not recorded; the current default applies" : form.category ?? "not recorded"}</p>
+              {!form.country && <p>Country was not recorded. Choose a country before calculating.</p>}
+              <button type="button" className="ev-tab" onClick={() => setVariantOf(null)}>Save independently</button>
+            </section>}
             <div className="ev-presets">
               {PRESETS.map(p => <button key={p.id} className={activePreset===p.id?"active":""} onClick={()=>applyPreset(p.id)}>{p.label}</button>)}
             </div>
@@ -309,7 +326,7 @@ export function EvaluatePage() {
                 {busy === "calculate" ? "Calculating…" : "Calculate"}
               </button>
               {canSave === "allowed" && (
-                <button className="ev-btn ev-btn-save" onClick={() => void submit("save")} disabled={busy !== null || !form.country}>
+                <button className="ev-btn ev-btn-save" onClick={(event) => { if (event.detail <= 1) void submit("save"); }} disabled={busy !== null || !form.country}>
                   {busy === "save" ? "Saving…" : "Calculate and save"}
                 </button>
               )}
@@ -434,12 +451,14 @@ const shown = (v: number | null | undefined, digits = 1) =>
  * A saved evaluation as the server stored it. Read-only: opening it does not
  * recalculate anything, and a missing column is shown as missing.
  */
-function SnapshotCard({ query, invalid, onClose, onUseInputs }: {
+function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }: {
   query: { data?: HistoryItem; error: unknown; isPending: boolean; fetchStatus: string };
   invalid: boolean;
   onClose: () => void;
   onUseInputs: (it: HistoryItem) => void;
+  onCreateVariant: (it: HistoryItem) => void;
 }) {
+  const actor = useAuth((s) => s.user);
   const [pdfPending, setPdfPending] = useState(false);
   const [pdfError, setPdfError] = useState("");
   const it = query.data;
@@ -480,14 +499,22 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs }: {
         <Row k="Saved" v={formatSavedAt(it)}/>
       </div>
       <p className="ev-save-note">
-        As stored when it was saved; not recalculated. The record keeps the region, not the country,
-        so a new calculation needs a country chosen.
+        As stored when it was saved; not recalculated. A new calculation uses the current settings.
+        {!it.calculation_provenance?.location.country && " Country was not recorded; choose one for the new calculation."}
       </p>
+      {it.variant_of_evaluation_id != null && <p className="ev-save-note">
+        Variant of evaluation #{it.variant_of_evaluation_id}. {it.source_evaluation_id != null
+          ? <Link to={`/evaluate?snapshot=${it.source_evaluation_id}`}>Open original evaluation</Link>
+          : "Original link is unavailable. The historical source id is retained."}
+      </p>}
       <SavedProvenance provenance={it.calculation_provenance}/>
       <button type="button" className="ev-btn" disabled={pdfPending} onClick={downloadSavedPdf}>
         {pdfPending ? "Preparing report…" : "Download saved PDF"}
       </button>
       {pdfError && <p role="alert">{pdfError}</p>}
+      {saveAccess(actor) === "allowed" && (actor?.role === "specialist" || it.owner_user_id === actor?.user_id) && (
+        <button type="button" className="ev-btn" disabled={!complete} onClick={() => onCreateVariant(it)}>Create linked variant</button>
+      )}
       <button type="button" className="ev-btn" disabled={!complete} onClick={() => onUseInputs(it)}>
         {complete ? "Use these inputs in the form" : "Inputs incomplete: cannot reuse"}
       </button>

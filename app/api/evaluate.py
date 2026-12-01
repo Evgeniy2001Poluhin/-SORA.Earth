@@ -16,7 +16,7 @@ from app import project_audit
 from app.project_access import (FORBIDDEN_BODY_KEYS, PUBLIC, SAVING_ROLES, is_service_read,
                                 project_read_predicate, shared_data_predicate)
 from app.security.spreadsheet import neutralize_cell
-from app.services.evaluation_store import save_evaluation
+from app.services.evaluation_store import save_evaluation, EvaluationSourceNotFound
 
 from app.schemas import (
     EvaluationHistoryPage,
@@ -169,6 +169,7 @@ async def evaluate_project(
                                           "Specialist and admin only; 401 without a Bearer, "
                                           "403 for analyst and viewer."),
     caller: Optional[UserInfo] = Depends(optional_auth),
+    variant_of: Optional[int] = Query(None, gt=0, description="Save a new variant of an evaluation owned by this account; requires save=true."),
 ):
     """Compute an evaluation, and save it only when asked to by its owner.
 
@@ -206,9 +207,12 @@ async def evaluate_project(
             raise HTTPException(status_code=403,
                                 detail="This role cannot save evaluations")
 
+    if variant_of is not None and not save:
+        raise HTTPException(status_code=422, detail="A linked variant requires save=true", headers=NO_STORE)
+
     raw_payload = await request.json()
     payload = dict(raw_payload) if isinstance(raw_payload, dict) else project.model_dump()
-    forbidden = sorted(FORBIDDEN_BODY_KEYS.intersection(payload))
+    forbidden = sorted((FORBIDDEN_BODY_KEYS | {"variant_of", "source_evaluation_id", "variant_of_evaluation_id"}).intersection(payload))
     if forbidden:
         raise HTTPException(status_code=422, detail={
             "reason_code": "forbidden_control_fields",
@@ -282,7 +286,10 @@ async def evaluate_project(
                 model_version=model_version,
                 threshold=best_threshold,
                 calculation_provenance=snapshot,
+                source_evaluation_id=variant_of,
             )
+        except EvaluationSourceNotFound:
+            raise HTTPException(status_code=404, detail="Source evaluation not found or not available", headers=NO_STORE) from None
         except SQLAlchemyError as exc:
             logger.error("evaluation could not be saved: %s", type(exc).__name__)
             raise HTTPException(status_code=503, detail="The evaluation could not be saved",
@@ -304,6 +311,8 @@ async def evaluate_project(
 
     result["saved"] = evaluation_id is not None
     result["evaluation_id"] = evaluation_id
+    if save:
+        result["variant_of_evaluation_id"] = variant_of
     return JSONResponse(status_code=201 if save else 200,
                         content=jsonable_encoder(result), headers=NO_STORE)
 

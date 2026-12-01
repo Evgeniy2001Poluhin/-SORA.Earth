@@ -27,6 +27,8 @@ export type HistoryItem = {
   created_at: string | null;
   saved_at_utc?: string | null;
   calculation_provenance?: CalculationProvenance | null;
+  source_evaluation_id?: number | null;
+  variant_of_evaluation_id?: number | null;
   owner_user_id?: string | null;
   data_scope?: string | null;
 };
@@ -44,6 +46,7 @@ export type ProvenanceValue = {
 
 export type CalculationProvenance = {
   schema_version: number;
+  variant_of?: { evaluation_id: number };
   methodology: {
     id: string;
     calculation_kind: string;

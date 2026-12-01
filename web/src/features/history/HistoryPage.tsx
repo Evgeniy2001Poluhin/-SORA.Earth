@@ -152,7 +152,7 @@ export default function HistoryPage() {
       <div className="hist-table">
         <div className="hist-row hist-head">
           <div>Time</div>
-          <div>Region</div>
+          <div>Project / Region</div>
           <div>Score</div>
           <div title={SUCCESS_PROBABILITY_NOTE}>Prob · unvalidated</div>
           <div>Risk</div>
@@ -176,7 +176,10 @@ export default function HistoryPage() {
               onClick={() => nav("/evaluate?snapshot=" + it.id)}
             >
               <div className="tn">{formatSavedAt(it)}</div>
-              <div>{it.region ?? "—"}</div>
+              <div className="hist-project">
+                <span>{it.name ?? "Unnamed evaluation"}</span>
+                <small>{it.region ?? "—"}{it.variant_of_evaluation_id != null && <> · Variant of #{it.variant_of_evaluation_id}</>}</small>
+              </div>
               <div className="tn">{it.total_score != null ? it.total_score.toFixed(1) : "—"}</div>
               <div className="tn">{it.success_probability != null ? `${it.success_probability.toFixed(0)}%` : "—"}</div>
               <div className={"hist-risk r-" + (it.risk_level || "").toLowerCase()}>{it.risk_level ?? "—"}</div>
