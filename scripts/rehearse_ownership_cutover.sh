@@ -701,6 +701,7 @@ PY
     # The monitor's sleep inherits fd8. Reap it before the monitor exits:
     # otherwise that orphan can retain the parent's deployment lock after
     # cleanup and make the next rehearsal refuse a lock nobody is using.
+    # shellcheck disable=SC2317  # invoked indirectly by the monitor TERM trap (CI 0.9.0)
     stop_monitor() {
         local child
         for child in $(jobs -p); do
