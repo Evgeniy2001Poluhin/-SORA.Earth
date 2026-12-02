@@ -1,6 +1,7 @@
 """Write one atomic JSON snapshot of the existing local encrypted-backup check.
 
-Does not pull, decrypt or restore. Never includes the subprocess stderr/raw output.
+Checks locally by default. Optional Mac pull records both transfer and local verification.
+Never decrypts/restores or includes subprocess stderr/raw output.
 A cached snapshot proves only its recorded time and scope, not future freshness.
 """
 import argparse
@@ -74,14 +75,80 @@ def atomic_write(output, report):
             temp.unlink(missing_ok=True)
 
 
+def pull_with_timeout(command):
+    """Mac-only opt-in: terminate the transfer process group on timeout."""
+    import signal
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, start_new_session=True)
+    try:
+        stdout, _ = process.communicate(timeout=1200)
+        return subprocess.CompletedProcess(command, process.returncode, stdout=stdout)
+    except BaseException:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+        raise
+
+
+def include_pull(report, result, database):
+    """A healthy cached archive cannot overrule a failed transfer."""
+    report.update(report_version=2, database=database,
+                  pull_exit_code=None if result is None else result.returncode)
+    error = None
+    if result is None:
+        error = "pull_process_failed"
+    elif result.returncode != 0:
+        error = "pull_failed"
+    else:
+        try:
+            value = json.loads(result.stdout)
+            if not isinstance(value, dict) or value.get("status") != "received":
+                raise ValueError("bad_pull_status")
+            if value.get("decryption") != "not_checked" or value.get("retention") != "no_deletion":
+                raise ValueError("bad_pull_scope")
+            if report["backup"] is None or value.get("latest_backup") != report["backup"]["latest_backup"]:
+                raise ValueError("different_snapshot")
+            if value.get("freshness") != "pass":
+                raise ValueError("pull_not_fresh")
+        except (ValueError, TypeError):
+            error = "invalid_pull_output"
+    if error:
+        report.update(status="fail", error_code=error)
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--transport", type=Path, required=True)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--database", default=None)
+    parser.add_argument("--pull-host", default=None,
+                        help="Opt-in Mac transfer before verifying the cached archive")
+    parser.add_argument("--identity", type=Path)
+    parser.add_argument("--known-hosts", type=Path)
+    parser.add_argument("--ssh-binary", default="/usr/bin/ssh")
     args = parser.parse_args(argv)
+    if args.pull_host and (os.name != "posix" or not all((args.database, args.identity, args.known_hosts))):
+        parser.error("pull requires POSIX, explicit database, identity and known-hosts")
+    common = ["--root", str(args.root)]
+    if args.database is not None:
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", args.database):
+            parser.error("invalid database name")
+        common += ["--database", args.database]
+    pull_result = None
+    if args.pull_host:
+        try:
+            pull_result = pull_with_timeout([
+                sys.executable, "-I", "-B", str(args.transport), "pull", *common,
+                "--host", args.pull_host, "--identity", str(args.identity),
+                "--known-hosts", str(args.known_hosts), "--ssh-binary", args.ssh_binary])
+        except (OSError, UnicodeError, subprocess.TimeoutExpired):
+            pass
     try:
-        result = subprocess.run([sys.executable, str(args.transport), "status", "--root", str(args.root)],
+        result = subprocess.run([sys.executable, "-I", "-B", str(args.transport), "status", *common],
                                 capture_output=True, text=True, timeout=120, check=False)
         checked = datetime.now(timezone.utc).isoformat()
         report = report_for(result.returncode, result.stdout, checked)
@@ -89,6 +156,8 @@ def main(argv=None):
         report = {"report_version": 1, "checked_at_utc": datetime.now(timezone.utc).isoformat(),
                   "status": "fail", "transport_exit_code": None,
                   "error_code": "status_process_failed", "backup": None}
+    if args.pull_host:
+        report = include_pull(report, pull_result, args.database)
     try:
         atomic_write(args.output, report)
     except (OSError, ValueError):

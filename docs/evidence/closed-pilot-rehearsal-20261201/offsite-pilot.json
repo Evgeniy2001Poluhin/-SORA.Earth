@@ -8,7 +8,7 @@
   "server_schedule_utc": "04:25 daily",
   "mac_interval_seconds": 1800,
   "first_mac_run_at_load_exit": 0,
-  "mac_periodic_recurrence_observed": false,
+  "mac_periodic_recurrence_observed": true,
   "received_versions": 2,
   "verified_snapshot": "20261202T041500Z",
   "decrypted_hash_equals_source": true,
@@ -21,5 +21,14 @@
   "requires_mac_awake_and_logged_in": true,
   "offsite_auto_deletion": false,
   "full_host_disaster_recovery_claimed": false,
-  "new_full_ci_executed": false
+  "new_full_ci_executed": false,
+  "mac_periodic_observation": {
+    "runs": 11,
+    "last_exit_code": 0,
+    "latest_snapshot": "20261202T041500Z",
+    "last_recorded_backup_age_seconds": 65410,
+    "latest_manifest_database": "sora_pilot",
+    "encrypted_parts_matching_manifest": 4,
+    "scope": "existing scheduled receiver; no new decryption or restore"
+  }
 }

@@ -42,3 +42,26 @@ by this change. Local machine paths are examples for the existing installation.
 Synthetic tests: `pytest tests/test_msi_backup_status.py -q`.
 Actual installation evidence and task outcome are recorded separately by the
 operator; this document alone is not proof of installation or recovery.
+
+
+## Optional Mac pilot pull mode
+
+The same writer can wrap the existing Mac receiver with `--pull-host`,
+`--identity`, `--known-hosts` and an explicit `--database`. These are opt-in;
+the installed Windows status-only task and its default arguments are unchanged.
+The pull uses the existing transport and pinned SSH configuration, then checks
+the newest local encrypted snapshot with the same explicit database identity.
+Version2 adds `database` and `pull_exit_code`. A failed pull remains a failure
+even if a cached archive is still fresh. Malformed transfer output or a snapshot
+identity mismatch also fails. Native stderr is never copied into the report.
+
+Transfer timeout is20minutes; on POSIX the writer kills the transfer process
+group and reaps it before recording a failure. The following local verification
+has its existing120second timeout. Atomic output failures still return2 and
+preserve the previous file, so an old green snapshot requires checking both its
+timestamp and the latest LaunchAgent exit status. This is a local status file,
+not delivered alerting or a guarantee of recovery.
+
+The existing Mac receiver schedule remains every30minutes, with RunAtLoad.
+Mac must remain awake, logged in and connected. This does not change Windows
+power settings, decrypt anything, or repeat the PostgreSQL restore drill.
