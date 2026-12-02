@@ -1,0 +1,31 @@
+{
+  "requires_review": false,
+  "source_sha256": {
+    "scripts/backup_local_daily.sh": "a38d7dd23c3808a021fd81815b328b5e19045c52059c98f78219b114ecb19305",
+    "infra/pilot/backup-local.sh": "8af7ab47462c7c838ebb487210aeef7695b314e7255932d2b6bd0db149992c3c",
+    "infra/pilot/sora-pilot-backup.service": "afced46a2c5cb59cb77dc1d39e6b7e1ad9b7576d1a63c5694aed2dde19cebb34",
+    "infra/pilot/sora-pilot-backup.timer": "77fca1fd5b2e357b3a492e3109a3ad732e3458eeee09e0615d54e37e034cef30"
+  },
+  "timer_enabled": true,
+  "timer_active": true,
+  "next_elapse_utc": "Wed 2026-12-02 04:15:00 UTC",
+  "initial_manual_service_result": "success",
+  "dump_bytes": 90126,
+  "dump_sha256": "8999b4af0e5db301a99a6c4280ff6cb778522a026128bd71dad25fb1d8b6abea",
+  "private_directory_mode": "0o700",
+  "dump_mode": "0o600",
+  "no_host_tmp_files": true,
+  "all_container_lifecycle_metadata_unchanged": true,
+  "existing_backup_units_unchanged": true,
+  "production_backup_source_unchanged": true,
+  "scheduled_recurrence_observed": false,
+  "offsite_automated": false,
+  "new_dump_full_restore_executed": false,
+  "scope": "daily local pilot dump; not offsite recovery",
+  "new_behavioral_tests": 8,
+  "existing_linux_behavioral_checks": 28,
+  "linux_failures": 0,
+  "shellcheck_passed": true,
+  "parent_full_ci_head": "c73fb240cd936e42555a49c6a646289aa97373d4",
+  "new_full_ci_executed": false
+}

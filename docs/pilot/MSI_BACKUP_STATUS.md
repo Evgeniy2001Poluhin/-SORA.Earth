@@ -42,3 +42,23 @@ by this change. Local machine paths are examples for the existing installation.
 Synthetic tests: `pytest tests/test_msi_backup_status.py -q`.
 Actual installation evidence and task outcome are recorded separately by the
 operator; this document alone is not proof of installation or recovery.
+
+
+## Optional Mac pilot pull mode
+
+The same writer can wrap the existing Mac receiver with `--pull-host`,
+`--identity`, `--known-hosts` and an explicit `--database`. These are opt-in;
+the installed Windows status-only task and its default arguments are unchanged.
+The pull uses the existing transport and pinned SSH configuration, then checks
+the newest local encrypted snapshot with the same explicit database identity.
+Version2 adds `database` and `pull_exit_code`. A failed pull remains a failure
+even if a cached archive is still fresh. Malformed transfer output or a snapshot
+identity mismatch also fails. Native stderr is never copied into the report.
+
+Transfer timeout is20minutes; on POSIX the writer kills the transfer process
+group and reaps it before recording a failure. The following local verification
+has its existing120second timeout. Atomic output failures return2 and preserve
+the previous snapshot. The Mac receiver schedule remains every30minutes, with
+RunAtLoad; Windows power settings remain unchanged.
+
+Backup retrieval status is recorded atomically after each attempt. The checked_at_utc field shows the check time, not the copy creation time. If a new retrieval ends with an error, the overall status remains fail, even when the old local archive is fresh. The backup field describes only the last verified encrypted copy. decryption=not_checked means this run did not decrypt or restore the database. An old status file does not prove current healthy state: check its time and the last LaunchAgent error. Mac must be on, the user must be logged in, and the network must be available. This mechanism does not guarantee notification delivery or full server restoration.

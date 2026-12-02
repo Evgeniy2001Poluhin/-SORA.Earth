@@ -74,3 +74,63 @@ def test_main_write_failure_is_nonzero_and_preserves_old_snapshot(tmp_path):
     with patch("scripts.write_msi_backup_status.subprocess.run", return_value=completed), patch("scripts.write_msi_backup_status.os.replace", side_effect=OSError("full disk")):
         assert main(["--transport", "unused", "--root", str(tmp_path), "--output", str(target)]) == 2
     assert json.loads(target.read_text()) == {"previous": True}
+
+
+PULL = {"status": "received", "latest_backup": BASE["latest_backup"],
+        "freshness": "pass", "decryption": "not_checked", "retention": "no_deletion"}
+
+
+@pytest.mark.parametrize("rc,raw,error", [
+    (0, json.dumps(PULL), None),
+    (1, json.dumps(PULL), "pull_failed"),
+    (0, "not-json", "invalid_pull_output"),
+    (0, json.dumps(PULL | {"latest_backup": "20261130T033000Z"}), "invalid_pull_output"),
+    (0, json.dumps(PULL | {"status": "failed"}), "invalid_pull_output"),
+    (0, json.dumps(PULL | {"decryption": "verified"}), "invalid_pull_output"),
+])
+def test_mac_pull_cannot_be_hidden_by_fresh_cached_archive(rc, raw, error):
+    from scripts.write_msi_backup_status import include_pull
+    report = report_for(0, json.dumps(BASE), STAMP)
+    result = include_pull(report, subprocess.CompletedProcess([], rc, stdout=raw), "sora_pilot")
+    assert result["status"] == ("pass" if error is None else "fail")
+    assert result["error_code"] == error
+    assert result["database"] == "sora_pilot"
+    assert result["pull_exit_code"] == rc
+    assert result["backup"] == BASE
+
+
+def test_mac_timeout_cannot_be_hidden_by_cache(tmp_path):
+    target = tmp_path / "status.json"
+    completed = subprocess.CompletedProcess([], 0, stdout=json.dumps(BASE))
+    with patch("scripts.write_msi_backup_status.pull_with_timeout", side_effect=subprocess.TimeoutExpired("private", 1200)), patch("scripts.write_msi_backup_status.subprocess.run", return_value=completed):
+        assert main(["--transport", "unused", "--root", str(tmp_path), "--output", str(target),
+                     "--pull-host", "test", "--identity", "key", "--known-hosts", "known", "--database", "sora_pilot"]) == 1
+    report = json.loads(target.read_text())
+    assert report["error_code"] == "pull_process_failed"
+    assert report["pull_exit_code"] is None
+    assert "private" not in target.read_text()
+
+
+@pytest.mark.parametrize("pull_rc", [0, 1])
+def test_mac_cli_executes_real_pull_then_explicit_database_status(tmp_path, pull_rc):
+    transport = tmp_path / "transport.py"
+    transport.write_text("import sys\nassert sys.argv[sys.argv.index('--database')+1]=='sora_pilot'\n"
+                         + "if sys.argv[1]=='pull':\n print(" + repr(json.dumps(PULL)) + ")\n sys.exit(" + str(pull_rc) + ")\n"
+                         + "print(" + repr(json.dumps(BASE)) + ")\n")
+    target = tmp_path / "status.json"
+    assert main(["--transport", str(transport), "--root", str(tmp_path), "--output", str(target),
+                 "--pull-host", "test", "--identity", "key", "--known-hosts", "known", "--database", "sora_pilot"]) == pull_rc
+    assert json.loads(target.read_text())["status"] == ("pass" if pull_rc == 0 else "fail")
+
+
+def test_mac_timeout_kills_transfer_process_group():
+    from scripts.write_msi_backup_status import pull_with_timeout
+    import signal
+    from unittest.mock import Mock
+    process = Mock(pid=1234)
+    process.communicate.side_effect = [subprocess.TimeoutExpired("private", 1200), ("", "")]
+    with patch("scripts.write_msi_backup_status.subprocess.Popen", return_value=process), patch("scripts.write_msi_backup_status.os.killpg") as kill:
+        with pytest.raises(subprocess.TimeoutExpired):
+            pull_with_timeout(["test"])
+    kill.assert_called_once_with(1234, signal.SIGKILL)
+    assert process.communicate.call_count == 2
