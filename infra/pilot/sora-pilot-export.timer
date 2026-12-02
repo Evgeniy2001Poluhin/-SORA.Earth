@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily encrypted export of the isolated pilot dump
+
+[Timer]
+OnCalendar=*-*-* 04:25:00 UTC
+Persistent=true
+AccuracySec=1min
+Unit=sora-pilot-export.service
+
+[Install]
+WantedBy=timers.target
