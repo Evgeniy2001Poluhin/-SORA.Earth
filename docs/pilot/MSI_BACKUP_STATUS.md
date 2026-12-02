@@ -57,11 +57,8 @@ identity mismatch also fails. Native stderr is never copied into the report.
 
 Transfer timeout is20minutes; on POSIX the writer kills the transfer process
 group and reaps it before recording a failure. The following local verification
-has its existing120second timeout. Atomic output failures still return2 and
-preserve the previous file, so an old green snapshot requires checking both its
-timestamp and the latest LaunchAgent exit status. This is a local status file,
-not delivered alerting or a guarantee of recovery.
+has its existing120second timeout. Atomic output failures return2 and preserve
+the previous snapshot. The Mac receiver schedule remains every30minutes, with
+RunAtLoad; Windows power settings remain unchanged.
 
-The existing Mac receiver schedule remains every30minutes, with RunAtLoad.
-Mac must remain awake, logged in and connected. This does not change Windows
-power settings, decrypt anything, or repeat the PostgreSQL restore drill.
+Backup retrieval status is recorded atomically after each attempt. The checked_at_utc field shows the check time, not the copy creation time. If a new retrieval ends with an error, the overall status remains fail, even when the old local archive is fresh. The backup field describes only the last verified encrypted copy. decryption=not_checked means this run did not decrypt or restore the database. An old status file does not prove current healthy state: check its time and the last LaunchAgent error. Mac must be on, the user must be logged in, and the network must be available. This mechanism does not guarantee notification delivery or full server restoration.

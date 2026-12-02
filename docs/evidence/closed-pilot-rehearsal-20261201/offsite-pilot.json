@@ -30,5 +30,16 @@
     "latest_manifest_database": "sora_pilot",
     "encrypted_parts_matching_manifest": 4,
     "scope": "existing scheduled receiver; no new decryption or restore"
+  },
+  "mac_atomic_pull_status": {
+    "installed": true,
+    "report_version": 2,
+    "checked_at_utc": "2026-12-02T22:57:47.536303+00:00",
+    "pull_exit_code": 0,
+    "status_exit_code": 0,
+    "status": "pass",
+    "decryption": "not_checked",
+    "source_tests_passed": 72,
+    "new_full_ci_executed": false
   }
 }
