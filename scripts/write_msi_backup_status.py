@@ -119,6 +119,36 @@ def include_pull(report, result, database):
     return report
 
 
+def notify_mac(event, notifier=None):
+    """Require the local native app to confirm authorization and acceptance."""
+    if event not in ("failure", "recovery", "status_write_failed", "test") or notifier is None:
+        return False
+    try:
+        result = subprocess.run([str(notifier), event], capture_output=True,
+                                text=True, timeout=15, check=False)
+        value = json.loads(result.stdout)
+        return (result.returncode == 0 and isinstance(value, dict)
+                and value.get("request_accepted") is True
+                and value.get("authorization") == "authorized"
+                and value.get("alerts_enabled") is True)
+    except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+        return False
+
+
+def notification_for(report, previous, notifier=None):
+    event = "failure" if report["status"] == "fail" else "recovery" if previous.get("status") == "fail" else None
+    old = previous.get("notification")
+    if not isinstance(old, dict):
+        old = {}
+    if event == "failure" and previous.get("status") == "fail" and old.get("event") == event and old.get("request_status") == "accepted":
+        return {"event": event, "request_status": "accepted", "sent_this_run": False, "user_receipt": "unconfirmed"}
+    if event is None:
+        return {"event": None, "request_status": "not_needed", "sent_this_run": False}
+    accepted = notify_mac(event, notifier)
+    return {"event": event, "request_status": "accepted" if accepted else "failed",
+            "sent_this_run": True, "user_receipt": "unconfirmed"}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--transport", type=Path, required=True)
@@ -130,7 +160,21 @@ def main(argv=None):
     parser.add_argument("--identity", type=Path)
     parser.add_argument("--known-hosts", type=Path)
     parser.add_argument("--ssh-binary", default="/usr/bin/ssh")
+    parser.add_argument("--notify-mac", action="store_true", help="Opt-in local failure/recovery notifications")
+    parser.add_argument("--mac-notifier", type=Path, help="Installed SORA Pilot Alerts executable")
     args = parser.parse_args(argv)
+    if args.notify_mac and args.mac_notifier is None:
+        parser.error("--notify-mac requires --mac-notifier")
+    if args.notify_mac and sys.platform != "darwin":
+        parser.error("Mac notifications require macOS")
+    previous = {}
+    if args.notify_mac:
+        try:
+            previous = json.loads(args.output.read_text())
+            if not isinstance(previous, dict):
+                previous = {}
+        except (OSError, ValueError):
+            pass
     if args.pull_host and (os.name != "posix" or not all((args.database, args.identity, args.known_hosts))):
         parser.error("pull requires POSIX, explicit database, identity and known-hosts")
     common = ["--root", str(args.root)]
@@ -161,8 +205,21 @@ def main(argv=None):
     try:
         atomic_write(args.output, report)
     except (OSError, ValueError):
+        if args.notify_mac:
+            notify_mac("status_write_failed", args.mac_notifier)
         print("status_report_write_failed", file=sys.stderr)
         return 2
+    if args.notify_mac:
+        report["notification"] = notification_for(report, previous, args.mac_notifier)
+        try:
+            atomic_write(args.output, report)
+        except (OSError, ValueError):
+            notify_mac("status_write_failed", args.mac_notifier)
+            print("status_report_write_failed", file=sys.stderr)
+            return 2
+        if report["notification"]["request_status"] == "failed":
+            print("backup_notification_request_failed", file=sys.stderr)
+            return 3
     print("backup_status_" + report["status"])
     return 0 if report["status"] == "pass" else 1
 
