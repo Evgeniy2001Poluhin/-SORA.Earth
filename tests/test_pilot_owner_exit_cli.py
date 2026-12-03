@@ -53,3 +53,10 @@ def test_database_error_does_not_claim_rollback_or_echo_credentials(tmp_path,mon
     rc=cli.main(['--database-env','EXIT_TEST_URL','--expected-database','sora_pilot','apply','--plan',str(path),'--confirm-sha',cli.confirmation(value),'--confirm-owner',value['plan']['owner_id']])
     out=capsys.readouterr();assert rc==3 and 'DO-NOT-PRINT' not in out.err
     assert json.loads(out.err)['applied']=='unknown' and json.loads(out.err)['requires_review']
+
+
+def test_verify_errors_do_not_claim_no_deletion(tmp_path,monkeypatch,capsys):
+    def refused(_):raise ExitRefused('synthetic unsafe plan')
+    monkeypatch.setattr(cli,'execute',refused)
+    rc=cli.main(['--database-env','EXIT_TEST_URL','--expected-database','sora_pilot','verify','--plan',str(tmp_path/'missing'),'--confirm-sha','0'*64,'--confirm-owner',str(uuid.uuid4())])
+    assert rc==2 and json.loads(capsys.readouterr().err)['applied']=='unknown'
