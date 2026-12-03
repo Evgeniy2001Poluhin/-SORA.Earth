@@ -123,19 +123,23 @@ export function ComparePage() {
       return { inputs, revisions, A: sideAnswer(a), B: sideAnswer(b) };
     },
   });
-  const runBoth = () => {
+  const launch = () => {
     if (running.current) return;
-    if (!validInputs(A.form) || !validInputs(B.form)) { setInputProblem(true); return; }
-    setInputProblem(false);
     running.current = true;
     void comparison.mutateAsync({ inputs: { A: payload(A.form), B: payload(B.form) }, revisions: { A: A.revision, B: B.revision } })
       .catch(() => { /* Unexpected batch failures are rendered below. */ })
       .finally(() => { running.current = false; });
   };
-  // Run the initial comparison once on mount; runBoth reads current form state
-  // and re-running it on every render would restart both mutations in a loop.
+  const runBoth = () => {
+    if (running.current) return;
+    if (!validInputs(A.form) || !validInputs(B.form)) { setInputProblem(true); return; }
+    setInputProblem(false);
+    launch();
+  };
+  // Run the valid initial presets once on mount; launch reads current form state
+  // and re-running it on every render would restart the batch in a loop.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { runBoth(); }, []);
+  useEffect(() => { launch(); }, []);
 
   const batch = comparison.data;
   const currentA = batch && A.revision === batch.revisions.A;
