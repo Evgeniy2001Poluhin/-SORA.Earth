@@ -1,0 +1,83 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+vi.mock("@/api/mock", async (original) => ({...await original<typeof import("@/api/mock")>(), isMock: false}));
+import { ComparePage } from "./ComparePage";
+import { renderWithQuery } from "@/test/utils";
+
+const answer = (score: number) => ({total_score:score,environment_score:score,social_score:score,economic_score:score,
+ success_probability:60,risk_level:"Low",recommendations:[],region:"EU"});
+const json = (body: unknown, status=200) => new Response(JSON.stringify(body),{status,headers:{"content-type":"application/json"}});
+function pending() {
+ const requests: {body: Record<string, unknown>; resolve: (response: Response) => void}[]=[];
+ globalThis.fetch=vi.fn((_url,init)=>new Promise<Response>(resolve=>requests.push({body:JSON.parse(String(init?.body)),resolve}))) as typeof fetch;
+ return requests;
+}
+async function finish(requests: ReturnType<typeof pending>, start=0, bStatus=200) {
+ await waitFor(()=>expect(requests.length).toBe(start+2));
+ await act(async()=>{requests[start].resolve(json(answer(60)));requests[start+1].resolve(json(answer(70),bStatus));});
+}
+async function difference() { await screen.findByText("Higher ESG index: Offshore Wind by Δ +10.0"); }
+beforeEach(()=>vi.restoreAllMocks());
+describe("comparison run consistency",()=>{
+ it("withdraws the comparison when an input changes, without issuing new requests",async()=>{
+  const requests=pending();const {container}=renderWithQuery(<ComparePage/>);await finish(requests);await difference();
+  fireEvent.change(screen.getAllByLabelText("Budget (USD)")[0],{target:{value:"250000"}});
+  expect(container.querySelector(".cmp-diff")).toBeNull();
+  expect(screen.getByText(/Inputs changed/)).toBeVisible();expect(requests).toHaveLength(2);
+ });
+ it("requires a rerun even when edited inputs are changed back",async()=>{
+  const requests=pending();const {container}=renderWithQuery(<ComparePage/>);await finish(requests);await difference();
+  const input=screen.getAllByLabelText("Budget (USD)")[0];
+  fireEvent.change(input,{target:{value:"250000"}});fireEvent.change(input,{target:{value:"150000"}});
+  expect(container.querySelector(".cmp-diff")).toBeNull();expect(screen.getByText(/Inputs changed/)).toBeVisible();
+ });
+ it("does not label the old score with a new project name",async()=>{
+  const requests=pending();const {container}=renderWithQuery(<ComparePage/>);await finish(requests);await difference();
+  const names=container.querySelectorAll<HTMLInputElement>(".cmp-name");
+  fireEvent.change(names[1],{target:{value:"Different project"}});
+  expect(container.querySelector(".cmp-diff")).toBeNull();expect(container.textContent).not.toContain("Higher ESG index: Different project");
+ });
+ it("does not publish an in-flight answer for inputs edited while waiting",async()=>{
+  const requests=pending();const {container}=renderWithQuery(<ComparePage/>);
+  await waitFor(()=>expect(requests).toHaveLength(2));
+  fireEvent.change(screen.getAllByLabelText("Budget (USD)")[1],{target:{value:"400000"}});
+  await finish(requests);
+  await waitFor(()=>expect(screen.queryAllByText("Running…")).toHaveLength(0));
+  expect(container.querySelector(".cmp-diff")).toBeNull();expect(screen.getByText(/Inputs changed/)).toBeVisible();
+ });
+ it("does not combine an old success with a new partial failure",async()=>{
+  const requests=pending();const {container}=renderWithQuery(<ComparePage/>);await finish(requests);await difference();
+  await userEvent.click(screen.getByRole("button",{name:"Run both"}));await finish(requests,2,503);
+  await waitFor(()=>expect(screen.queryAllByText("Running…")).toHaveLength(0));
+  expect(container.querySelector(".cmp-diff")).toBeNull();expect(screen.getByRole("alert")).toHaveTextContent(/Calculation failed/);
+  expect(requests).toHaveLength(4);
+ });
+ it("disables duplicate submissions until the entire pair settles",async()=>{
+  const requests=pending();renderWithQuery(<ComparePage/>);await waitFor(()=>expect(requests).toHaveLength(2));
+  expect(screen.getByRole("button",{name:"Run both"})).toBeDisabled();
+  fireEvent.click(screen.getByRole("button",{name:"Run both"}));expect(requests).toHaveLength(2);
+  await act(async()=>requests[0].resolve(json(answer(60))));
+  expect(screen.getByRole("button",{name:"Run both"})).toBeDisabled();
+  await act(async()=>requests[1].resolve(json(answer(70))));await difference();
+  expect(screen.getByRole("button",{name:"Run both"})).toBeEnabled();
+ });
+ it.each([{}, {...answer(70),environment_score:null}, {...answer(70),total_score:"70"}])("refuses an incomplete or wrongly typed result without a fictitious difference",async bad=>{
+  let calls=0;globalThis.fetch=vi.fn(async()=>json(++calls%2 ? answer(60):bad)) as typeof fetch;
+  const {container}=renderWithQuery(<ComparePage/>);
+  await waitFor(()=>expect(screen.queryAllByText("Running…")).toHaveLength(0));
+  expect(container.querySelector(".cmp-diff")).toBeNull();expect(await screen.findByRole("alert")).toHaveTextContent(/incomplete|invalid/i);
+ });
+ it.each([["Budget (USD)",""],["Budget (USD)","999"],["CO2 (t/yr)","-1"],["CO2 (t/yr)",""],["Social (1-10)","11"],["Duration (mo)","121"],["Duration (mo)","1.5"]])("refuses invalid %s=%s before any new request",async(label,value)=>{
+  const requests=pending();renderWithQuery(<ComparePage/>);await finish(requests);await difference();
+  fireEvent.change(screen.getAllByLabelText(label)[0],{target:{value}});
+  await userEvent.click(screen.getByRole("button",{name:"Run both"}));
+  expect(screen.getByRole("alert")).toHaveTextContent("Check both projects");expect(requests).toHaveLength(2);
+ });
+ it("restores a valid comparison after rerunning the edited inputs",async()=>{
+  const requests=pending();const {container}=renderWithQuery(<ComparePage/>);await finish(requests);await difference();
+  fireEvent.change(screen.getAllByLabelText("Budget (USD)")[0],{target:{value:"250000"}});
+  await userEvent.click(screen.getByRole("button",{name:"Run both"}));await finish(requests,2);await difference();
+  expect(requests[2].body.budget_usd).toBe(250000);expect(container.querySelector(".cmp-diff")).not.toBeNull();
+ });
+});
