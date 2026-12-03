@@ -55,3 +55,10 @@
 .cmp-diff.winner-B{border-right:4px solid var(--planet);}
 
 @media (max-width: 900px){.cmp-grid{grid-template-columns:1fr;}.cmp-fields{grid-template-columns:1fr;}}
+
+.cmp-notice { color:var(--text); font-size:13px; line-height:1.5; margin:8px 0; overflow-wrap:anywhere; }
+.cmp-col { min-width:0; }
+.cmp-name, .cmp-field { min-width:0; }
+.cmp-field input { min-width:0; max-width:100%; box-sizing:border-box; }
+.cmp-hero .btn-primary:disabled { opacity:.6; cursor:wait; }
+@media (max-width:600px) { .cmp-page { padding:20px 16px 48px; } .cmp-hero h1 { font-size:32px; } .cmp-col-head { flex-wrap:wrap; } .cmp-name { width:100%; flex-basis:100%; } .cmp-diff-head { flex-wrap:wrap; gap:8px; overflow-wrap:anywhere; } .cmp-diff-axes { grid-template-columns:repeat(2,minmax(0,1fr)); } }

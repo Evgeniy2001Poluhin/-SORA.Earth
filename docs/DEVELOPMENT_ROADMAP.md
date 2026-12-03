@@ -96,6 +96,32 @@ It must be revised, not quietly followed, if any of these becomes true:
 - the retrain lifecycle contract in #199 is settled differently from phases 1–5;
 - a phase's exit criterion is found to be unreachable, as happened to M2.
 
+## Closed ESG pilot engineering track — 3 December 2026
+
+The owner is continuing the technical pilot while supervisor review and real
+specialist sessions are deferred. This track implements the specialist workspace
+and evidence-pack phases below. It does not declare the scientific phases done,
+start a new research/data collection run, or authorise model training/promotion.
+
+| Order | Work | Measured state | Next acceptance |
+|---|---|---|---|
+| Done | Isolated HTTPS pilot and five specialist accounts | Existing VPS pilot is separate from the production application; credentials remain private | Keep the environments and account scopes separate |
+| Done | Saved inputs, methodology/source snapshot, linked variants and saved PDF | Implemented and installed in the pilot; originals are not recalculated or overwritten | Changes must retain ownership, provenance and report checks |
+| Done | Backups, second recovery-key copy and Mac notification delivery | Existing isolated restore evidence, offsite pull and owner-confirmed notification; documented availability limits remain | Monitor real failures; do not repeat destructive drills by routine |
+| Done | Model identity and UTC history filtering | [PR534](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/534) and [PR537](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/537); accepted installed baseline `f7af0543eab936a37f7b2dbf141265ff7530c37a`, exact CI all 11 jobs passed | Preserve the distinction between formula score, experimental probability and registry status |
+| Now | Trustworthy side-by-side comparison | Implemented on `codex/pilot-comparison-consistency`: coherent pairs, revision-bound inputs, validation and explicit failures; local frontend tests/build passed | Exact source CI and release acceptance; installation is recorded separately |
+| Next | Continue the end-to-end specialist workflow review | Fix concrete reproduced save/history/variant/report/usability defects and accept each release | A complete synthetic session on the accepted release; no invented user feedback |
+| Deferred by owner | Supervisor review and 3–5 specialist sessions | No real-session success rate is claimed | Real participants, observed tasks and an explicit review of findings |
+| Owner decision before private projects | Data operator, retention and concrete cleanup targets | Cleanup tooling exists; no real participant cleanup was executed | Name the responsible operator and exact data/retention decision |
+| Separate scientific track | Independent outcome definition and validation | Predictive validity remains unconfirmed | Reviewed scientific protocol and admissible independent data before training or quality claims |
+
+Source and deployment states are distinct. A local comparison fix or draft PR
+does not itself establish a new installed release. The table names the accepted
+baseline before the comparison change, not a promise that the runtime stays there.
+The deployment journal records runtime hashes and preservation checks. Earlier
+calendar/evidence sections below are not permission to restart the closed M3
+work or to treat historical observations as current validation.
+
 ## Phases
 
 | # | Phase | Horizon | Work | Exit criterion | Depends on |
