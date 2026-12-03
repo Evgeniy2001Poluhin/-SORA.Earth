@@ -16,7 +16,7 @@ import type { EvaluateRequest, EvaluateResponse, ExplainResponse, RiskLevel } fr
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/store/auth";
 import { saveAccess } from "@/app/access";
-import { isSessionEnded } from "@/lib/session";
+import { isSessionEnded, session } from "@/lib/session";
 import { UncertaintyCard } from "./UncertaintyCard";
 import { SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE } from "./successProbabilityNote";
 import { useServiceSnapshot } from "./useServiceHealth";
@@ -463,20 +463,42 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
   const actor = useAuth((s) => s.user);
   const [pdfPending, setPdfPending] = useState(false);
   const [pdfError, setPdfError] = useState("");
+  const pdfRequest = useRef<AbortController | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      pdfRequest.current?.abort();
+      pdfRequest.current = null;
+    };
+  }, []);
   const it = query.data;
   const downloadSavedPdf = async () => {
-    if (!it || pdfPending) return;
+    if (!it || !mounted.current || pdfRequest.current) return;
+    const controller = new AbortController();
+    pdfRequest.current = controller;
+    const epoch = session.epoch();
     setPdfPending(true); setPdfError("");
     try {
-      const blob = await reportApi.savedPdf(it.id);
+      const blob = await reportApi.savedPdf(it.id, { signal: controller.signal });
+      // A transport may finish despite abort. A closed/replaced card no longer
+      // owns the download, even if its account is still signed in.
+      if (!mounted.current || controller.signal.aborted || !session.isCurrent(epoch)) return;
       const url = URL.createObjectURL(blob);
       try {
         const link = document.createElement("a");
         link.href = url; link.download = `SORA_Evaluation_${it.id}.pdf`;
         document.body.appendChild(link); link.click(); link.remove();
       } finally { URL.revokeObjectURL(url); }
-    } catch (error) { if (!isSessionEnded(error)) setPdfError("Could not download the saved report. Please try again."); }
-    finally { setPdfPending(false); }
+    } catch (error) {
+      if (mounted.current && session.isCurrent(epoch) && !controller.signal.aborted && !isSessionEnded(error)) {
+        setPdfError("Could not download the saved report. Please try again.");
+      }
+    } finally {
+      if (pdfRequest.current === controller) pdfRequest.current = null;
+      if (mounted.current && session.isCurrent(epoch)) setPdfPending(false);
+    }
   };
   const complete = !!it && it.budget != null && it.co2_reduction != null && it.social_impact != null && it.duration_months != null;
   let body: React.ReactNode;
