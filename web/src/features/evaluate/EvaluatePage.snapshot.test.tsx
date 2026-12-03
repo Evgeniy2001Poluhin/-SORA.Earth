@@ -186,3 +186,21 @@ describe("a late answer for a previous account", () => {
     expect(leaked).toBe(false);
   });
 });
+
+
+describe("the probability model belongs to the saved calculation", () => {
+  it.each([
+    [{status:"confirmed", identity:"seed:historic-11"}, "Bundled seed model: seed:historic-11"],
+    [{status:"confirmed", identity:"active:historic-run"}, "Activated model: active:historic-run"],
+    [{status:"not_applicable", identity:null}, "Not used (formula-based probability)"],
+    [{status:"unknown", identity:null}, "Not recorded for this calculation"],
+  ])("describes %j without borrowing current registry identity", async (model, expected) => {
+    routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: {...PROVENANCE, model} })]], () => jsonResponse({name:"wrong-current-registry",alias:"champion",version:"new-version"}));
+    renderAt("/evaluate?snapshot=7");
+    const evidence = await screen.findByRole("region", {name:"Calculation provenance"});
+    expect(evidence).toHaveTextContent("Model used for probability");
+    expect(evidence).toHaveTextContent(expected);
+    expect(evidence).toHaveTextContent("model identity does not validate predictive accuracy");
+    expect(evidence).not.toHaveTextContent("wrong-current-registry");
+  });
+});

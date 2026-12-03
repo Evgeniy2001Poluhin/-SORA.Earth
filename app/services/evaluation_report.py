@@ -60,18 +60,30 @@ def render_saved_evaluation(row):
         methodology = provenance.get("methodology") or {}
         location = provenance.get("location") or {}
         model = provenance.get("model") or {}
-        model_text = model.get("identity") or model.get("status") or "unknown"
+        identity = model.get("identity")
+        if model.get("status") == "not_applicable":
+            model_text = "Not used (formula-based probability)"
+        elif model.get("status") == "unknown" or not identity or identity == "unknown":
+            model_text = "Not recorded for this calculation"
+        elif identity.startswith("seed:"):
+            model_text = "Bundled seed model: " + identity
+        elif identity.startswith("active:"):
+            model_text = "Activated model: " + identity
+        else:
+            model_text = identity
         provenance_fields = [
             ("Snapshot schema", provenance.get("schema_version")),
             ("Methodology", methodology.get("id")),
             ("Country", location.get("country")),
             ("Benchmark country", location.get("benchmark_country")),
             ("Region", location.get("region")),
-            ("Model", model_text),
+            ("Model used for probability", model_text),
         ]
         for label, value in provenance_fields:
             pdf.set_x(pdf.l_margin)
             pdf.multi_cell(0, 6, f"{label}: {'Not recorded' if value is None else value}")
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(0, 6, "This identity was recorded with the calculation, independently of the current model registry. It does not validate predictive accuracy.")
         pdf.set_font("DejaVu", "B", 11)
         pdf.set_x(pdf.l_margin)
         pdf.multi_cell(0, 7, "Stored inputs")

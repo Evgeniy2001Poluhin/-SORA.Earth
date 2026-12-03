@@ -239,3 +239,50 @@ def test_duration_adjustment_and_benchmark_location_are_part_of_saved_evidence(c
     values = {item["name"]: item for item in snapshot["calculation_values"]}
     assert values["duration_factor"]["value"] == 0.9
     assert values["duration_factor"]["source"] == "SORA.Earth methodology"
+
+
+@pytest.mark.parametrize("status,identity,expected", [
+    ("confirmed", "seed:historical-seed", "Bundled seed model: seed:historical-seed"),
+    ("confirmed", "active:historical-run", "Activated model: active:historical-run"),
+    ("not_applicable", None, "Not used (formula-based probability)"),
+    ("unknown", None, "Not recorded for this calculation"),
+])
+def test_saved_pdf_names_its_own_probability_model(status, identity, expected):
+    from app.services.evaluation_report import render_saved_evaluation
+    row = SimpleNamespace(**{key: None for key in (
+        "saved_at_utc", "created_at", "name", "budget", "co2_reduction", "social_impact",
+        "duration_months", "region", "total_score", "environment_score", "social_score",
+        "economic_score", "risk_level", "success_probability", "recommendation")})
+    row.id = 23
+    row.calculation_provenance = {"schema_version": 1, "model": {"status": status, "identity": identity}}
+    pdf = render_saved_evaluation(row)
+    text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(pdf)).pages)
+    assert "Model used for probability: " + expected in text
+    assert "independently of the current model registry" in text
+    assert "does not validate predictive accuracy" in " ".join(text.split())
+
+
+def test_unsaved_calculation_returns_its_captured_identity_not_registry(client, monkeypatch):
+    import app.main as main
+    from app.ml import routes
+    original = main.calculate_esg
+    def calculate(*args, **kwargs):
+        answer = original(*args, **kwargs)
+        kwargs["provenance_out"][:] = ["seed:captured-by-calculation"]
+        return answer
+    def registry_must_not_be_read():
+        raise AssertionError("registry does not describe this calculation")
+    monkeypatch.setattr(main, "calculate_esg", calculate)
+    monkeypatch.setattr(routes, "get_version", registry_must_not_be_read)
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+    response = client.post("/api/v1/evaluate", json=PROJECT)
+    assert response.status_code == 200
+    assert response.json()["model_identity"] == "seed:captured-by-calculation"
+    assert response.json()["saved"] is False
+
+
+def test_macro_response_does_not_claim_a_model(client, monkeypatch):
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+    response = client.post("/api/v1/evaluate", json={**PROJECT, "renewable_share":55})
+    assert response.status_code == 200
+    assert response.json()["model_identity"] == "formula:macro"

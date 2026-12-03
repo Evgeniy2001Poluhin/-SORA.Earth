@@ -394,7 +394,7 @@ describe("the hero reports the health answer, and nothing it was not given", () 
   });
 });
 
-/* -- the printed report names the models the service reports, not a fixed list -- */
+/* -- printed reports use calculation-bound identity, not current health -- */
 
 const SCORED = {
   total_score: 61.5,
@@ -416,6 +416,7 @@ const SCORED = {
 async function printedReportWith(
   health: () => Response,
   afterFirstAnswer?: (queryClient: QueryClient) => Promise<void>,
+  scored: typeof SCORED & { model_identity?: string } = SCORED,
 ): Promise<string> {
   const mockWindow = {
     document: { write: vi.fn(), close: vi.fn() },
@@ -423,7 +424,7 @@ async function printedReportWith(
     opener: undefined,
   };
   const openSpy = vi.spyOn(window, "open").mockReturnValue(mockWindow as unknown as Window);
-  const stub = stubHealth(health, SCORED);
+  const stub = stubHealth(health, scored);
 
   const { queryClient } = renderPage();
   await settleHealth(stub, queryClient);
@@ -439,7 +440,7 @@ async function printedReportWith(
   return mockWindow.document.write.mock.calls[0][0] as string;
 }
 
-describe("the printed report names the models the service reports", () => {
+describe("a report with no captured model identity", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
@@ -447,14 +448,15 @@ describe("the printed report names the models the service reports", () => {
   it("names the loaded models, and not MLP, when the network is not loaded", async () => {
     const html = await printedReportWith(() => jsonResponse(HEALTHY));
 
-    expect(html).toContain("models reported by the service at export: RandomForest · XGBoost");
+    expect(html).toContain("Model used for probability: Not recorded for this calculation");
+    expect(html).not.toContain("models reported by the service at export");
     expect(html).not.toContain("MLP");
   });
 
   it("says unknown when the health request fails", async () => {
     const html = await printedReportWith(() => new Response("upstream said no", { status: 503 }));
 
-    expect(html).toContain("models reported by the service at export: unknown");
+    expect(html).toContain("Model used for probability: Not recorded for this calculation");
     expect(html).not.toContain("MLP");
   });
 
@@ -469,7 +471,7 @@ describe("the printed report names the models the service reports", () => {
       },
     );
 
-    expect(html).toContain("models reported by the service at export: unknown");
+    expect(html).toContain("Model used for probability: Not recorded for this calculation");
     expect(html).not.toContain("RandomForest");
     expect(html).not.toContain("MLP");
   });
@@ -627,5 +629,23 @@ describe("the Evaluate hero says what the score is", () => {
       expect(heroText(container)).not.toContain(claim);
       expect(container.textContent ?? "").not.toContain(claim);
     }
+  });
+});
+
+
+describe("a new result and its printed report use calculation-bound identity", () => {
+  it("shows the returned seed identity and never the current health model list", async () => {
+    stubHealth(() => jsonResponse(HEALTHY), {...SCORED, model_identity:"seed:captured-result"});
+    renderPage();
+    await runEvaluation();
+    const note = await screen.findByLabelText("Calculation model");
+    expect(note).toHaveTextContent("Bundled seed model: seed:captured-result");
+    expect(note).not.toHaveTextContent("RandomForest");
+  });
+
+  it("prints the captured identity independently of later live service health", async () => {
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, {...SCORED, model_identity:"active:captured-run"});
+    expect(html).toContain("Model used for probability: Activated model: active:captured-run");
+    expect(html).not.toContain("models reported by the service at export");
   });
 });

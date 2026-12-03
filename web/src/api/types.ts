@@ -5,6 +5,8 @@ export interface EvaluateRequest {
   co2_reduction_tons_per_year: number; social_impact_score: number; project_duration_months: number;
 }
 export interface EvaluateResponse {
+  /** Identity captured by this calculation; unrelated to the v2 registry. */
+  model_identity?: string | null;
   total_score: number; environment_score: number; social_score: number; economic_score: number;
   success_probability: number; success_probability_v2: number;
   recommendations: string[]; risk_level: RiskLevel;
