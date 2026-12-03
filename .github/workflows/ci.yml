@@ -547,6 +547,46 @@ jobs:
           SORA_OFFLINE: "1"
           RUN_SCHEDULER: "false"
 
+      - name: Owner data exit, concurrent saves and operator CLI against PostgreSQL
+        run: |
+          python - <<'PYCODE'
+          import os, subprocess, sys
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          import sqlalchemy as sa
+          url = sa.engine.make_url(os.environ["DATABASE_URL"]).set(drivername="postgresql+psycopg")
+          name = "sora_exit_synthetic"
+          admin = sa.create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+          report = Path(os.environ["RUNNER_TEMP"]) / "owner-exit-postgres.xml"
+          try:
+              with admin.connect() as conn:
+                  conn.execute(sa.text('CREATE DATABASE "sora_exit_synthetic"'))
+              try:
+                  child = subprocess.run([sys.executable, "-m", "pytest", "-v", "--tb=short", "--timeout=90",
+                      "tests/test_pilot_owner_exit.py", "tests/test_pilot_owner_exit_cli.py",
+                      "--junitxml=" + str(report)], env={**os.environ,
+                      "PILOT_EXIT_TEST_URL": url.set(database=name).render_as_string(hide_password=False)})
+                  assert child.returncode == 0, "Owner exit PostgreSQL checks failed"
+                  cases = list(ET.parse(report).iter("testcase"))
+                  required = {"test_pg_inflight_variant_finishes_before_block_and_cleanup",
+                      "test_pg_cleanup_holds_writers_and_second_cleanup_refuses_stale_plan",
+                      "test_pg_cli_plan_and_apply_use_the_same_reviewed_target"}
+                  assert required <= {case.attrib["name"] for case in cases}
+                  assert all(case.find(kind) is None for case in cases for kind in ("failure", "error", "skipped"))
+                  print(f"{len(cases)} owner-exit PostgreSQL cases passed; 0 skipped")
+              finally:
+                  with admin.connect() as conn:
+                      conn.execute(sa.text('DROP DATABASE "sora_exit_synthetic" WITH (FORCE)'))
+          finally:
+              admin.dispose()
+          PYCODE
+        env:
+          DATABASE_URL: "postgresql://sora:sora2026@localhost:5432/sora_earth"
+          TEST_DATABASE_URL: "postgresql://sora:sora2026@localhost:5432/sora_earth"
+          REDIS_URL: ""
+          SORA_OFFLINE: "1"
+          RUN_SCHEDULER: "false"
+
       # The migration e8f9a1b2c3d4 appends stale_since and stale_reason to the
       # regional_esg_snapshot view. This test verifies that after upgrade head,
       # the view exposes those columns and preserves the original eight.

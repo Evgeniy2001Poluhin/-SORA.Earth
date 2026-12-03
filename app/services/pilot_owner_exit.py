@@ -26,6 +26,8 @@ def owner_data_exit(session_factory, *, actor_id, owner_id, expected_plan=None):
             elif dialect == 'postgresql':
                 # Short maintenance transaction. Blocks writers, including an
                 # already-authorized save racing account blocking; not readers.
+                session.execute(sa.text("SET LOCAL lock_timeout = '5s'"))
+                session.execute(sa.text("SET LOCAL statement_timeout = '60s'"))
                 session.execute(sa.text('LOCK TABLE users, evaluations, predictions_log IN SHARE ROW EXCLUSIVE MODE'))
             else:
                 raise ExitRefused('unsupported database')
@@ -46,7 +48,7 @@ def owner_data_exit(session_factory, *, actor_id, owner_id, expected_plan=None):
             if expected_plan is None:
                 session.rollback()
                 return plan
-            if expected_plan != plan:
+            if json.dumps(expected_plan, sort_keys=True, allow_nan=False) != json.dumps(plan, sort_keys=True, allow_nan=False):
                 raise ExitRefused('plan changed; review a fresh plan')
             if ids['evaluation']:
                 foreign_child = session.execute(sa.select(Evaluation.id).where(
