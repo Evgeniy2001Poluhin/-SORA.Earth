@@ -85,6 +85,13 @@ class World(SimpleNamespace):
     def session(self):
         return self.Session()
 
+    def mirror_account(self, account):
+        from app.auth import SessionLocal as account_sessions
+        with account_sessions() as source, self.Session.begin() as target:
+            row = source.get(database.User, account.id)
+            target.merge(database.User(**{column.name: getattr(row, column.name)
+                                         for column in database.User.__table__.columns}))
+
     def count(self, model, **where):
         with self.Session() as s:
             q = s.query(model)
@@ -142,6 +149,15 @@ def world(client, make_account, monkeypatch, tmp_path):
                               connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+
+    # Saving now rechecks and locks the owner in the same project transaction.
+    # Mirror the synthetic accounts into this deliberately separate database.
+    from app.auth import SessionLocal as account_sessions
+    with account_sessions() as source, Session.begin() as target:
+        for person in vars(people).values():
+            row = source.get(database.User, person.id)
+            target.add(database.User(**{column.name: getattr(row, column.name)
+                                       for column in database.User.__table__.columns}))
 
     now = datetime.utcnow()
     with Session() as s:
@@ -231,6 +247,7 @@ def test_a_bad_token_is_401_and_never_anonymous(client, world, make_account, kin
 @pytest.mark.parametrize("role", ["specialist", "admin"])
 def test_a_save_writes_both_rows_under_the_callers_account(client, world, make_account, role):
     saver = make_account(prefix=f"saver-{role}", role=role)
+    world.mirror_account(saver)
     r = client.post("/api/v1/evaluate?save=true", json=PROJECT, headers=H(saver))
 
     assert r.status_code == 201, r.text
@@ -1317,6 +1334,7 @@ def test_saved_pdf_openapi_declares_binary_document(client):
 def test_a_save_stores_one_of_the_three_risk_names(client, world, make_account):
     """The names the filter below maps to are the ones calculate_esg stores."""
     saver = make_account(prefix="risk-save", role="specialist")
+    world.mirror_account(saver)
     r = client.post("/api/v1/evaluate?save=true", json=PROJECT, headers=H(saver))
     assert r.status_code == 201, r.text
     with world.session() as s:

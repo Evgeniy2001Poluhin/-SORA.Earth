@@ -26,8 +26,37 @@ export type HistoryItem = {
   lon: number | null;
   created_at: string | null;
   saved_at_utc?: string | null;
+  calculation_provenance?: CalculationProvenance | null;
+  source_evaluation_id?: number | null;
+  variant_of_evaluation_id?: number | null;
   owner_user_id?: string | null;
   data_scope?: string | null;
+};
+
+export type ProvenanceValue = {
+  name: string;
+  value: unknown;
+  unit?: string | null;
+  source?: string | null;
+  series?: string | null;
+  period?: string | number | null;
+  retrieved_at?: string | null;
+  status?: "known" | "unknown" | string;
+};
+
+export type CalculationProvenance = {
+  schema_version: number;
+  variant_of?: { evaluation_id: number };
+  methodology: {
+    id: string;
+    calculation_kind: string;
+    weights: Record<string, number>;
+  };
+  location: { country?: string | null; region?: string | null; benchmark_country?: string | null };
+  inputs: ProvenanceValue[];
+  calculation_values: ProvenanceValue[];
+  model: { status: string; identity?: string | null; role?: string | null };
+  response_context?: { used_in_score: false; values: unknown };
 };
 export type HistoryPage = { items: HistoryItem[]; total: number; limit: number; offset: number };
 export type HistoryParams = { region?: string; risk_level?: "LOW" | "MED" | "HIGH"; date_from?: string; date_to?: string; min_score?: number; max_score?: number; limit?: number; offset?: number };

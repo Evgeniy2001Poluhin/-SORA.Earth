@@ -31,6 +31,16 @@ MAX_CIPHER = 8 * 1024**3
 RESERVE = 1024**3
 
 
+def database_name(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", value, re.ASCII):
+        raise ValueError("invalid_database_name")
+    return value
+
+
+def dump_pattern(database):
+    return re.compile(re.escape(database_name(database)) + r"_(\d{8}T\d{6}Z)\.dump\Z", re.ASCII)
+
+
 def backup_id(value):
     if not isinstance(value, str) or not ID.fullmatch(value):
         raise ValueError("invalid_backup_id")
@@ -58,12 +68,16 @@ def digest(path):
     return h.hexdigest()
 
 
-def load_manifest(raw, expected_id):
+def load_manifest(raw, expected_id, database=None):
     if len(raw) > MAX_MANIFEST:
         raise ValueError("manifest_too_large")
     obj = json.loads(raw)
     if obj.get("version") != VERSION or obj.get("backup_id") != backup_id(expected_id):
         raise ValueError("wrong_manifest_identity")
+    if "database" in obj:
+        database_name(obj["database"])
+    if database is not None and obj.get("database", "sora_earth") != database_name(database):
+        raise ValueError("wrong_database_identity")
     stamp = datetime.strptime(expected_id, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
     if obj.get("created_utc") != stamp.isoformat():
         raise ValueError("wrong_backup_time")
@@ -83,12 +97,12 @@ def load_manifest(raw, expected_id):
     return obj
 
 
-def read_manifest(root, ident):
+def read_manifest(root, ident, database=None):
     folder = directory(directory(root) / backup_id(ident))
     path = regular(folder / "manifest.json")
     with path.open("rb") as source:
         raw = source.read(MAX_MANIFEST + 1)
-    return load_manifest(raw, ident), raw
+    return load_manifest(raw, ident, database), raw
 
 
 def verify(folder, manifest):
@@ -120,7 +134,7 @@ def lock(root):
         os.close(fd)
 
 
-def serve(root, request, output):
+def serve(root, request, output, database=None):
     # SSH_ORIGINAL_COMMAND is data, never evaluated as a shell command.
     if not isinstance(request, str) or len(request) > 200:
         raise ValueError("invalid_request")
@@ -129,11 +143,14 @@ def serve(root, request, output):
         ids = sorted(p.name for p in directory(root).iterdir()
                      if ID.fullmatch(p.name) and not p.is_symlink() and p.is_dir()
                      and (p / "manifest.json").is_file())[-64:]
+        if database is not None:
+            for ident in ids:
+                read_manifest(root, ident, database)
         output.write(json.dumps(ids).encode())
         return
     if len(tokens) not in (2, 3):
         raise ValueError("invalid_request")
-    manifest, raw = read_manifest(root, tokens[1])
+    manifest, raw = read_manifest(root, tokens[1], database)
     if tokens[0] == "manifest" and len(tokens) == 2:
         output.write(raw)
     elif tokens[0] == "part" and len(tokens) == 3 and tokens[2] in PARTS:
@@ -149,7 +166,8 @@ def serve(root, request, output):
 def export(args):
     os.umask(0o077)
     source = regular(args.dump)
-    match = re.fullmatch(r"sora_earth_(\d{8}T\d{6}Z)\.dump", source.name, re.ASCII)
+    database = database_name(getattr(args, "database", "sora_earth"))
+    match = dump_pattern(database).fullmatch(source.name)
     if not match:
         raise ValueError("unexpected_dump_name")
     ident = backup_id(match[1])
@@ -173,6 +191,8 @@ def export(args):
         target = args.root / ident
         if target.exists() or target.is_symlink():
             manifest, _ = read_manifest(args.root, ident)
+            if manifest.get("database", "sora_earth") != database:
+                raise ValueError("wrong_database_identity")
             if manifest.get("source_dump_sha256") != recorded:
                 raise ValueError("immutable_source_changed")
             verify(target, manifest)
@@ -187,7 +207,7 @@ def export(args):
             after = source.stat()
             if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
                 raise ValueError("source_changed")
-            metadata = {"version": VERSION, "backup_id": ident,
+            metadata = {"version": VERSION, "backup_id": ident, "database": database,
                         "dump_sha256": digest(plain / "dump"),
                         "schema_revision": "inside_dump_not_inspected"}
             if metadata["dump_sha256"] != recorded:
@@ -205,7 +225,7 @@ def export(args):
                                check=True, timeout=600, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 files = {name: {"bytes": (stage / name).stat().st_size, "sha256": digest(stage / name)}
                          for name in sorted(PARTS)}
-                manifest = {"version": VERSION, "backup_id": ident,
+                manifest = {"version": VERSION, "backup_id": ident, "database": database,
                             "created_utc": created.isoformat(),
                             "source_dump_sha256": recorded, "files": files}
                 raw = json.dumps(manifest, indent=2).encode()
@@ -280,7 +300,7 @@ def fetch_bytes(remote, request, limit):
     return output.getvalue()
 
 
-def pull(root, remote):
+def pull(root, remote, database=None):
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with lock(root):
         completed = root / "completed"
@@ -296,10 +316,10 @@ def pull(root, remote):
         # Newest first: interruption cannot starve the fresh recovery point.
         for ident in reversed(ids):
             raw = fetch_bytes(remote, "manifest " + ident, MAX_MANIFEST)
-            manifest = load_manifest(raw, ident)
+            manifest = load_manifest(raw, ident, database)
             target = completed / ident
             if target.exists() or target.is_symlink():
-                local, local_raw = read_manifest(completed, ident)
+                local, local_raw = read_manifest(completed, ident, database)
                 if local_raw != raw:
                     raise ValueError("immutable_manifest_changed")
                 verify(target, local)
@@ -331,13 +351,13 @@ def pull(root, remote):
                 "decryption": "not_checked", "retention": "no_deletion"}
 
 
-def status(root):
+def status(root, database=None):
     completed = directory(directory(root) / "completed")
     ids = sorted(p.name for p in completed.iterdir()
                  if ID.fullmatch(p.name) and p.is_dir() and not p.is_symlink())
     if not ids:
         raise ValueError("no_completed_backups")
-    manifest, _ = read_manifest(completed, ids[-1])
+    manifest, _ = read_manifest(completed, ids[-1], database)
     verify(completed / ids[-1], manifest)
     age = (datetime.now(timezone.utc) - datetime.fromisoformat(manifest["created_utc"])).total_seconds()
     return {"latest_backup": ids[-1], "verified_completed_count": 1,
@@ -354,7 +374,7 @@ def restore_files(args):
     """
     os.umask(0o077)
     source = directory(args.backup)
-    manifest, _ = read_manifest(source.parent, source.name)
+    manifest, _ = read_manifest(source.parent, source.name, getattr(args, "database", None))
     verify(source, manifest)
     regular(args.identity)
     if args.output.exists() or args.output.is_symlink():
@@ -388,6 +408,8 @@ def restore_files(args):
         if (metadata.get("version") != VERSION or metadata.get("backup_id") != source.name
                 or metadata.get("dump_sha256") != digest(stage / "dump")):
             raise ValueError("decrypted_dump_integrity_failure")
+        if "database" in manifest and metadata.get("database") != manifest["database"]:
+            raise ValueError("decrypted_database_identity_failure")
         archive.unlink()
         stage.rename(args.output)
     finally:
@@ -426,25 +448,29 @@ def main():
     recovery.add_argument("--identity", type=Path, required=True)
     recovery.add_argument("--output", type=Path, required=True)
     recovery.add_argument("--crypto-python", default=sys.executable)
+    for command in (out, latest):
+        command.add_argument("--database", default="sora_earth", type=database_name)
+    for command in (reader, client, probe, recovery):
+        command.add_argument("--database", default=None, type=database_name)
     args = parser.parse_args()
     try:
         if args.action == "export-latest":
             candidates = sorted(p for p in directory(args.source).iterdir()
-                                if re.fullmatch(r"sora_earth_\d{8}T\d{6}Z\.dump", p.name, re.ASCII))
+                                if dump_pattern(args.database).fullmatch(p.name))
             if not candidates:
                 raise ValueError("no_local_dumps")
             args.dump = candidates[-1]
         if args.action == "serve":
-            serve(args.root, os.environ.get("SSH_ORIGINAL_COMMAND", ""), sys.stdout.buffer)
+            serve(args.root, os.environ.get("SSH_ORIGINAL_COMMAND", ""), sys.stdout.buffer, args.database)
         else:
             if args.action in ("export", "export-latest"):
                 result = export(args)
             elif args.action == "status":
-                result = status(args.root)
+                result = status(args.root, args.database)
             elif args.action == "restore-files":
                 result = restore_files(args)
             else:
-                result = pull(args.root, SSH(args))
+                result = pull(args.root, SSH(args), args.database)
             print(json.dumps(result))
             if result.get("freshness") == "fail":
                 return 1

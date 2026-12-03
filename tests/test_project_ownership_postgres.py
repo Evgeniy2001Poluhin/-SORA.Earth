@@ -138,8 +138,10 @@ def test_the_constraints_defaults_and_indexes_are_there(scratch_db):
     schema = _schema(engine)
     for table in OWNED:
         assert (f"ck_{table}_owner_scope",) == tuple(n for n, _ in schema[table]["checks"])
-        assert schema[table]["fks"] == [
-            (f"fk_{table}_owner_user", ("owner_user_id",), "users", "RESTRICT")]
+        expected_fks = [(f"fk_{table}_owner_user", ("owner_user_id",), "users", "RESTRICT")]
+        if table == "evaluations":
+            expected_fks.append(("fk_evaluations_variant_source", ("source_evaluation_id",), "evaluations", "SET NULL"))
+        assert schema[table]["fks"] == expected_fks
         scope = [c for c in schema[table]["columns"] if c[0] == "data_scope"]
         assert scope == [("data_scope", "VARCHAR(16)", False, "'pilot'::character varying")]
     defs = dict(schema["indexes"])
@@ -230,7 +232,8 @@ def _save(engine, owner_id):
     return evaluation_store.save_evaluation(
         owner_user_id=owner_id, project=_project(), result=RESULT, recommendation="r",
         region_name="Europe", lat=50.0, lon=10.0, latency_ms=3.0, model_version="unknown",
-        threshold=0.5, session_factory=sessionmaker(bind=engine))
+        threshold=0.5, calculation_provenance={"schema_version": 1},
+        session_factory=sessionmaker(bind=engine))
 
 
 def test_a_save_is_one_commit_holding_both_rows(scratch_db):

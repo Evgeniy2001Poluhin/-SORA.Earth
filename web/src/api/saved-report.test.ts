@@ -34,3 +34,20 @@ describe("saved PDF transport", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+describe("saved PDF content guard", () => {
+  it.each(["", "<html>Sign in</html>", '{"detail":"not a report"}', "plain text"])('rejects a successful non-PDF response: %s', async body => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, {status:200, headers:{"content-type":"application/pdf"}})));
+    await expect(reportApi.savedPdf(42)).rejects.toThrow(/PDF/i);
+  });
+  it("passes a valid signature and caller cancellation signal", async () => {
+    const controller=new AbortController();const fetch=vi.fn(async()=>new Response("%PDF-1.7 synthetic",{headers:{"content-type":"application/pdf"}}));
+    vi.stubGlobal("fetch",fetch);
+    // The second parameter is added with the lifecycle fix; using spread keeps
+    // this pre-fix regression executable against the old one-argument API.
+    const download=reportApi.savedPdf as (id:number,opts?:{signal?:AbortSignal})=>Promise<Blob>;
+    await expect(download(42,{signal:controller.signal})).resolves.toBeTruthy();
+    const init=(fetch.mock.calls[0] as unknown as [RequestInfo,RequestInit])[1];
+    controller.abort();expect(init.signal?.aborted).toBe(true);
+  });
+});

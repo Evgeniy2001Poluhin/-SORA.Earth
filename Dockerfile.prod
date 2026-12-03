@@ -59,6 +59,10 @@ COPY web/ ./web/
 ARG VITE_API_BASE
 ENV VITE_API_BASE=${VITE_API_BASE}
 
+# Explicit closed-demo reminder; normal production builds keep it off.
+ARG VITE_CLOSED_PILOT=0
+ENV VITE_CLOSED_PILOT=${VITE_CLOSED_PILOT}
+
 # The other half of the isMock expression, exposed only so CI can turn mocks on
 # deliberately and watch the guard after `npm run build` reject the result.
 # Nothing sets it in normal use, and a build that does still fails -- which is

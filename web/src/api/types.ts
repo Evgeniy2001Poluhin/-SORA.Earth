@@ -1,9 +1,12 @@
 export type RiskLevel = "Low" | "Medium" | "High";
 export interface EvaluateRequest {
   project_name: string; country: string; budget_usd: number;
+  category?: string | null;
   co2_reduction_tons_per_year: number; social_impact_score: number; project_duration_months: number;
 }
 export interface EvaluateResponse {
+  /** Identity captured by this calculation; unrelated to the v2 registry. */
+  model_identity?: string | null;
   total_score: number; environment_score: number; social_score: number; economic_score: number;
   success_probability: number; success_probability_v2: number;
   recommendations: string[]; risk_level: RiskLevel;
@@ -20,6 +23,7 @@ export interface EvaluateResponse {
 export interface SavedEvaluation extends EvaluateResponse {
   saved: true;
   evaluation_id: number;
+  variant_of_evaluation_id?: number | null;
 }
 export interface ShapFeature {
   feature: string; value: number; shap_value: number;

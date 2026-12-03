@@ -18,6 +18,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
   return { ...actual, isMock: false };
 });
 
+import { fetchModelVersion } from "@/api/model";
 import { ModelBadge } from "./ModelBadge";
 import { isMock } from "@/api/mock";
 import { renderWithQuery } from "@/test/utils";
@@ -34,9 +35,9 @@ function stubModel(versionStatus: number, versionBody: unknown, statusBody: unkn
   }) as unknown as typeof fetch;
 }
 
-/** The badge element, once the query has resolved past its "model…" state. */
+/** The badge element, once the query has resolved past its "Registry…" state. */
 async function settledBadge(container: HTMLElement): Promise<HTMLElement> {
-  await waitFor(() => expect(container.textContent).not.toContain("model…"));
+  await waitFor(() => expect(container.textContent).not.toContain("Registry…"));
   const el = container.querySelector<HTMLElement>(".model-badge");
   if (!el) throw new Error("no badge rendered");
   return el;
@@ -58,10 +59,10 @@ describe("ModelBadge when the server sends no alias", () => {
     const { container } = renderWithQuery(<ModelBadge />);
     const badge = await settledBadge(container);
 
-    expect(badge.textContent).toBe("@unknown·v3f9a1c2e");
+    expect(badge.textContent).toBe("Registry@unknown·v3f9a1c2e");
     expect(badge.className).toContain("model-badge--unknown");
     expect(badge.textContent).not.toContain("production");
-    expect(badge.getAttribute("title")).toBe("esg-success-predictor v3f9a1c2e7b8d @unknown");
+    expect(badge.getAttribute("title")).toBe("esg-success-predictor v3f9a1c2e7b8d @unknown. Registry identity only; see the evaluation for its calculation model.");
   });
 });
 
@@ -79,10 +80,10 @@ describe("ModelBadge when the server sends no version", () => {
     const { container } = renderWithQuery(<ModelBadge />);
     const badge = await settledBadge(container);
 
-    expect(badge.textContent).toBe("@champion·unknown");
+    expect(badge.textContent).toBe("Registry@champion·unknown");
     expect(badge.textContent).not.toContain("2026");
     expect(badge.textContent).not.toContain("v-");
-    expect(badge.getAttribute("title")).toBe("esg-success-predictor version unknown @champion");
+    expect(badge.getAttribute("title")).toBe("esg-success-predictor version unknown @champion. Registry identity only; see the evaluation for its calculation model.");
   });
 });
 
@@ -96,9 +97,9 @@ describe("ModelBadge when the server sends empty strings", () => {
     const { container } = renderWithQuery(<ModelBadge />);
     const badge = await settledBadge(container);
 
-    expect(badge.textContent).toBe("@unknown·unknown");
+    expect(badge.textContent).toBe("Registry@unknown·unknown");
     expect(badge.textContent).not.toContain("production");
-    expect(badge.getAttribute("title")).toBe("esg-success-predictor version unknown @unknown");
+    expect(badge.getAttribute("title")).toBe("esg-success-predictor version unknown @unknown. Registry identity only; see the evaluation for its calculation model.");
   });
 });
 
@@ -116,9 +117,9 @@ describe("ModelBadge when the server sends a real identity", () => {
     const { container } = renderWithQuery(<ModelBadge />);
     const badge = await settledBadge(container);
 
-    expect(badge.textContent).toBe("@champion·v3f9a1c2e");
+    expect(badge.textContent).toBe("Registry@champion·v3f9a1c2e");
     expect(badge.className).toContain("model-badge--champion");
-    expect(badge.getAttribute("title")).toBe("esg-success-predictor v3f9a1c2e7b8d @champion");
+    expect(badge.getAttribute("title")).toBe("esg-success-predictor v3f9a1c2e7b8d @champion. Registry identity only; see the evaluation for its calculation model.");
   });
 });
 
@@ -130,7 +131,7 @@ describe("ModelBadge when the backend has no model loaded", () => {
   it("keeps the error branch and does not show a version", async () => {
     stubModel(503, { detail: "no model bundle loaded" });
     const { container } = renderWithQuery(<ModelBadge />);
-    await waitFor(() => expect(container.textContent).toContain("model: n/a"));
+    await waitFor(() => expect(container.textContent).toContain("Registry unavailable"));
 
     expect(container.textContent).not.toContain("@");
     expect(container.textContent).not.toContain("None");
@@ -148,5 +149,17 @@ describe("ModelBadge stylesheet", () => {
     const rule = modelBadgeCss.match(/\.model-badge--unknown\s*\{([^}]*)\}/);
     expect(rule, "no .model-badge--unknown rule in ModelBadge.css").not.toBeNull();
     expect(rule![1]).toContain("var(--muted)");
+  });
+});
+
+
+describe("registry and calculation metadata are independent", () => {
+  it("never fetches or attaches v1 model training metadata to a registry identity", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({name:"registry-model", alias:"shadow", version:"registry-17"}), {status:200}));
+    globalThis.fetch = fetch as typeof globalThis.fetch;
+    const result = await fetchModelVersion();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith("/api/v2/model/version");
+    expect(result).toEqual({name:"registry-model",alias:"shadow",version:"registry-17"});
   });
 });

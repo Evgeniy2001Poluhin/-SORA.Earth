@@ -1,3 +1,4 @@
+import { calculationModelText, CALCULATION_MODEL_NOTE } from "./calculationModel";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { reportApi } from "../../api/endpoints/report";
 import Combobox from "../../components/Combobox";
@@ -15,7 +16,7 @@ import type { EvaluateRequest, EvaluateResponse, ExplainResponse, RiskLevel } fr
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/store/auth";
 import { saveAccess } from "@/app/access";
-import { isSessionEnded } from "@/lib/session";
+import { isSessionEnded, session } from "@/lib/session";
 import { UncertaintyCard } from "./UncertaintyCard";
 import { SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE } from "./successProbabilityNote";
 import { useServiceSnapshot } from "./useServiceHealth";
@@ -73,6 +74,12 @@ export function EvaluatePage() {
   const canSave = saveAccess(user);
   const [form, setForm] = useState<EvaluateRequest>(PRESETS[0].body);
   const [activePreset, setActivePreset] = useState("solar");
+  const [variantSelection, setVariantSelection] = useState<{ id: number; account: string | null; epoch: number } | null>(null);
+  // Selection belongs to the session that made it. Derive visibility instead
+  // of resetting state from an effect after another account has rendered.
+  const variantOf = variantSelection && variantSelection.account === (user?.user_id ?? null) && variantSelection.epoch === epoch
+    ? variantSelection.id : null;
+  const setVariantOf = (id: number | null) => setVariantSelection(id === null ? null : { id, account: user?.user_id ?? null, epoch });
   const [run, setRun] = useState<Run | null>(null);
   const [busy, setBusy] = useState<null | "calculate" | "save">(null);
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
@@ -99,13 +106,17 @@ export function EvaluatePage() {
     retry: false,
   });
   const closeSnapshot = () => setSearchParams({}, { replace: true });
-  const applySnapshotInputs = (it: HistoryItem) => {
+  const applySnapshotInputs = (it: HistoryItem, linked = false) => {
     if (it.budget == null || it.co2_reduction == null || it.social_impact == null || it.duration_months == null) return;
-    // The stored region is a region, not the country it was computed for: the
-    // country is left for the user to choose before anything is calculated.
+    // A region alone cannot recover the country. Linked variants may reuse
+    // a country explicitly captured in the saved provenance.
+    const country = it.calculation_provenance?.location.country;
+    const category = it.calculation_provenance?.inputs.find((x) => x.name === "category");
+    setVariantOf(linked ? it.id : null);
     setForm({
       project_name: it.name ?? "",
-      country: "",
+      country: linked && typeof country === "string" ? country : "",
+      ...(category && (typeof category.value === "string" || category.value === null) ? { category: category.value } : {}),
       budget_usd: it.budget,
       co2_reduction_tons_per_year: it.co2_reduction,
       social_impact_score: it.social_impact,
@@ -115,7 +126,7 @@ export function EvaluatePage() {
   };
 
   const evalMut = useMutation({ mutationFn: (b: EvaluateRequest) => evaluateApi.evaluate(b) });
-  const saveMut = useMutation({ mutationFn: evaluateApi.save });
+  const saveMut = useMutation({ mutationFn: ({ payload, source }: { payload: EvaluateRequest; source?: number }) => evaluateApi.save(payload, { variantOf: source }) });
   const rankMut = useMutation({ mutationFn: evaluateApi.ranking });
   const mcMut = useMutation({ mutationFn: evaluateApi.monteCarlo });
   const explainMut = useMutation({ mutationFn: evaluateApi.explain });
@@ -149,7 +160,7 @@ export function EvaluatePage() {
   const service = useServiceSnapshot();
   const countryList = useMemo(()=> countries ? Object.keys(countries).sort() : [], [countries]);
   const setField = <K extends keyof EvaluateRequest>(k:K, v:EvaluateRequest[K]) => setForm(s=>({...s,[k]:v}));
-  const applyPreset = (id:string) => { const p=PRESETS.find(x=>x.id===id); if(!p) return; setForm(p.body); setActivePreset(id); };
+  const applyPreset = (id:string) => { const p=PRESETS.find(x=>x.id===id); if(!p) return; setForm(p.body); setActivePreset(id); setVariantOf(null); };
   const submit = async (mode: "calculate" | "save") => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -162,7 +173,7 @@ export function EvaluatePage() {
       if (mode === "save") {
         // Saving computes again on the server: what is shown is this call's
         // answer, the one that was stored -- not an earlier calculation.
-        const saved = await saveMut.mutateAsync(payload);
+        const saved = await saveMut.mutateAsync({ payload, source: variantOf ?? undefined });
         answer = saved;
         save = { kind: "saved", id: saved.evaluation_id };
       } else {
@@ -237,7 +248,7 @@ export function EvaluatePage() {
         <tr><td class="k">Economic</td><td>${escapeHtml(result?.economic_score?.toFixed(1))}</td></tr>
       </table>
       <h3>Recommendations</h3><ul>${rows}</ul>
-      <div class="muted" style="margin-top:40px;font-size:10px">Generated ${escapeHtml(new Date().toISOString())} · Formula score + experimental ML estimate · models reported by the service at export: ${escapeHtml(service.models)}</div>
+      <div class="muted" style="margin-top:40px;font-size:10px">Generated ${escapeHtml(new Date().toISOString())} · Formula score + experimental ML estimate · Model used for probability: ${escapeHtml(calculationModelText(result?.model_identity))}. ${escapeHtml(CALCULATION_MODEL_NOTE)}</div>
       </body></html>`);
     w.document.close(); setTimeout(()=>w.print(), 300);
   };
@@ -267,7 +278,8 @@ export function EvaluatePage() {
           query={snapshot}
           invalid={snapshotId == null}
           onClose={closeSnapshot}
-          onUseInputs={applySnapshotInputs}
+          onUseInputs={(it) => applySnapshotInputs(it)}
+          onCreateVariant={(it) => { applySnapshotInputs(it, true); closeSnapshot(); }}
         />
       )}
 
@@ -275,6 +287,12 @@ export function EvaluatePage() {
         <aside className="card">
           <div className="card-head"><h3>Project parameters</h3></div>
           <div className="card-body">
+            {variantOf !== null && <section aria-label="Variant source" className="ev-save-note">
+              <p>New variant of evaluation #{variantOf}. This uses the current calculation settings; the original stays unchanged.</p>
+              <p>Category: {form.category === undefined ? "not recorded; the current default applies" : form.category ?? "not recorded"}</p>
+              {!form.country && <p>Country was not recorded. Choose a country before calculating.</p>}
+              <button type="button" className="ev-tab" onClick={() => setVariantOf(null)}>Save independently</button>
+            </section>}
             <div className="ev-presets">
               {PRESETS.map(p => <button key={p.id} className={activePreset===p.id?"active":""} onClick={()=>applyPreset(p.id)}>{p.label}</button>)}
             </div>
@@ -309,7 +327,7 @@ export function EvaluatePage() {
                 {busy === "calculate" ? "Calculating…" : "Calculate"}
               </button>
               {canSave === "allowed" && (
-                <button className="ev-btn ev-btn-save" onClick={() => void submit("save")} disabled={busy !== null || !form.country}>
+                <button className="ev-btn ev-btn-save" onClick={(event) => { if (event.detail <= 1) void submit("save"); }} disabled={busy !== null || !form.country}>
                   {busy === "save" ? "Saving…" : "Calculate and save"}
                 </button>
               )}
@@ -383,6 +401,7 @@ export function EvaluatePage() {
                     <span className="dot"/>Download PDF
                   </button>
                 </div>
+                <p className="muted" aria-label="Calculation model">Model used for probability: {calculationModelText(result.model_identity)}. {CALCULATION_MODEL_NOTE}</p>
                 <div className="ev-bars">
                   <Bar kind="env" k="Environment" v={result.environment_score}/>
                   <Bar kind="soc" k="Social"      v={result.social_score}/>
@@ -434,28 +453,52 @@ const shown = (v: number | null | undefined, digits = 1) =>
  * A saved evaluation as the server stored it. Read-only: opening it does not
  * recalculate anything, and a missing column is shown as missing.
  */
-function SnapshotCard({ query, invalid, onClose, onUseInputs }: {
+function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }: {
   query: { data?: HistoryItem; error: unknown; isPending: boolean; fetchStatus: string };
   invalid: boolean;
   onClose: () => void;
   onUseInputs: (it: HistoryItem) => void;
+  onCreateVariant: (it: HistoryItem) => void;
 }) {
+  const actor = useAuth((s) => s.user);
   const [pdfPending, setPdfPending] = useState(false);
   const [pdfError, setPdfError] = useState("");
+  const pdfRequest = useRef<AbortController | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      pdfRequest.current?.abort();
+      pdfRequest.current = null;
+    };
+  }, []);
   const it = query.data;
   const downloadSavedPdf = async () => {
-    if (!it || pdfPending) return;
+    if (!it || !mounted.current || pdfRequest.current) return;
+    const controller = new AbortController();
+    pdfRequest.current = controller;
+    const epoch = session.epoch();
     setPdfPending(true); setPdfError("");
     try {
-      const blob = await reportApi.savedPdf(it.id);
+      const blob = await reportApi.savedPdf(it.id, { signal: controller.signal });
+      // A transport may finish despite abort. A closed/replaced card no longer
+      // owns the download, even if its account is still signed in.
+      if (!mounted.current || controller.signal.aborted || !session.isCurrent(epoch)) return;
       const url = URL.createObjectURL(blob);
       try {
         const link = document.createElement("a");
         link.href = url; link.download = `SORA_Evaluation_${it.id}.pdf`;
         document.body.appendChild(link); link.click(); link.remove();
       } finally { URL.revokeObjectURL(url); }
-    } catch (error) { if (!isSessionEnded(error)) setPdfError("Could not download the saved report. Please try again."); }
-    finally { setPdfPending(false); }
+    } catch (error) {
+      if (mounted.current && session.isCurrent(epoch) && !controller.signal.aborted && !isSessionEnded(error)) {
+        setPdfError("Could not download the saved report. Please try again.");
+      }
+    } finally {
+      if (pdfRequest.current === controller) pdfRequest.current = null;
+      if (mounted.current && session.isCurrent(epoch)) setPdfPending(false);
+    }
   };
   const complete = !!it && it.budget != null && it.co2_reduction != null && it.social_impact != null && it.duration_months != null;
   let body: React.ReactNode;
@@ -480,13 +523,22 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs }: {
         <Row k="Saved" v={formatSavedAt(it)}/>
       </div>
       <p className="ev-save-note">
-        As stored when it was saved; not recalculated. The record keeps the region, not the country,
-        so a new calculation needs a country chosen.
+        As stored when it was saved; not recalculated. A new calculation uses the current settings.
+        {!it.calculation_provenance?.location.country && " Country was not recorded; choose one for the new calculation."}
       </p>
+      {it.variant_of_evaluation_id != null && <p className="ev-save-note">
+        Variant of evaluation #{it.variant_of_evaluation_id}. {it.source_evaluation_id != null
+          ? <Link to={`/evaluate?snapshot=${it.source_evaluation_id}`}>Open original evaluation</Link>
+          : "Original link is unavailable. The historical source id is retained."}
+      </p>}
+      <SavedProvenance provenance={it.calculation_provenance}/>
       <button type="button" className="ev-btn" disabled={pdfPending} onClick={downloadSavedPdf}>
         {pdfPending ? "Preparing report…" : "Download saved PDF"}
       </button>
       {pdfError && <p role="alert">{pdfError}</p>}
+      {saveAccess(actor) === "allowed" && (actor?.role === "specialist" || it.owner_user_id === actor?.user_id) && (
+        <button type="button" className="ev-btn" disabled={!complete} onClick={() => onCreateVariant(it)}>Create linked variant</button>
+      )}
       <button type="button" className="ev-btn" disabled={!complete} onClick={() => onUseInputs(it)}>
         {complete ? "Use these inputs in the form" : "Inputs incomplete: cannot reuse"}
       </button>
@@ -499,6 +551,50 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs }: {
         <button type="button" className="ev-tab" onClick={onClose}>Close</button>
       </div>
       <div className="card-body">{body}</div>
+    </section>
+  );
+}
+
+function provenanceValue(value: unknown) {
+  if (value === null || value === undefined || value === "") return "Not recorded";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function SavedProvenance({provenance}:{provenance:HistoryItem["calculation_provenance"]}) {
+  if (!provenance) return (
+    <section className="ev-provenance" aria-label="Calculation provenance">
+      <h4>Calculation provenance</h4>
+      <p>Not recorded for this legacy evaluation. Current models and reference data were not used to reconstruct it.</p>
+    </section>
+  );
+  const model = calculationModelText(provenance.model.identity, provenance.model.status);
+  return (
+    <section className="ev-provenance" aria-label="Calculation provenance">
+      <h4>Calculation provenance</h4>
+      <dl>
+        <div><dt>Methodology</dt><dd>{provenance.methodology.id}</dd></div>
+        <div><dt>Snapshot schema</dt><dd>{provenance.schema_version}</dd></div>
+        <div><dt>Country</dt><dd>{provenanceValue(provenance.location.country)}</dd></div>
+        <div><dt>Benchmark country</dt><dd>{provenanceValue(provenance.location.benchmark_country)}</dd></div>
+        <div><dt>Region</dt><dd>{provenanceValue(provenance.location.region)}</dd></div>
+        <div><dt>Model used for probability</dt><dd>{model}</dd></div>
+      </dl>
+      <p>{CALCULATION_MODEL_NOTE}</p>
+      <h5>Stored inputs</h5>
+      <ul>
+        {provenance.inputs.map((item) => <li key={item.name}>
+          <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
+        </li>)}
+      </ul>
+      <h5>Values used in the calculation</h5>
+      <ul>
+        {provenance.calculation_values.map((item) => <li key={item.name}>
+          <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
+          {`; ${item.source ?? "source unknown"}; ${item.period ?? "period unknown"}`}
+        </li>)}
+      </ul>
+      {provenance.response_context && <p>Additional response context was stored separately and was not used in the score.</p>}
     </section>
   );
 }

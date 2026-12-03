@@ -149,8 +149,8 @@ export default function OnboardingTour({ runSignal = 0 }: { runSignal?: number }
     if (d.type === EVENTS.STEP_BEFORE) measure();
     // The card is hidden until Joyride opens it, and a focus call made while it
     // mounts does nothing. Focus Next once the card is open, without scrolling.
-    // The welcome card is left alone, as Joyride left it.
-    if (d.type === EVENTS.TOOLTIP && d.index > 0) window.setTimeout(focusNext, 0);
+    // Include the welcome card so keyboard focus cannot start behind its overlay.
+    if (d.type === EVENTS.TOOLTIP) window.setTimeout(focusNext, 0);
     if (([STATUS.FINISHED, STATUS.SKIPPED] as string[]).includes(d.status)) {
       localStorage.setItem(KEY, "1");
       setRun(false);

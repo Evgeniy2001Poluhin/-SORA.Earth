@@ -4,7 +4,7 @@ Browser-based end-to-end tests for SORA.Earth accounts and project ownership.
 
 ## What it tests
 
-Six scenarios covering the ownership isolation model introduced by the accounts, ownership backend and ownership frontend changes:
+Seven workflows (eight browser tests, including the saved PDF access check) cover account and project isolation:
 
 1. **Anonymous**: Calculate works, save requires auth
 2. **Specialist A**: Saves once on double-click, persists across sessions
@@ -12,8 +12,15 @@ Six scenarios covering the ownership isolation model introduced by the accounts,
 4. **Context switch**: A→B clears all A's data, stops in-flight requests
 5. **Revocation**: Blocking A invalidates their session immediately
 6. **Error handling**: 503 shows error, keeps session, no auto-retry
+7. **Linked variants**: a new owned record keeps its original unchanged; history and PDF retain the relation, foreign and anonymous access is refused
 
 ## Running locally
+
+Use only a disposable local stack with synthetic accounts. These tests create
+users, save records and revoke an account: never point them at production or a
+shared user database. A green run verifies the technical workflow, not a pilot
+with real specialists or validation of the experimental probability.
+
 
 ```bash
 bash e2e/ownership/run-local.sh
@@ -48,7 +55,8 @@ e2e/ownership/
 │   ├── 03-isolation.spec.ts    # isolation + the saved-PDF test
 │   ├── 04-context-switch.spec.ts
 │   ├── 05-revocation.spec.ts
-│   └── 06-error-handling.spec.ts
+│   ├── 06-error-handling.spec.ts
+│   └── 07-variants.spec.ts
 ├── pdf_text.py                 # pypdf text extraction for the PDF test
 ├── generate-report.ts          # node --experimental-strip-types generate-report.ts
 ├── playwright.config.ts
@@ -70,7 +78,7 @@ After tests run, `generate-report.ts` produces `e2e-ownership-report.json`:
     {"name": "anonymous: ...", "status": "passed", "duration_ms": 1234},
     ...
   ],
-  "summary": {"total": 6, "passed": 6, "failed": 0, "skipped": 0}
+  "summary": {"total": 8, "passed": 8, "failed": 0, "skipped": 0}
 }
 ```
 
@@ -82,3 +90,34 @@ Synthetic only:
 - Usernames: `specialist_a`, `specialist_b`
 - Projects: `SpecialistA-Project-{timestamp}`, etc.
 - Values: budget=100000, co2=150, social_impact=7, duration=24
+
+## External local test stack
+
+If an operator already prepared an isolated migrated PostgreSQL instance and
+real-API SPA/backend, run the suite against its loopback URL:
+
+```bash
+cd e2e/ownership
+BASE_URL=http://127.0.0.1:18866 E2E_PYTHON=/path/to/venv/bin/python npm test
+```
+
+The URL above is an example, not a claim that a server is running. Confirm the
+listening PID belongs to your test launcher, record the source SHA and database
+name, and use Node22 with the lockfile's Playwright/browser revision. Do not
+reuse an occupied port or connect to a different backend just because it is
+healthy. Stop only the processes and remove only the disposable resources you
+created. Startup jobs/model training were disabled in the December1 local
+rehearsal; the saved PDF was parsed with pypdf, not searched as compressed bytes.
+
+Scenario7 follows the SPA navigation links. Repeated full document reloads
+unnecessarily redownload static assets and can spend the real100/minute request
+budget during a synthetic workflow; the application rate limiter is not disabled.
+
+## Native PostgreSQL / owner preview
+
+E2E_PG_MODE=native uses a new private Unix-socket cluster instead of Docker.
+E2E_BACKEND_PORT selects the loopback HTTP port; port8000 is refused.
+E2E_SERVE_ONLY=1 keeps the synthetic preview open until Ctrl-C instead of running
+Playwright. Local launcher startup hooks are disabled and its app/build/migration
+commands use an allowlisted environment.
+See [local rehearsal operation and limitations](../../docs/pilot/LOCAL_PILOT_REHEARSAL.md).

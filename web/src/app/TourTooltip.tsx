@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { TooltipRenderProps } from "react-joyride";
 import { cardWidthFor } from "./tourPlacement";
 
@@ -21,6 +21,8 @@ export default function TourTooltip({
   index, size, step, backProps, primaryProps, skipProps, tooltipProps, isLastStep,
 }: TooltipRenderProps) {
   const cardRef = useRef<HTMLElement | null>(null);
+  const titleId = useId();
+  const contentId = useId();
 
   // The card is as wide as the screen allows, leaving CARD_MARGIN each side.
   const [viewportWidth, setViewportWidth] = useState(() => document.documentElement.clientWidth);
@@ -86,6 +88,9 @@ export default function TourTooltip({
   return (
     <div
       {...tooltipProps}
+      aria-labelledby={step.title ? titleId : undefined}
+      aria-label={step.title ? undefined : "SORA.Earth tour"}
+      aria-describedby={contentId}
       ref={(el) => {
         cardRef.current = el;
         tooltipProps.ref(el);
@@ -107,9 +112,9 @@ export default function TourTooltip({
       </div>
       <div style={{ padding: "22px 24px 10px" }}>
         {step.title && (
-          <div style={{ fontSize: 20, fontWeight: 800, color: "#fff", letterSpacing: "-0.01em", textTransform: "uppercase", marginBottom: 10, lineHeight: 1.1 }}>{step.title}</div>
+          <div id={titleId} style={{ fontSize: 20, fontWeight: 800, color: "#fff", letterSpacing: "-0.01em", textTransform: "uppercase", marginBottom: 10, lineHeight: 1.1 }}>{step.title}</div>
         )}
-        <div style={{ fontSize: 13.5, lineHeight: 1.65, color: "#9fb4ac" }}>{step.content}</div>
+        <div id={contentId} style={{ fontSize: 13.5, lineHeight: 1.65, color: "#9fb4ac" }}>{step.content}</div>
       </div>
       {/* The footer wraps only when the buttons would not fit beside the dots,
           which happens on the narrowest phones with the longest last label. */}

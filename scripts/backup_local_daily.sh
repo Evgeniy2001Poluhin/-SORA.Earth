@@ -73,7 +73,12 @@ cd "$PROJECT_DIR"
 # Neither pg_dump nor pg_restore exists on this host, so there is nowhere else
 # for it to happen.
 CONTAINER_TMP="/tmp/sora_backup_$$.dump"
-DC=(docker compose -f "$COMPOSE_FILE" exec -T postgres)
+# Optional explicit routing for an independent compose project. Defaults keep
+# the existing production service unchanged; arguments stay in an array.
+DC=(docker compose)
+if [ -n "${COMPOSE_PROJECT:-}" ]; then DC+=(-p "$COMPOSE_PROJECT"); fi
+if [ -n "${COMPOSE_ENV_FILE:-}" ]; then DC+=(--env-file "$COMPOSE_ENV_FILE"); fi
+DC+=(-f "$COMPOSE_FILE" exec -T "${DB_SERVICE:-postgres}")
 
 container_cleanup() { "${DC[@]}" rm -f "$CONTAINER_TMP" >/dev/null 2>&1 || true; }
 trap 'cleanup; container_cleanup' EXIT

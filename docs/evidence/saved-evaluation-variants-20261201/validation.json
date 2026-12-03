@@ -1,0 +1,82 @@
+{
+  "base_commit": "87740ccb9debd5f166e4065bd8656319296fbce6",
+  "verified_at": "2026-12-01",
+  "backend": {
+    "full_suite_before_shared_unit_refactor": {
+      "passed": 202,
+      "failed": 0,
+      "skipped": 0
+    },
+    "current_integration_after_unit_refactor": {
+      "passed": 39,
+      "failed": 0,
+      "skipped": 0
+    },
+    "parent_PR529_index_only": {
+      "passed": 21,
+      "failed": 0,
+      "skipped": 0
+    },
+    "variant_specific_cases": 18,
+    "postgresql_concurrent_delete": "passed"
+  },
+  "ui": {
+    "passed": 64,
+    "failed": 0,
+    "build": "Node22 real API SPA passed",
+    "eslint_changed_files": "passed"
+  },
+  "browser": {
+    "previous_full_suite_before_session_selection_lint_refactor": {
+      "passed": 8,
+      "failed": 0
+    },
+    "current_full_suite": {
+      "passed": 7,
+      "failed": 1,
+      "cause": "macOS Clamshell/Maintenance Sleep interrupted the context-switch scenario; raw failure retained"
+    },
+    "targeted_context_after_wake": {
+      "passed": 1,
+      "failed": 0
+    },
+    "current_unique_scenarios_covered": 8,
+    "single_final_full_run_green": false,
+    "automatic_retries": 0,
+    "skipped": 0
+  },
+  "review": {
+    "kind": "independent native GPT static backend review",
+    "findings": 0,
+    "suggested_concurrent_delete_check": "implemented and passed"
+  },
+  "bound_source_sha256": {
+    "app/api/evaluate.py": "9998daae18b06132520fce72b297380a18b2974e7ea8714780ceb6eee9ecd2c1",
+    "app/main.py": "d84eeaf54ca1b3d90d5efd4acb433f55d5c167a4903d579ffe599c8ff6049b3d",
+    "app/database.py": "9591ed44aacd06cd5dc93426c0e9d7b7f578339369c333f96413fc3a2c47f8c8",
+    "app/schemas.py": "2e68483115d5fe1a9424c7afca53828c0c6ee3f3c3d79b18da4ed9be19db7ad2",
+    "app/services/evaluation_report.py": "dc51d9a09e2b8304831ed4fd2b56e8d893035634f86cdec03002b7870e37dc24",
+    "app/services/evaluation_store.py": "01801ce4a5146e72a7fd4165e8186c4947ee639de32c401134f4baf642b2f97c",
+    "app/services/evaluation_provenance.py": "bd4ba884b6799ee07e72d5c8128bc9929983383c9d25fec53fcbddd010fdfdf8",
+    "tests/test_project_ownership_postgres.py": "2497f27577d939e603ff15861fcf2405855e17162115be7e717bc7fd685955c5",
+    "tests/test_saved_evaluation_variants.py": "fe4cb5bd8731f4befd9c3b9fb677c9fdd0e35f257a35445d11e72e7ddb9dcc9a",
+    "alembic/versions/d7f2c8a9e431_add_evaluation_variant_source.py": "8bdabe79be5a5f23101edb1e1d58571e85bf090140f75cb372b1df0130a07514",
+    "web/src/api/endpoints/evaluate.ts": "33028cca9c7a4d3fc17eaead15590eedcd2214845ab651d561d3281b2eca15c6",
+    "web/src/api/endpoints/history.ts": "525a5b0f3150757e2081bf7e801c7350d31e310d50658c116f8fa2297415ce6d",
+    "web/src/api/types.ts": "219c316cd8571d3ddf774a206d06c7510edcc7f867ef2c18e90517602f8e73a6",
+    "web/src/features/evaluate/EvaluatePage.tsx": "2cd72be29fb4c8a32791e2834c2326026c8d0728b6b0de707f98b3a168b054f1",
+    "web/src/features/evaluate/EvaluatePage.variants.test.tsx": "428c5f37429251bd37ec89886fe233107502a7d3e1c51eb6455f25a1516d3b0a",
+    "web/src/features/history/HistoryPage.tsx": "01de1a5437ba843a9fecdd6d5d7d6849659885a23f52a6e5183c6f231c4447b8",
+    "web/src/features/history/HistoryPage.production.test.tsx": "f9ce8267a5690802753ccd1f168212f9e11c0ea53a1d530a7d9a26b38e584034",
+    "web/src/features/history/history.css": "ebc570d0757a6e0182d38848cbdf2de6af38c0b11fb6e42035ba9ae132a28f84",
+    "e2e/ownership/tests/07-variants.spec.ts": "ff5ab4eed43b7317dbfd4478786cc8d4e45242a4b836d11dff73aa8413ff823d",
+    "e2e/ownership/README.md": "7470db01759e1fe45db4fdae5f93c6f8768ef66b3cabeb20acb4b35def1816db",
+    "docs/pilot/SAVED_EVALUATION_VARIANTS.md": "43d30d46a3fe30c78a3204f04395094fc4ee3b79eb1664eae649ef4121a4ac7a"
+  },
+  "limits": [
+    "Local synthetic technical rehearsal, not a participant pilot or production deployment",
+    "No training or startup jobs; experimental probability remains unvalidated",
+    "Current final browser evidence is seven passes plus one explicit post-sleep recheck, not a single green eight-case run",
+    "Qwen SSH timed out; no inference was sent and no model completion is claimed"
+  ]
+}

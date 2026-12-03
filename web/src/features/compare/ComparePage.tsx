@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { evaluateApi } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, EvaluateProjectRequest } from "@/api/types";
@@ -18,8 +18,8 @@ function Field(props: { label: string; value: number; onChange: (v: number) => v
   return (
     <label className="cmp-field">
       <span>{props.label}</span>
-      <input type="number" value={props.value} step={props.step ?? 1} min={props.min} max={props.max}
-        onChange={e => props.onChange(Number(e.target.value))} />
+      <input type="number" value={Number.isFinite(props.value) ? props.value : ""} required step={props.step ?? 1} min={props.min} max={props.max}
+        onChange={e => props.onChange(e.target.value === "" ? Number.NaN : Number(e.target.value))} />
     </label>
   );
 }
@@ -72,28 +72,80 @@ function ResultCard(props: { side: Side; result: EvaluateResponse | undefined; l
 }
 
 function useSide(initial: EvaluateRequest, presetId: string) {
-  const [form, setForm] = useState<EvaluateRequest>(initial);
+  const [{ form, revision }, update] = useState({ form: initial, revision: 0 });
   const [active, setActive] = useState(presetId);
-  const mut = useMutation({ mutationFn: (b: EvaluateRequest) => evaluateApi.evaluate(b) });
-  return { form, setForm, active, setActive, mut };
+  const setForm = (next: EvaluateRequest) => {
+    update(previous => ({ form: next, revision: previous.revision + 1 }));
+    setActive("custom");
+  };
+  return { form, revision, setForm, active, setActive };
 }
+
+type PairInputs = Record<Side, EvaluateProjectRequest>;
+type PairRun = { inputs: PairInputs; revisions: Record<Side, number> };
+type SideAnswer = { result: EvaluateResponse; error?: never } | { result?: never; error: string };
+
+function usableResult(value: unknown): value is EvaluateResponse {
+  if (!value || typeof value !== "object") return false;
+  const r = value as Record<string, unknown>;
+  return ["total_score", "environment_score", "social_score", "economic_score", "success_probability"]
+    .every(key => typeof r[key] === "number" && Number.isFinite(r[key]))
+    && typeof r.risk_level === "string" && ["low", "med", "medium", "high"].includes(r.risk_level.toLowerCase());
+}
+function sideAnswer(answer: PromiseSettledResult<EvaluateResponse>): SideAnswer {
+  if (answer.status === "rejected") return { error: "Calculation failed. Run both again." };
+  return usableResult(answer.value) ? { result: answer.value } : { error: "The calculation response is incomplete or invalid. Run both again." };
+}
+function validInputs(form: EvaluateRequest): boolean {
+  // Match ProjectInput numeric limits, keeping this page's social scale 1–10.
+  return Boolean(form.project_name.trim() && form.country.trim())
+    && Number.isFinite(form.budget_usd) && form.budget_usd >= 1000 && form.budget_usd <= 100_000_000_000
+    && Number.isFinite(form.co2_reduction_tons_per_year) && form.co2_reduction_tons_per_year >= 0 && form.co2_reduction_tons_per_year <= 10000
+    && Number.isFinite(form.social_impact_score) && form.social_impact_score >= 1 && form.social_impact_score <= 10
+    && Number.isInteger(form.project_duration_months) && form.project_duration_months >= 1 && form.project_duration_months <= 120;
+}
+const payload = (form: EvaluateRequest): EvaluateProjectRequest => ({ ...form, region: form.country });
 
 export function ComparePage() {
   const A = useSide(PRESETS[0].body, "solar");
   const B = useSide(PRESETS[1].body, "wind");
 
-  const runBoth = () => {
-    const payloadA: EvaluateProjectRequest = { ...A.form, region: A.form.country };
-    const payloadB: EvaluateProjectRequest = { ...B.form, region: B.form.country };
-    A.mut.mutate(payloadA);
-    B.mut.mutate(payloadB);
+  const running = useRef(false);
+  const [inputProblem, setInputProblem] = useState(false);
+  // One result envelope per submitted pair. A partial failure must never pair
+  // a fresh answer with a score left over from an earlier comparison.
+  const comparison = useMutation({
+    retry: false,
+    mutationFn: async ({ inputs, revisions }: PairRun) => {
+      const [a, b] = await Promise.allSettled([
+        evaluateApi.evaluate(inputs.A), evaluateApi.evaluate(inputs.B),
+      ]);
+      return { inputs, revisions, A: sideAnswer(a), B: sideAnswer(b) };
+    },
+  });
+  const launch = () => {
+    if (running.current) return;
+    running.current = true;
+    void comparison.mutateAsync({ inputs: { A: payload(A.form), B: payload(B.form) }, revisions: { A: A.revision, B: B.revision } })
+      .catch(() => { /* Unexpected batch failures are rendered below. */ })
+      .finally(() => { running.current = false; });
   };
-  // Run the initial comparison once on mount; runBoth reads current form state
-  // and re-running it on every render would restart both mutations in a loop.
+  const runBoth = () => {
+    if (running.current) return;
+    if (!validInputs(A.form) || !validInputs(B.form)) { setInputProblem(true); return; }
+    setInputProblem(false);
+    launch();
+  };
+  // Run the valid initial presets once on mount; launch reads current form state
+  // and re-running it on every render would restart the batch in a loop.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { runBoth(); }, []);
+  useEffect(() => { launch(); }, []);
 
-  const ra = A.mut.data, rb = B.mut.data;
+  const batch = comparison.data;
+  const currentA = batch && A.revision === batch.revisions.A;
+  const currentB = batch && B.revision === batch.revisions.B;
+  const ra = !comparison.isPending && currentA ? batch?.A.result : undefined;
+  const rb = !comparison.isPending && currentB ? batch?.B.result : undefined;
   const diff = useMemo(() => {
     if (!ra || !rb) return null;
     return {
@@ -109,19 +161,25 @@ export function ComparePage() {
     <section className={"card cmp-col" + (winnerSide === side ? " col-winner" : "")}>
       <header className="cmp-col-head">
         <span className="eyebrow">{title}</span>
-        <input className="cmp-name" value={S.form.project_name} onChange={e => S.setForm({ ...S.form, project_name: e.target.value })} />
+        <input aria-label={`Project ${side} name`} className="cmp-name" value={S.form.project_name} onChange={e => S.setForm({ ...S.form, project_name: e.target.value })} />
       </header>
       <PresetRow active={S.active} onPick={(b, id) => { S.setForm(b); S.setActive(id); }} />
       <div className="cmp-fields">
         <label className="cmp-field"><span>Country</span>
           <input value={S.form.country} onChange={e => S.setForm({ ...S.form, country: e.target.value })} />
         </label>
-        <Field label="Budget (USD)" value={S.form.budget_usd}                  onChange={v => S.setForm({ ...S.form, budget_usd: v })} step={10000} />
-        <Field label="CO2 (t/yr)"   value={S.form.co2_reduction_tons_per_year} onChange={v => S.setForm({ ...S.form, co2_reduction_tons_per_year: v })} />
+        <Field label="Budget (USD)" value={S.form.budget_usd}                  onChange={v => S.setForm({ ...S.form, budget_usd: v })} step={10000} min={1000} max={100_000_000_000} />
+        <Field label="CO2 (t/yr)"   value={S.form.co2_reduction_tons_per_year} onChange={v => S.setForm({ ...S.form, co2_reduction_tons_per_year: v })} min={0} max={10000} />
         <Field label="Social (1-10)" value={S.form.social_impact_score}        onChange={v => S.setForm({ ...S.form, social_impact_score: v })} min={1} max={10} />
-        <Field label="Duration (mo)" value={S.form.project_duration_months}    onChange={v => S.setForm({ ...S.form, project_duration_months: v })} min={1} />
+        <Field label="Duration (mo)" value={S.form.project_duration_months}    onChange={v => S.setForm({ ...S.form, project_duration_months: v })} min={1} max={120} />
       </div>
-      <ResultCard side={side} result={S.mut.data} loading={S.mut.isPending} isWinner={winnerSide === side} delta={diff?.total ?? 0} />
+      {!comparison.isPending && batch && !(side === "A" ? currentA : currentB) && (
+        <p className="cmp-notice" role="status">Inputs changed. Run both again to update this result.</p>
+      )}
+      {!comparison.isPending && batch?.[side].error && (
+        <p className="cmp-notice" role="alert">{batch[side].error}</p>
+      )}
+      <ResultCard side={side} result={side === "A" ? ra : rb} loading={comparison.isPending} isWinner={winnerSide === side} delta={diff?.total ?? 0} />
     </section>
   );
 
@@ -133,7 +191,10 @@ export function ComparePage() {
       <div className="cmp-hero">
         <h1 className="display">Compare two ESG projects.</h1>
         <p>Run them side-by-side and see the gap on every axis. Each project is scored by its own request; the page does not check that both were scored by the same model.</p>
-        <button className="btn-primary" onClick={runBoth}>Run both</button>
+        <button className="btn-primary" onClick={runBoth} disabled={comparison.isPending}>Run both</button>
+        <p>These are unsaved calculations. Editing either project requires a new comparison.</p>
+        {inputProblem && <p role="alert">Check both projects: name and country are required; budget 1,000–100,000,000,000 USD, CO₂ 0–10,000 t/yr, social impact 1–10, duration 1–120 whole months.</p>}
+        {comparison.isError && <p role="alert">Comparison failed. Run both again.</p>}
       </div>
 
       <div className="cmp-grid">
@@ -146,7 +207,7 @@ export function ComparePage() {
           <div className="cmp-diff-head">
             <span className="eyebrow">DIFFERENCE</span>
             {winner ? (
-              <span>Higher ESG index: {winner === "A" ? A.form.project_name : B.form.project_name} by Δ {dsign(Math.abs(diff.total))}</span>
+              <span>Higher ESG index: {winner === "A" ? batch?.inputs.A.project_name : batch?.inputs.B.project_name} by Δ {dsign(Math.abs(diff.total))}</span>
             ) : <span>Tie on ESG index</span>}
           </div>
           <div className="cmp-diff-axes">

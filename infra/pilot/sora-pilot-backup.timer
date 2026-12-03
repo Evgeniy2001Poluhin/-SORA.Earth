@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily isolated SORA pilot local backup
+
+[Timer]
+OnCalendar=*-*-* 04:15:00 UTC
+Persistent=true
+AccuracySec=1min
+Unit=sora-pilot-backup.service
+
+[Install]
+WantedBy=timers.target

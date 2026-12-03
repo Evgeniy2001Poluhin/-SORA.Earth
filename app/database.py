@@ -43,6 +43,28 @@ class Evaluation(Base):
     lon = Column(Float, default=10.0)
     created_at = Column(DateTime, default=datetime.utcnow)
     saved_at_utc = Column(DateTime(timezone=True), nullable=True)
+    # Immutable, versioned evidence for the calculation that produced this
+    # row. Null means the row predates provenance capture; it must never be
+    # reconstructed from today's models or reference data.
+    calculation_provenance = Column(
+        sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=True
+    )
+
+    # This pointer supports opening a still-existing original. The immutable
+    # provenance retains its historical id if an administrator deletes it.
+    source_evaluation_id = Column(
+        Integer,
+        sa.ForeignKey("evaluations.id", name="fk_evaluations_variant_source", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    @property
+    def variant_of_evaluation_id(self):
+        snapshot = self.calculation_provenance
+        marker = snapshot.get("variant_of") if isinstance(snapshot, dict) else None
+        value = marker.get("evaluation_id") if isinstance(marker, dict) else None
+        return value if type(value) is int and value > 0 else None
 
     # Ownership: see the note after PredictionLog.
     owner_user_id = Column(

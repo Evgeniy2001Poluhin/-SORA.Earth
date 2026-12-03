@@ -1,7 +1,7 @@
 import {
   test, expect, apiHeaders,
   getAdminToken, createSpecialist, uniqueName, SPECIALIST_PASSWORD, signInUI, signOutUI,
-  fillEvaluationForm, saveButton, isSaveRequest, getHistory, getHistoryIds, sessionToken,
+  fillEvaluationForm, saveButton, isSaveRequest, getHistory, getHistoryIds, getRecord, sessionToken,
 } from './helpers';
 
 /**
@@ -61,4 +61,14 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   const card = page.getByRole('region', { name: 'Saved evaluation' });
   await expect(card.getByRole('heading', { level: 2 })).toHaveText(projectName);
   await expect(card.getByRole('alert')).toHaveCount(0);
+
+  // The card reads the stored evidence, not current model/reference settings.
+  const detail = await getRecord(baseURL!, (await sessionToken(page))!, evalId);
+  expect(detail.status).toBe(200);
+  const provenance = detail.body.calculation_provenance;
+  expect(provenance.schema_version).toBe(1);
+  const evidence = card.getByRole('region', { name: 'Calculation provenance' });
+  await expect(evidence).toContainText(provenance.methodology.id);
+  await expect(evidence).toContainText(String(provenance.inputs.find((i: any) => i.name === 'budget').value));
+  await expect(evidence).toContainText(provenance.location.benchmark_country);
 });

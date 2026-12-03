@@ -116,6 +116,7 @@ export default function HistoryPage() {
           {RISKS.map((r) => (
             <button
               key={r}
+              aria-pressed={params.risk_level === r}
               className={"ev-tab" + (params.risk_level === r ? " active" : "")}
               onClick={() => set({ risk_level: params.risk_level === r ? undefined : r })}
             >
@@ -123,36 +124,42 @@ export default function HistoryPage() {
             </button>
           ))}
         </div>
-        <input
-          type="date"
-          className="hist-input"
-          value={params.date_from?.slice(0, 10) || ""}
-      onChange={(e) => set({ date_from: e.target.value ? e.target.value + "T00:00:00" : undefined })}
-        />
-        <input
-          type="date"
-          className="hist-input"
-          value={params.date_to?.slice(0, 10) || ""}
-          onChange={(e) => set({ date_to: e.target.value ? e.target.value + "T23:59:59" : undefined })}
-        />
+        <label className="hist-date">
+          Saved from (UTC)
+          <input type="date" className="hist-input" aria-describedby="history-date-note"
+            value={params.date_from || ""}
+            onChange={(e) => set({ date_from: e.target.value || undefined })} />
+        </label>
+        <label className="hist-date">
+          Saved through (UTC)
+          <input type="date" className="hist-input" aria-describedby="history-date-note"
+            value={params.date_to || ""}
+            onChange={(e) => set({ date_to: e.target.value || undefined })} />
+        </label>
         <button className="hist-reset" onClick={() => setParams({ limit: PAGE, offset: 0 })}>Reset</button>
         <button className="hist-export" onClick={downloadCSV} title="Every evaluation you can read, not only the filtered page">
           Export CSV (all)
         </button>
       </div>
 
+      <p id="history-date-note" className="hist-date-note">
+        Dates include the whole UTC day. Older records with an unknown save time appear when date filters are cleared.
+      </p>
+
       {(err || csvError) && <div className="hist-error">
         {status === 401
           ? "Sign in to view evaluation history"
           : status === 403
           ? "Evaluation history is not available for your role"
+          : status === 422
+          ? "Choose a valid UTC date range: the start must not follow the end."
           : csvError || `Failed to load: ${err}`}
       </div>}
 
       <div className="hist-table">
         <div className="hist-row hist-head">
           <div>Time</div>
-          <div>Region</div>
+          <div>Project / Region</div>
           <div>Score</div>
           <div title={SUCCESS_PROBABILITY_NOTE}>Prob · unvalidated</div>
           <div>Risk</div>
@@ -176,7 +183,10 @@ export default function HistoryPage() {
               onClick={() => nav("/evaluate?snapshot=" + it.id)}
             >
               <div className="tn">{formatSavedAt(it)}</div>
-              <div>{it.region ?? "—"}</div>
+              <div className="hist-project">
+                <span>{it.name ?? "Unnamed evaluation"}</span>
+                <small>{it.region ?? "—"}{it.variant_of_evaluation_id != null && <> · Variant of #{it.variant_of_evaluation_id}</>}</small>
+              </div>
               <div className="tn">{it.total_score != null ? it.total_score.toFixed(1) : "—"}</div>
               <div className="tn">{it.success_probability != null ? `${it.success_probability.toFixed(0)}%` : "—"}</div>
               <div className={"hist-risk r-" + (it.risk_level || "").toLowerCase()}>{it.risk_level ?? "—"}</div>
