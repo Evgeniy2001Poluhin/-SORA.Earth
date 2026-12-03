@@ -1,3 +1,4 @@
+import { calculationModelText, CALCULATION_MODEL_NOTE } from "./calculationModel";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { reportApi } from "../../api/endpoints/report";
 import Combobox from "../../components/Combobox";
@@ -247,7 +248,7 @@ export function EvaluatePage() {
         <tr><td class="k">Economic</td><td>${escapeHtml(result?.economic_score?.toFixed(1))}</td></tr>
       </table>
       <h3>Recommendations</h3><ul>${rows}</ul>
-      <div class="muted" style="margin-top:40px;font-size:10px">Generated ${escapeHtml(new Date().toISOString())} · Formula score + experimental ML estimate · models reported by the service at export: ${escapeHtml(service.models)}</div>
+      <div class="muted" style="margin-top:40px;font-size:10px">Generated ${escapeHtml(new Date().toISOString())} · Formula score + experimental ML estimate · Model used for probability: ${escapeHtml(calculationModelText(result?.model_identity))}. ${escapeHtml(CALCULATION_MODEL_NOTE)}</div>
       </body></html>`);
     w.document.close(); setTimeout(()=>w.print(), 300);
   };
@@ -400,6 +401,7 @@ export function EvaluatePage() {
                     <span className="dot"/>Download PDF
                   </button>
                 </div>
+                <p className="muted" aria-label="Calculation model">Model used for probability: {calculationModelText(result.model_identity)}. {CALCULATION_MODEL_NOTE}</p>
                 <div className="ev-bars">
                   <Bar kind="env" k="Environment" v={result.environment_score}/>
                   <Bar kind="soc" k="Social"      v={result.social_score}/>
@@ -544,7 +546,7 @@ function SavedProvenance({provenance}:{provenance:HistoryItem["calculation_prove
       <p>Not recorded for this legacy evaluation. Current models and reference data were not used to reconstruct it.</p>
     </section>
   );
-  const model = provenance.model.identity ?? provenance.model.status;
+  const model = calculationModelText(provenance.model.identity, provenance.model.status);
   return (
     <section className="ev-provenance" aria-label="Calculation provenance">
       <h4>Calculation provenance</h4>
@@ -554,8 +556,9 @@ function SavedProvenance({provenance}:{provenance:HistoryItem["calculation_prove
         <div><dt>Country</dt><dd>{provenanceValue(provenance.location.country)}</dd></div>
         <div><dt>Benchmark country</dt><dd>{provenanceValue(provenance.location.benchmark_country)}</dd></div>
         <div><dt>Region</dt><dd>{provenanceValue(provenance.location.region)}</dd></div>
-        <div><dt>Model</dt><dd>{provenanceValue(model)}</dd></div>
+        <div><dt>Model used for probability</dt><dd>{model}</dd></div>
       </dl>
+      <p>{CALCULATION_MODEL_NOTE}</p>
       <h5>Stored inputs</h5>
       <ul>
         {provenance.inputs.map((item) => <li key={item.name}>

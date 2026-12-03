@@ -309,6 +309,8 @@ async def evaluate_project(
         "hdi": bench["hdi"],
     }
 
+    # Identity captured by this computation, not a later registry/status read.
+    result["model_identity"] = model_version
     result["saved"] = evaluation_id is not None
     result["evaluation_id"] = evaluation_id
     if save:

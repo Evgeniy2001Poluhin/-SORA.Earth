@@ -134,3 +134,76 @@ def test_mac_timeout_kills_transfer_process_group():
             pull_with_timeout(["test"])
     kill.assert_called_once_with(1234, signal.SIGKILL)
     assert process.communicate.call_count == 2
+
+
+
+def test_mac_failure_alert_is_not_claimed_as_received_and_deduplicates():
+    from scripts.write_msi_backup_status import notification_for
+    with patch("scripts.write_msi_backup_status.notify_mac", return_value=True) as send:
+        first = notification_for({"status":"fail"}, {"status":"pass"})
+        second = notification_for({"status":"fail"}, {"status":"fail", "notification":first})
+    assert first["user_receipt"] == "unconfirmed"
+    assert second["sent_this_run"] is False
+    assert send.call_count == 1
+
+
+def test_mac_failed_notification_is_retried_and_not_reported_as_delivered():
+    from scripts.write_msi_backup_status import notification_for
+    old = {"status":"fail", "notification":{"event":"failure", "request_status":"failed"}}
+    with patch("scripts.write_msi_backup_status.notify_mac", return_value=False):
+        report = notification_for({"status":"fail"}, old)
+    assert report["request_status"] == "failed"
+    assert report["user_receipt"] == "unconfirmed"
+
+
+def test_mac_recovery_notification_only_after_failed_backup():
+    from scripts.write_msi_backup_status import notification_for
+    with patch("scripts.write_msi_backup_status.notify_mac", return_value=True) as send:
+        assert notification_for({"status":"pass"}, {})["request_status"] == "not_needed"
+        assert notification_for({"status":"pass"}, {"status":"fail"})["event"] == "recovery"
+    send.assert_called_once_with("recovery", None)
+
+
+def test_mac_notification_failure_is_visible_in_report_and_process_result(tmp_path):
+    target = tmp_path / "status.json"
+    failed = subprocess.CompletedProcess([], 1, stdout="bad")
+    with patch("scripts.write_msi_backup_status.sys.platform", "darwin"), patch("scripts.write_msi_backup_status.subprocess.run", return_value=failed), patch("scripts.write_msi_backup_status.notify_mac", return_value=False):
+        assert main(["--transport", "unused", "--root", str(tmp_path), "--output", str(target), "--notify-mac", "--mac-notifier", "unused"]) == 3
+    report = json.loads(target.read_text())
+    assert report["status"] == "fail"
+    assert report["notification"]["request_status"] == "failed"
+
+
+def test_mac_status_storage_failure_sends_distinct_alert(tmp_path):
+    with patch("scripts.write_msi_backup_status.sys.platform", "darwin"), patch("scripts.write_msi_backup_status.subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=json.dumps(BASE))), patch("scripts.write_msi_backup_status.atomic_write", side_effect=OSError()), patch("scripts.write_msi_backup_status.notify_mac", return_value=True) as send:
+        assert main(["--transport", "unused", "--root", str(tmp_path), "--output", str(tmp_path/"status.json"), "--notify-mac", "--mac-notifier", "unused"]) == 2
+    send.assert_called_once_with("status_write_failed", __import__("pathlib").Path("unused"))
+
+
+
+def test_mac_previous_notification_corruption_cannot_crash_or_copy_unrelated_fields():
+    from scripts.write_msi_backup_status import notification_for
+    with patch("scripts.write_msi_backup_status.notify_mac", return_value=True):
+        assert notification_for({"status":"fail"}, {"status":"fail", "notification":"broken"})["request_status"] == "accepted"
+    result = notification_for({"status":"fail"}, {"status":"fail", "notification":{"event":"failure", "request_status":"accepted", "unrelated":"do not copy"}})
+    assert "unrelated" not in result
+
+
+@pytest.mark.parametrize("rc,payload,expected", [
+    (0, {"request_accepted":True,"authorization":"authorized","alerts_enabled":True}, True),
+    (0, {"request_accepted":True,"authorization":"denied","alerts_enabled":False}, False),
+    (0, {"request_accepted":True,"authorization":"authorized","alerts_enabled":False}, False),
+    (1, {"request_accepted":True,"authorization":"authorized","alerts_enabled":True}, False),
+    (0, {}, False),
+])
+def test_native_alert_bridge_requires_permission_not_just_success_exit(rc,payload,expected):
+    from scripts.write_msi_backup_status import notify_mac
+    with patch("scripts.write_msi_backup_status.subprocess.run", return_value=subprocess.CompletedProcess([],rc,stdout=json.dumps(payload))) as run:
+        assert notify_mac("test", "native-helper") is expected
+    assert run.call_args.args[0] == ["native-helper", "test"]
+
+
+def test_native_alert_bridge_does_not_accept_empty_applescript_success():
+    from scripts.write_msi_backup_status import notify_mac
+    with patch("scripts.write_msi_backup_status.subprocess.run", return_value=subprocess.CompletedProcess([],0,stdout="")):
+        assert notify_mac("test", "native-helper") is False
