@@ -109,7 +109,8 @@ start a new research/data collection run, or authorise model training/promotion.
 | Done | Saved inputs, methodology/source snapshot, linked variants and saved PDF | Implemented and installed in the pilot; originals are not recalculated or overwritten | Changes must retain ownership, provenance and report checks |
 | Done | Backups, second recovery-key copy and Mac notification delivery | Existing isolated restore evidence, offsite pull and owner-confirmed notification; documented availability limits remain | Monitor real failures; do not repeat destructive drills by routine |
 | Done | Model identity and UTC history filtering | [PR534](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/534) and [PR537](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/537); accepted installed baseline `f7af0543eab936a37f7b2dbf141265ff7530c37a`, exact CI all 11 jobs passed | Preserve the distinction between formula score, experimental probability and registry status |
-| Now | Trustworthy side-by-side comparison | Implemented on `codex/pilot-comparison-consistency`: coherent pairs, revision-bound inputs, validation and explicit failures; local frontend tests/build passed | Exact source CI and release acceptance; installation is recorded separately |
+| Done | Trustworthy side-by-side comparison | [PR538](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/538), installed UI `27e4ee2f2f2832671413040f433895b67fea659f`; exact CI all 11 jobs passed, mobile checks accepted | Preserve coherent pairs, revision-bound inputs, validation and explicit failures |
+| Now | Saved PDF delivery follows the open card and session | Reproduced late downloads after closing a record and successful HTML/JSON replies mistaken for PDF; lifecycle/signature guards implemented on `codex/pilot-saved-pdf-lifecycle`, local tests and packaged browser checks passed | Exact source CI and isolated pilot release acceptance; the signature guard is not full PDF authenticity validation |
 | Next | Continue the end-to-end specialist workflow review | Fix concrete reproduced save/history/variant/report/usability defects and accept each release | A complete synthetic session on the accepted release; no invented user feedback |
 | Deferred by owner | Supervisor review and 3–5 specialist sessions | No real-session success rate is claimed | Real participants, observed tasks and an explicit review of findings |
 | Owner decision before private projects | Data operator, retention and concrete cleanup targets | Cleanup tooling exists; no real participant cleanup was executed | Name the responsible operator and exact data/retention decision |
@@ -117,7 +118,7 @@ start a new research/data collection run, or authorise model training/promotion.
 
 Source and deployment states are distinct. A local comparison fix or draft PR
 does not itself establish a new installed release. The table names the accepted
-baseline before the comparison change, not a promise that the runtime stays there.
+baseline before the saved-PDF change, not a promise that the runtime stays there.
 The deployment journal records runtime hashes and preservation checks. Earlier
 calendar/evidence sections below are not permission to restart the closed M3
 work or to treat historical observations as current validation.
