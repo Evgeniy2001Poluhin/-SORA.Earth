@@ -36,7 +36,7 @@ from app.database import Evaluation
 from app.map_position import marker_offset
 
 import csv, io, time, math
-from datetime import datetime, timezone
+from datetime import date, datetime, time as datetime_time, timezone
 
 from fpdf import FPDF
 import tempfile
@@ -363,6 +363,30 @@ _RISK_FILTER = {
 }
 
 
+def _history_date_bound(value: Optional[str], *, end: bool) -> Optional[datetime]:
+    """Calendar dates cover a complete UTC day; timestamps are inclusive instants.
+
+    Offset timestamps are normalized to UTC. A timestamp without an offset is
+    interpreted as UTC, never as the server's local timezone.
+    """
+    if value is None:
+        return None
+    try:
+        if len(value) == 10:
+            day = date.fromisoformat(value)
+            if day.isoformat() != value:
+                raise ValueError
+            return datetime.combine(day, datetime_time.max if end else datetime_time.min,
+                                    tzinfo=timezone.utc)
+        if len(value) <= 10 or value[10] not in ("T", " "):
+            raise ValueError
+        instant = datetime.fromisoformat(value)
+        return instant.replace(tzinfo=timezone.utc) if instant.tzinfo is None else instant.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise HTTPException(status_code=422, detail="Invalid history date; use YYYY-MM-DD or an ISO timestamp",
+                            headers=NO_STORE) from None
+
+
 @router.get("/history", response_model=EvaluationHistoryPage,
             response_model_exclude_unset=True)
 def get_history(
@@ -387,6 +411,10 @@ def get_history(
     """
     from app.main import get_db_sync
     response.headers.update(NO_STORE)
+    lower = _history_date_bound(date_from, end=False)
+    upper = _history_date_bound(date_to, end=True)
+    if lower is not None and upper is not None and lower > upper:
+        raise HTTPException(status_code=422, detail="History start date must not follow end date", headers=NO_STORE)
     service = is_service_read(actor)
     db = get_db_sync()
     try:
@@ -399,10 +427,12 @@ def get_history(
                 q = q.filter(func.lower(Evaluation.risk_level).in_(levels))
             else:
                 q = q.filter(Evaluation.risk_level == risk_level)
-        if date_from:
-            q = q.filter(Evaluation.created_at >= datetime.fromisoformat(date_from))
-        if date_to:
-            q = q.filter(Evaluation.created_at <= datetime.fromisoformat(date_to))
+        # Legacy created_at has no reliable timezone. Do not assign one by
+        # guessing: unknown save times remain visible when date filters clear.
+        if lower is not None:
+            q = q.filter(Evaluation.saved_at_utc >= lower)
+        if upper is not None:
+            q = q.filter(Evaluation.saved_at_utc <= upper)
         if min_score is not None:
             q = q.filter(Evaluation.total_score >= min_score)
         if max_score is not None:
