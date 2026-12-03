@@ -62,3 +62,5 @@
 .cmp-field input { min-width:0; max-width:100%; box-sizing:border-box; }
 .cmp-hero .btn-primary:disabled { opacity:.6; cursor:wait; }
 @media (max-width:600px) { .cmp-page { padding:20px 16px 48px; } .cmp-hero h1 { font-size:32px; } .cmp-col-head { flex-wrap:wrap; } .cmp-name { width:100%; flex-basis:100%; } .cmp-diff-head { flex-wrap:wrap; gap:8px; overflow-wrap:anywhere; } .cmp-diff-axes { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:600px) { .cmp-winner-badge { position:static; display:inline-block; max-width:100%; box-sizing:border-box; margin:0 0 10px; line-height:1.5; } }
+@media (max-width:380px) { .cmp-diff-axes { grid-template-columns:1fr; } }
