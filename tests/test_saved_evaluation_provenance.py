@@ -246,6 +246,8 @@ def test_duration_adjustment_and_benchmark_location_are_part_of_saved_evidence(c
     ("confirmed", "active:historical-run", "Activated model: active:historical-run"),
     ("not_applicable", None, "Not used (formula-based probability)"),
     ("unknown", None, "Not recorded for this calculation"),
+    ("confirmed", 42, "Not recorded for this calculation"),
+    ("confirmed", {"untrusted":"identity"}, "Not recorded for this calculation"),
 ])
 def test_saved_pdf_names_its_own_probability_model(status, identity, expected):
     from app.services.evaluation_report import render_saved_evaluation

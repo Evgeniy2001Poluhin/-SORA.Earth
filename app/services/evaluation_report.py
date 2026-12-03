@@ -63,7 +63,7 @@ def render_saved_evaluation(row):
         identity = model.get("identity")
         if model.get("status") == "not_applicable":
             model_text = "Not used (formula-based probability)"
-        elif model.get("status") == "unknown" or not identity or identity == "unknown":
+        elif model.get("status") == "unknown" or not isinstance(identity, str) or not identity.strip() or identity == "unknown":
             model_text = "Not recorded for this calculation"
         elif identity.startswith("seed:"):
             model_text = "Bundled seed model: " + identity

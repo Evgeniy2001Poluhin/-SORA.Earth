@@ -194,6 +194,8 @@ describe("the probability model belongs to the saved calculation", () => {
     [{status:"confirmed", identity:"active:historic-run"}, "Activated model: active:historic-run"],
     [{status:"not_applicable", identity:null}, "Not used (formula-based probability)"],
     [{status:"unknown", identity:null}, "Not recorded for this calculation"],
+    [{status:"confirmed", identity:42}, "Not recorded for this calculation"],
+    [{status:"confirmed", identity:{legacy:"object"}}, "Not recorded for this calculation"],
   ])("describes %j without borrowing current registry identity", async (model, expected) => {
     routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: {...PROVENANCE, model} })]], () => jsonResponse({name:"wrong-current-registry",alias:"champion",version:"new-version"}));
     renderAt("/evaluate?snapshot=7");
