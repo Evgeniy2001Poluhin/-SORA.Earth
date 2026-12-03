@@ -139,10 +139,13 @@ def test_atomic_save_rolls_back_evaluation_and_log_when_snapshot_cannot_serializ
         "total_score": 60, "environment_score": 60, "social_score": 60,
         "economic_score": 60, "success_probability": 70, "risk_level": "Medium",
     }
+    owner_id = uuid.uuid4()
+    with Session.begin() as session:
+        session.add(database.User(id=owner_id, username="atomic-owner", password_hash="$argon2id$synthetic-not-for-login", role="specialist", is_blocked=False))
     snapshot = {"schema_version": 1, "cannot_encode": object()}
     with pytest.raises((TypeError, sa.exc.StatementError)):
         evaluation_store.save_evaluation(
-            owner_user_id=uuid.uuid4(), project=project, result=result,
+            owner_user_id=owner_id, project=project, result=result,
             recommendation="r", region_name="Europe", lat=50, lon=10,
             latency_ms=1, model_version="unknown", threshold=0.5,
             calculation_provenance=snapshot, session_factory=Session,
@@ -288,3 +291,20 @@ def test_macro_response_does_not_claim_a_model(client, monkeypatch):
     response = client.post("/api/v1/evaluate", json={**PROJECT, "renewable_share":55})
     assert response.status_code == 200
     assert response.json()["model_identity"] == "formula:macro"
+
+
+def test_blocking_between_authentication_and_save_refuses_without_writing(client, make_account, monkeypatch):
+    import app.main as main
+    owner = make_account(prefix='block-before-save')
+    original = main.calculate_esg
+    def block_after_calculation(*args, **kwargs):
+        result = original(*args, **kwargs)
+        with database.SessionLocal.begin() as session:
+            session.get(database.User, owner.id).is_blocked = True
+        return result
+    monkeypatch.setattr(main, 'calculate_esg', block_after_calculation)
+    response = client.post('/api/v1/evaluate?save=true', json=PROJECT, headers=bearer(owner.username))
+    assert response.status_code == 401
+    with database.SessionLocal() as session:
+        assert session.query(Evaluation).filter_by(owner_user_id=owner.id).count() == 0
+        assert session.query(PredictionLog).filter_by(owner_user_id=owner.id).count() == 0
