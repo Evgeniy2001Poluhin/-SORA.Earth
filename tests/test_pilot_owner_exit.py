@@ -199,3 +199,113 @@ def test_pg_cli_plan_and_apply_use_the_same_reviewed_target(stand,tmp_path,monke
     with f() as s:assert s.query(Evaluation).count()==4
     assert cli.main(common+['apply','--plan',str(path),'--confirm-sha',preview['confirmation_sha256'],'--confirm-owner',str(o)])==0
     result=json.loads(capsys.readouterr().out);assert result['deleted']=={'evaluation':2,'prediction_log':2}
+
+
+def test_verification_recognizes_commit_even_if_client_lost_acknowledgment(stand):
+    from sqlalchemy.orm import Session
+    from app.services.pilot_owner_exit import verify_owner_data_exit
+    f,a,o,_=stand;p=plan(stand)
+    class LostAck(Session):
+        def commit(self):
+            super().commit()
+            raise sa.exc.OperationalError('COMMIT',{},RuntimeError('synthetic lost acknowledgment'))
+    uncertain=sessionmaker(bind=f.kw['bind'],class_=LostAck)
+    with pytest.raises(sa.exc.OperationalError):owner_data_exit(uncertain,actor_id=a,owner_id=o,expected_plan=p)
+    with f() as s:
+        before=(s.query(ProjectAccessEvent).count(),s.query(ProjectAccessTarget).count())
+    result=verify_owner_data_exit(f,expected_plan=p)
+    assert result['status']=='committed' and not result['requires_review'] and result['read_only']
+    assert result['retry'] is False and result['full_erasure'] is False
+    with f() as s:
+        assert before==(s.query(ProjectAccessEvent).count(),s.query(ProjectAccessTarget).count())
+        assert s.query(ProjectAccessEvent).one().filters['plan_sha256']==p['sha256']
+
+
+def test_verification_never_calls_absent_audit_a_success(stand):
+    from app.services.pilot_owner_exit import verify_owner_data_exit
+    result=verify_owner_data_exit(stand[0],expected_plan=plan(stand))
+    assert result['status']=='unconfirmed' and result['requires_review']
+    assert result['remaining_owner_rows']=={'evaluation':2,'prediction_log':2}
+
+
+@pytest.mark.parametrize('bad',['restored_row','wrong_targets','legacy_audit','duplicate_audit'])
+def test_verification_refuses_incomplete_or_conflicting_evidence(stand,bad):
+    from app.services.pilot_owner_exit import verify_owner_data_exit
+    f,a,o,other=stand;p=plan(stand);owner_data_exit(f,actor_id=a,owner_id=o,expected_plan=p)
+    with f.begin() as s:
+        event=s.query(ProjectAccessEvent).one()
+        if bad=='restored_row':s.add(Evaluation(id=1,owner_user_id=other,data_scope='pilot'))
+        elif bad=='wrong_targets':s.query(ProjectAccessTarget).filter_by(resource_type='evaluation',resource_id=1).delete()
+        elif bad=='legacy_audit':event.filters={'owner_user_id':str(o),'data_scope':'pilot'}
+        elif bad=='duplicate_audit':
+            s.add(ProjectAccessEvent(id=uuid.uuid4(),actor_user_id=a,actor_username=str(a),actor_role='admin',action='delete',method='OPERATOR',route_template='maintenance/pilot-owner-data-exit',status_code=200,outcome='ok',affected_count=4,filters=event.filters))
+    result=verify_owner_data_exit(f,expected_plan=p)
+    assert result['status']=='unconfirmed' and result['requires_review'] and result['retry'] is False
+    if bad=='restored_row':
+        assert result['reason']=='selected_ids_present' and str(other) not in json.dumps(result)
+
+
+def test_verification_rejects_bad_plan_and_blocked_operator(stand):
+    from app.services.pilot_owner_exit import verify_owner_data_exit
+    f,a,o,_=stand;p=plan(stand);bad=copy.deepcopy(p);bad['ids']['evaluation'][0]=True
+    with pytest.raises(ExitRefused):verify_owner_data_exit(f,expected_plan=bad)
+    with f.begin() as s:s.get(User,a).is_blocked=True
+    with pytest.raises(ExitRefused):verify_owner_data_exit(f,expected_plan=p)
+
+
+def test_verification_reports_new_rows_without_claiming_full_erasure(stand):
+    from app.services.pilot_owner_exit import verify_owner_data_exit
+    f,a,o,_=stand;p=plan(stand);owner_data_exit(f,actor_id=a,owner_id=o,expected_plan=p)
+    with f.begin() as s:s.add(Evaluation(id=99,owner_user_id=o,data_scope='pilot'))
+    result=verify_owner_data_exit(f,expected_plan=p)
+    assert result['status']=='committed' and result['remaining_owner_rows']['evaluation']==1
+    assert result['full_erasure'] is False
+
+
+def test_pg_verification_reads_snapshot_during_uncommitted_cleanup(stand):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from app.services.pilot_owner_exit import verify_owner_data_exit
+    f,a,o,_=stand;engine=f.kw['bind']
+    if engine.dialect.name!='postgresql':pytest.skip('requires PostgreSQL MVCC/read-only transaction')
+    p=plan(stand);entered=threading.Event();release=threading.Event();seen=[]
+    def pause(conn,cursor,statement,parameters,context,executemany):
+        if statement.startswith('DELETE FROM predictions_log'):
+            entered.set();assert release.wait(8)
+    sa.event.listen(engine,'before_cursor_execute',pause)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            cleanup=pool.submit(owner_data_exit,f,actor_id=a,owner_id=o,expected_plan=p)
+            try:
+                assert entered.wait(8)
+                reading=pool.submit(verify_owner_data_exit,f,expected_plan=p)
+                result=reading.result(timeout=3)
+                assert result['status']=='unconfirmed' and result['remaining_owner_rows']=={'evaluation':2,'prediction_log':2}
+            finally:release.set()
+            assert cleanup.result(timeout=8)['applied']
+        def read_only_probe(conn,cursor,statement,parameters,context,executemany):
+            if statement.startswith('SELECT users.'):
+                value=conn.exec_driver_sql('SHOW transaction_read_only').scalar_one()
+                seen.append(value)
+        sa.event.listen(engine,'before_cursor_execute',read_only_probe)
+        try:assert verify_owner_data_exit(f,expected_plan=p)['status']=='committed'
+        finally:sa.event.remove(engine,'before_cursor_execute',read_only_probe)
+        assert seen==['on']
+    finally:
+        release.set();sa.event.remove(engine,'before_cursor_execute',pause)
+
+
+def test_pg_cli_verify_requires_no_cleanup_retry(stand,tmp_path,monkeypatch,capsys):
+    from app import pilot_owner_exit as cli
+    f,a,o,_=stand
+    if f.kw['bind'].dialect.name!='postgresql':pytest.skip('PostgreSQL operator entrypoint')
+    monkeypatch.setenv('EXIT_TEST_URL',os.environ['PILOT_EXIT_TEST_URL']);path=tmp_path/'verify.json'
+    common=['--database-env','EXIT_TEST_URL','--expected-database','sora_exit_synthetic']
+    assert cli.main(common+['plan','--actor',str(a),'--owner',str(o),'--out',str(path)])==0
+    preview=json.loads(capsys.readouterr().out)
+    args=['--plan',str(path),'--confirm-sha',preview['confirmation_sha256'],'--confirm-owner',str(o)]
+    assert cli.main(common+['verify']+args)==4
+    assert json.loads(capsys.readouterr().out)['status']=='unconfirmed'
+    assert cli.main(common+['apply']+args)==0;capsys.readouterr()
+    assert cli.main(common+['verify']+args)==0
+    assert json.loads(capsys.readouterr().out)['status']=='committed'

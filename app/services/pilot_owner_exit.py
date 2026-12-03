@@ -63,7 +63,7 @@ def owner_data_exit(session_factory, *, actor_id, owner_id, expected_plan=None):
                 actor_role=actor.role, action='delete', method='OPERATOR',
                 route_template='maintenance/pilot-owner-data-exit', status_code=200,
                 outcome='ok', affected_count=sum(map(len, ids.values())),
-                filters={'owner_user_id': str(owner_id), 'data_scope': 'pilot'},
+                filters={'owner_user_id': str(owner_id), 'data_scope': 'pilot', 'plan_sha256': digest},
                 reason='Reviewed blocked-specialist active-data exit; archives and audit retained'))
             # Flush the audit event first; a later failure rolls everything back.
             session.flush()
@@ -85,3 +85,93 @@ def owner_data_exit(session_factory, *, actor_id, owner_id, expected_plan=None):
         except BaseException:
             session.rollback()
             raise
+
+
+def _reviewed_plan(plan):
+    """Validate the existing plan format without coercing booleans to IDs."""
+    keys = {'schema_version', 'actor_id', 'owner_id', 'token_version', 'ids', 'retained', 'sha256'}
+    if not isinstance(plan, dict) or set(plan) != keys or type(plan['schema_version']) is not int or plan['schema_version'] != 1:
+        raise ExitRefused('invalid plan schema')
+    if not isinstance(plan['actor_id'], str) or not isinstance(plan['owner_id'], str):
+        raise ExitRefused('invalid plan identity')
+    try:
+        actor, owner = uuid.UUID(plan['actor_id']), uuid.UUID(plan['owner_id'])
+    except ValueError as exc:
+        raise ExitRefused('invalid plan identity') from exc
+    if str(actor) != plan['actor_id'] or str(owner) != plan['owner_id'] or actor == owner:
+        raise ExitRefused('invalid plan identity')
+    if type(plan['token_version']) is not int or plan['token_version'] < 1:
+        raise ExitRefused('invalid account version')
+    ids = plan['ids']
+    if not isinstance(ids, dict) or set(ids) != {'evaluation', 'prediction_log'}:
+        raise ExitRefused('invalid plan selection')
+    for values in ids.values():
+        if not isinstance(values, list) or any(type(v) is not int or v < 1 for v in values) or values != sorted(set(values)):
+            raise ExitRefused('invalid plan IDs')
+    if plan['retained'] != ['account', 'audit', 'encrypted_archives', 'downloaded_exports']:
+        raise ExitRefused('invalid retained scope')
+    body = {k: v for k, v in plan.items() if k != 'sha256'}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+    if plan['sha256'] != digest:
+        raise ExitRefused('invalid plan digest')
+    return actor, owner, digest
+
+
+def verify_owner_data_exit(session_factory, *, expected_plan):
+    """Read a consistent snapshot; never retry cleanup or infer missing audit.
+
+    A matching durable event and exact target set prove the selected operation
+    committed. Absent audit, duplicates, restored IDs and legacy unbound events
+    remain a review case. This does not certify destruction of archived copies.
+    """
+    actor_id, owner_id, digest = _reviewed_plan(expected_plan)
+    models = {'evaluation': Evaluation, 'prediction_log': PredictionLog}
+    with session_factory() as session:
+        dialect = session.get_bind().dialect.name
+        if dialect == 'postgresql':
+            session.execute(sa.text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'))
+            session.execute(sa.text("SET LOCAL statement_timeout = '60s'"))
+        elif dialect == 'sqlite':
+            session.execute(sa.text('BEGIN'))
+        else:
+            raise ExitRefused('unsupported database')
+        actor = session.execute(sa.select(User.role, User.is_blocked).where(User.id == actor_id)).first()
+        if actor is None or actor.role != 'admin' or actor.is_blocked:
+            raise ExitRefused('active administrator required')
+        remaining = {kind: session.execute(sa.select(sa.func.count()).select_from(model).where(
+            model.owner_user_id == owner_id, model.data_scope == 'pilot'
+        )).scalar_one() for kind, model in models.items()}
+        result = {'operation': 'verify', 'status': 'unconfirmed', 'requires_review': True,
+                  'read_only': True, 'retry': False, 'full_erasure': False,
+                  'plan_sha256': digest, 'remaining_owner_rows': remaining}
+        events = session.execute(sa.select(ProjectAccessEvent).where(
+            ProjectAccessEvent.actor_user_id == actor_id,
+            ProjectAccessEvent.action == 'delete',
+            ProjectAccessEvent.method == 'OPERATOR',
+            ProjectAccessEvent.route_template == 'maintenance/pilot-owner-data-exit',
+            ProjectAccessEvent.outcome == 'ok', ProjectAccessEvent.status_code == 200,
+            ProjectAccessEvent.filters['plan_sha256'].as_string() == digest,
+            ProjectAccessEvent.filters['owner_user_id'].as_string() == str(owner_id),
+            ProjectAccessEvent.filters['data_scope'].as_string() == 'pilot',
+        )).scalars().all()
+        if len(events) != 1:
+            return {**result, 'reason': 'no_unique_bound_audit'}
+        event = events[0]
+        expected = {(kind, row_id, owner_id, 'pilot', 'deleted')
+                    for kind, values in expected_plan['ids'].items() for row_id in values}
+        targets = session.execute(sa.select(
+            ProjectAccessTarget.resource_type, ProjectAccessTarget.resource_id,
+            ProjectAccessTarget.owner_user_id, ProjectAccessTarget.data_scope, ProjectAccessTarget.effect
+        ).where(ProjectAccessTarget.event_id == event.id)).all()
+        if event.affected_count != len(expected) or len(targets) != len(expected) or set(targets) != expected:
+            return {**result, 'reason': 'audit_targets_mismatch'}
+        for kind, model in models.items():
+            # Even a restored/reused id in another scope requires review;
+            # never expose that other row's contents or owner.
+            present = session.execute(sa.select(model.id).where(
+                model.id.in_(expected_plan['ids'][kind])
+            ).limit(1)).first()
+            if present:
+                return {**result, 'reason': 'selected_ids_present', 'committed_audit_found': True}
+        return {**result, 'status': 'committed', 'requires_review': False,
+                'audit_event_id': str(event.id)}

@@ -10,7 +10,7 @@ import sys
 import uuid
 import sqlalchemy as sa
 from sqlalchemy.orm import sessionmaker
-from app.services.pilot_owner_exit import owner_data_exit, ExitRefused
+from app.services.pilot_owner_exit import owner_data_exit, verify_owner_data_exit, ExitRefused
 
 
 def canonical(value):
@@ -62,17 +62,18 @@ def parser():
     plan.add_argument('--actor', required=True, type=uuid.UUID)
     plan.add_argument('--owner', required=True, type=uuid.UUID)
     plan.add_argument('--out', required=True, type=Path)
-    apply = sub.add_parser('apply')
-    apply.add_argument('--plan', required=True, type=Path)
-    apply.add_argument('--confirm-sha', required=True)
-    apply.add_argument('--confirm-owner', required=True, type=uuid.UUID)
+    for name in ('apply', 'verify'):
+        command = sub.add_parser(name)
+        command.add_argument('--plan', required=True, type=Path)
+        command.add_argument('--confirm-sha', required=True)
+        command.add_argument('--confirm-owner', required=True, type=uuid.UUID)
     return p
 
 
 def execute(args):
     # Check human confirmation before opening any database connection.
     envelope = None
-    if args.operation == 'apply':
+    if args.operation in ('apply', 'verify'):
         envelope = read_plan(args.plan)
         if not isinstance(envelope, dict) or set(envelope) != {'target', 'plan'}:
             raise ExitRefused('invalid plan envelope')
@@ -105,6 +106,8 @@ def execute(args):
             write_plan(args.out, envelope)
             return {'operation': 'plan', 'confirmation_sha256': confirmation(envelope),
                     'counts': {k: len(v) for k, v in plan['ids'].items()}, 'written': str(args.out), 'applied': False}
+        if args.operation == 'verify':
+            return verify_owner_data_exit(factory, expected_plan=envelope['plan'])
         return owner_data_exit(factory, actor_id=envelope['plan']['actor_id'],
                                owner_id=args.confirm_owner, expected_plan=envelope['plan'])
     finally:
@@ -116,15 +119,15 @@ def main(argv=None):
     try:
         result = execute(args)
     except sa.exc.SQLAlchemyError:
-        print(json.dumps({'status': 'database_error', 'applied': 'unknown' if args.operation == 'apply' else False,
-                          'requires_review': args.operation == 'apply', 'retry': False}), file=sys.stderr)
+        print(json.dumps({'status': 'database_error', 'applied': 'unknown' if args.operation in ('apply', 'verify') else False,
+                          'requires_review': args.operation in ('apply', 'verify'), 'retry': False}), file=sys.stderr)
         return 3
     except (ExitRefused, OSError, ValueError, TypeError):
         # Never echo URL, connection errors, credentials or plan contents.
-        print(json.dumps({'status': 'refused', 'applied': False}), file=sys.stderr)
+        print(json.dumps({'status': 'refused', 'applied': 'unknown' if args.operation == 'verify' else False}), file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True))
-    return 0
+    return 4 if result.get('requires_review') else 0
 
 
 if __name__ == '__main__':
