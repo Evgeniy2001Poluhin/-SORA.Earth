@@ -16,7 +16,7 @@ from app import project_audit
 from app.project_access import (FORBIDDEN_BODY_KEYS, PUBLIC, SAVING_ROLES, is_service_read,
                                 project_read_predicate, shared_data_predicate)
 from app.security.spreadsheet import neutralize_cell
-from app.services.evaluation_store import save_evaluation, EvaluationSourceNotFound
+from app.services.evaluation_store import save_evaluation, EvaluationSourceNotFound, EvaluationOwnerUnavailable
 
 from app.schemas import (
     EvaluationHistoryPage,
@@ -288,6 +288,8 @@ async def evaluate_project(
                 calculation_provenance=snapshot,
                 source_evaluation_id=variant_of,
             )
+        except EvaluationOwnerUnavailable:
+            raise HTTPException(status_code=401, detail="Account can no longer save evaluations", headers=NO_STORE) from None
         except EvaluationSourceNotFound:
             raise HTTPException(status_code=404, detail="Source evaluation not found or not available", headers=NO_STORE) from None
         except SQLAlchemyError as exc:

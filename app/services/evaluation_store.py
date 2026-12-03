@@ -23,7 +23,7 @@ import sqlalchemy as sa
 from datetime import datetime, timezone
 
 from app import database
-from app.database import Evaluation, PredictionLog
+from app.database import Evaluation, PredictionLog, User
 from app.project_access import PILOT
 
 
@@ -85,6 +85,10 @@ def evaluation_row(*, project, result, recommendation, region_name, lat, lon,
     )
 
 
+class EvaluationOwnerUnavailable(ValueError):
+    """The owner was blocked or lost saving rights before this transaction."""
+
+
 class EvaluationSourceNotFound(ValueError):
     """The selected source does not exist in this saving account's scope."""
 
@@ -116,6 +120,14 @@ def save_evaluation(*, owner_user_id: uuid.UUID, project, result, recommendation
     factory = session_factory or database.SessionLocal
     with factory() as session:
         try:
+            if session.get_bind().dialect.name == 'sqlite':
+                session.execute(sa.text('BEGIN IMMEDIATE'))
+            owner = session.execute(sa.select(User.id).where(
+                User.id == owner_user_id, User.is_blocked.is_(False),
+                User.role.in_(['specialist', 'admin'])
+            ).with_for_update(read=True)).scalar_one_or_none()
+            if owner is None:
+                raise EvaluationOwnerUnavailable('Owner cannot save evaluations')
             if source_evaluation_id is not None:
                 # No service-role bypass: even administrators may only derive
                 # a saved variant from an evaluation they themselves own.
