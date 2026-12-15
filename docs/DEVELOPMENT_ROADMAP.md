@@ -96,7 +96,7 @@ It must be revised, not quietly followed, if any of these becomes true:
 - the retrain lifecycle contract in #199 is settled differently from phases 1–5;
 - a phase's exit criterion is found to be unreachable, as happened to M2.
 
-## Closed ESG pilot engineering track — 3 December 2026
+## Closed ESG pilot engineering track — verified 16 December 2026
 
 The owner is continuing the technical pilot while supervisor review and real
 specialist sessions are deferred. This track implements the specialist workspace
@@ -105,23 +105,31 @@ start a new research/data collection run, or authorise model training/promotion.
 
 | Order | Work | Measured state | Next acceptance |
 |---|---|---|---|
-| Done | Isolated HTTPS pilot and five specialist accounts | Existing VPS pilot is separate from the production application; credentials remain private | Keep the environments and account scopes separate |
+| At risk | Isolated HTTPS pilot and five specialist accounts | Installed on the existing VPS on 3 December; SSH and HTTPS checks from the current Mac connection time out on 16 December. Current container/version state is unverified | Restore reachability and inspect the existing runtime before any deployment or restart |
 | Done | Saved inputs, methodology/source snapshot, linked variants and saved PDF | Implemented and installed in the pilot; originals are not recalculated or overwritten | Changes must retain ownership, provenance and report checks |
-| Done | Backups, second recovery-key copy and Mac notification delivery | Existing isolated restore evidence, offsite pull and owner-confirmed notification; documented availability limits remain | Monitor real failures; do not repeat destructive drills by routine |
+| Now — P0 | Offsite backup freshness and VPS access | Latest local pull report: 15 December 20:57 UTC, pull/transport exit 1; latest verified encrypted copy is 12 December 04:15 UTC. Agent is loaded, last exit 1. Latest failure-notification receipt is unconfirmed; earlier restore/key-copy/notification evidence remains historical | Diagnose reachability, obtain and verify a fresh encrypted offsite copy; do not claim decryption or a new restore |
 | Done | Model identity and UTC history filtering | [PR534](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/534) and [PR537](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/537); accepted installed baseline `f7af0543eab936a37f7b2dbf141265ff7530c37a`, exact CI all 11 jobs passed | Preserve the distinction between formula score, experimental probability and registry status |
 | Done | Trustworthy side-by-side comparison | [PR538](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/538), installed UI `27e4ee2f2f2832671413040f433895b67fea659f`; exact CI all 11 jobs passed, mobile checks accepted | Preserve coherent pairs, revision-bound inputs, validation and explicit failures |
-| Now | Saved PDF delivery follows the open card and session | Reproduced late downloads after closing a record and successful HTML/JSON replies mistaken for PDF; lifecycle/signature guards implemented on `codex/pilot-saved-pdf-lifecycle`, local tests and packaged browser checks passed | Exact source CI and isolated pilot release acceptance; the signature guard is not full PDF authenticity validation |
-| Next | Continue the end-to-end specialist workflow review | Fix concrete reproduced save/history/variant/report/usability defects and accept each release | A complete synthetic session on the accepted release; no invented user feedback |
+| Done | Saved PDF delivery follows the open card and session | [PR539](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/539) source `9d2a525f` passed all 11 CI jobs and was installed in the isolated pilot on 3 December, image `c7243893`; runtime preservation checks passed then | Signature guard is not full PDF authenticity validation; current runtime is not revalidated while access is unavailable |
+| Done | Integrate the pilot stack into main | [PR540](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/540) merged by owner authorization as `8033cd123c5a53d53424428b3776f13aa188acc1`; 42 commits/100 files. Post-merge CI47204102017: all 11 jobs passed; secret-scan47204102667 passed | Source integration does not itself deploy production |
+| Next — P1 | Finish acceptance of the specialist browser journey | Local branch `codex/pilot-specialist-journey-20261204` has two uncommitted E2E/README changes. Nine browser tests passed on 4 December against disposable PostgreSQL; three negative controls and final review/publication remain unconfirmed. The temporary control script is absent | Recover the unfinished control results or recreate the bounded checks, complete review and publish the exact source; no new application defect is claimed |
 | Deferred by owner | Supervisor review and 3–5 specialist sessions | No real-session success rate is claimed | Real participants, observed tasks and an explicit review of findings |
 | Owner decision before private projects | Data operator, retention and concrete cleanup targets | Cleanup tooling exists; no real participant cleanup was executed | Name the responsible operator and exact data/retention decision |
 | Separate scientific track | Independent outcome definition and validation | Predictive validity remains unconfirmed | Reviewed scientific protocol and admissible independent data before training or quality claims |
 
-Source and deployment states are distinct. A local comparison fix or draft PR
-does not itself establish a new installed release. The table names the accepted
-baseline before the saved-PDF change, not a promise that the runtime stays there.
-The deployment journal records runtime hashes and preservation checks. Earlier
-calendar/evidence sections below are not permission to restart the closed M3
-work or to treat historical observations as current validation.
+Source and deployment states are distinct. Remote main was rechecked on
+16 December and still points to `8033cd123c5a53d53424428b3776f13aa188acc1`.
+The last confirmed pilot installation is the 3 December PDF release; current
+VPS container state could not be inspected because SSH timed out. Pilot HTTPS
+on port 8443 and production health on port 443 also timed out from this Mac
+connection. DNS resolves to `109.120.147.12`; these checks do not establish the
+cause or a global outage. This update performed no deployment, restart, backup
+pull, training or real participant data operation.
+
+The local backup report checks the latest encrypted copy only; decryption was
+not checked. Real specialist sessions and supervisor/scientific acceptance
+remain deferred. Earlier calendar/evidence sections below are not permission
+to restart the closed M3 work or treat historical observations as fresh validation.
 
 ## Phases
 
