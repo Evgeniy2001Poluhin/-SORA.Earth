@@ -113,13 +113,14 @@ start a new research/data collection run, or authorise model training/promotion.
 | Done | Saved PDF delivery follows the open card and session | [PR539](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/539) source `9d2a525f` passed all 11 CI jobs and was installed in the isolated pilot on 3 December, image `c7243893`; runtime preservation checks passed then | Signature guard is not full PDF authenticity validation; current running image matches the accepted installation |
 | Done | Integrate the pilot stack into main | [PR540](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/540) merged by owner authorization as `8033cd123c5a53d53424428b3776f13aa188acc1`; 42 commits/100 files. Post-merge CI47204102017: all 11 jobs passed; secret-scan47204102667 passed | Source integration does not itself deploy production |
 | Done locally — P1 | Specialist browser journey acceptance | Nine real-stack browser tests passed again on16December with desktop1280/mobile390. Correct control passed; wrong PDF, hidden extra save and empty saved-day response were rejected at the intended assertions. Independent narrow review found no remaining concrete issue; temporary services stopped | Preserve the stored original/variant, PDF content, no-write and access-isolation assertions |
-| Now — P2 | Publish the accepted browser journey and technical release summary | Existing E2E suite and roadmap updated; application/model/runtime code unchanged | Focused PR and exact-source CI; no application redeployment is needed for these test/documentation changes |
-| Deferred by owner | Supervisor review and 3–5 specialist sessions | No real-session success rate is claimed | Real participants, observed tasks and an explicit review of findings |
+| Done | Integrate the specialist browser checks and roadmap | [PR541](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/541) merged as `4d31c9e7fe07fb00a1f797dd23c80abe9d1fee3a`. All 11 PR jobs passed, including nine browser tests | Use the merged checks as the regression suite for the pilot |
+| Ready for owner review | First specialist round | The [pilot guide](pilot/README.md) contains a synthetic case, participant tasks, observation templates, and criteria for deciding whether to expand the pilot | Confirm the round, assign an operator and observer, and recruit 3–5 specialists |
 | Owner decision before private projects | Data operator, retention and concrete cleanup targets | Cleanup tooling exists; no real participant cleanup was executed | Name the responsible operator and exact data/retention decision |
 | Separate scientific track | Independent outcome definition and validation | Predictive validity remains unconfirmed | Reviewed scientific protocol and admissible independent data before training or quality claims |
 
-Source and deployment states are distinct. Remote main was rechecked on
-16 December and still points to `8033cd123c5a53d53424428b3776f13aa188acc1`.
+On 16 December, the verified repository baseline became `4d31c9e7` after PR541
+merged. That PR updates tests, CI and documentation. The application version
+running in the isolated pilot is recorded below.
 The current pilot image was rechecked after access recovered on16 December:
 `c7243893` matches the accepted3December PDF installation. All four pilot
 containers are running; backend, PostgreSQL and Redis are healthy. Anonymous
@@ -160,15 +161,14 @@ must be recorded under a canonical run to be aggregatable at all.
 
 ## Now
 
-The active technical queue follows the closed ESG pilot track above. Completed
-access/backup recovery and local browser acceptance are recorded there, rather
-than assigned again. Exact-source check and merge results live with the PR and
-operational journal; this table states the remaining acceptance sequence.
+The [pilot guide](pilot/README.md) is the brief for the first round. The
+technical work above has been integrated. The owner has deferred live sessions
+and scientific review.
 
 | Priority | Task | Result |
 |---|---|---|
-| P1 | Accept exact-source browser-journey CI | The published test/documentation/CI commit passes all required checks |
-| P2 | Integrate accepted changes and record the closed pilot release identity | Main, installed application, backup receipt and limitations are explicitly identified |
+| P1 | Agree the synthetic pilot round and assign responsibility | The owner records the participants, observer, access operator and person who decides whether to continue |
+| P2 | Agree data handling before allowing private projects | The data owner records what can be stored, retention periods and who handles access withdrawal, export and deletion |
 
 ## Research engineering queue — paused
 
@@ -271,16 +271,20 @@ seven call sites turned out to exist where one was assumed.
 ## Immediate sequence
 
 ```
-accept exact-source CI for the specialist browser journey
-→ integrate accepted changes and record the pilot release identity
-→ owner-approved specialist pilot sessions and go/no-go
+approve the first synthetic pilot round
+→ observe 3–5 specialist sessions and resolve blocking findings
+→ record the decision to expand, repeat or stop the pilot
 ```
 
-The last step remains deferred by the owner; it is not permission to invent
-participants, send invitations or report real-session success. Scientific
-challengers, M3 evidence and crisis benchmarks belong to the separate paused
-research track. The already completed promotion/storage decisions remain
-recorded below and must not be assigned again.
+The sequence starts when the owner approves the round. The first decision
+is about whether the ESG workflow is usable by specialists. For regular use
+with private projects, the operator also needs approved data handling and
+acceptance of access, recovery and release procedures in the intended
+environment. The broader platform readiness criteria above require their own
+evidence. The scientific track needs an agreed outcome definition, independent
+data, and a comparison with a baseline on a held-out test before a predictive
+quality claim. Scientific challengers, M3 evidence and crisis benchmarks remain
+in the paused research track.
 
 ## Already true — do not re-plan
 
