@@ -1,7 +1,9 @@
 import {test,expect,API,apiHeaders,getAdminToken,createSpecialist,uniqueName,SPECIALIST_PASSWORD,
  signInUI,saveThroughUI,saveButton,isSaveRequest,sessionToken,getRecord,getHistoryIds,apiLogin,pdfText} from './helpers';
 
-test('linked variant preserves the original, reopens from history, and keeps PDF/access isolation',async({page,baseURL})=>{
+for (const viewport of [{width:1280,height:900},{width:390,height:844}]) {
+test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and access isolation`,async({page,baseURL})=>{
+ await page.setViewportSize(viewport);
  const admin=await getAdminToken(baseURL!);
  const owner=uniqueName('variant_a'),other=uniqueName('variant_b');
  await createSpecialist(baseURL!,admin,owner);await createSpecialist(baseURL!,admin,other);
@@ -12,6 +14,24 @@ test('linked variant preserves the original, reopens from history, and keeps PDF
  // Use SPA navigation: repeated full reloads also charge all static assets
  // to the real 100/minute request budget; the limiter remains unchanged.
  await page.getByRole('navigation').getByRole('link',{name:'History',exact:true}).click();
+ // Filter by the server's captured UTC save day, not the runner's local date.
+ const savedDay=before.body.saved_at_utc.slice(0,10);
+ const dateFrom=page.getByLabel('Saved from (UTC)',{exact:true});
+ const dateTo=page.getByLabel('Saved through (UTC)',{exact:true});
+ const savedDayResponse=page.waitForResponse(r=>{
+  const url=new URL(r.url());
+  return url.pathname===`${API}/history`&&url.searchParams.get('date_from')===savedDay&&url.searchParams.get('date_to')===savedDay;
+ });
+ await dateFrom.fill(savedDay);await dateTo.fill(savedDay);
+ const dayResponse=await savedDayResponse;expect(dayResponse.status()).toBe(200);
+ const day=await dayResponse.json();expect(day.total,'UTC saved-day response must include the saved evaluation').toBe(1);
+ expect(day.items.map((item:{id:number})=>item.id)).toEqual([source]);
+ await expect(page.locator('.hist-item')).toHaveCount(1);
+ await dateFrom.fill('9999-12-31');await dateTo.fill('9999-12-31');
+ await expect(page.locator('.hist-item')).toHaveCount(0);
+ await expect(page.locator('.cr-empty')).toBeVisible();
+ await page.getByRole('button',{name:'Reset',exact:true}).click();
+ await expect(page.locator('.hist-item')).toHaveCount(1);
  await page.locator('.hist-item',{hasText:'Оригинал — solar'}).click();
  await page.getByRole('button',{name:'Create linked variant'}).click();
  await expect(page.getByRole('region',{name:'Variant source'})).toContainText(`evaluation #${source}`);
@@ -31,8 +51,35 @@ test('linked variant preserves the original, reopens from history, and keeps PDF
  await page.getByRole('navigation').getByRole('link',{name:'History',exact:true}).click();await expect(page.locator('.hist-item')).toHaveCount(2);
  const row=page.locator('.hist-item',{hasText:'Вариант — larger budget'});await expect(row).toContainText(`Variant of #${source}`);await row.click();
  await expect(page.getByRole('region',{name:'Saved evaluation'})).toContainText(`Variant of evaluation #${source}`);
- const report=await page.request.get(`${API}/history/${child}/report.pdf`,{headers:apiHeaders(token)});
- expect(report.status()).toBe(200);const text=pdfText(await report.body());expect(text).toContain(`Variant of evaluation: ${source}`);
+ // The download must come from the visible card's button. A direct API GET
+ // would pass even if the click handler were missing or selected the original.
+ const card=page.getByRole('region',{name:'Saved evaluation'});
+ const reports:string[]=[];const calculations:string[]=[];
+ page.on('request',req=>{
+  const url=new URL(req.url());
+  if(url.pathname.endsWith('/report.pdf')) reports.push(url.pathname);
+  if(req.method()==='POST'&&url.pathname===`${API}/evaluate`) calculations.push(req.url());
+ });
+ const downloadReady=page.waitForEvent('download');
+ await card.getByRole('button',{name:'Download saved PDF',exact:true}).click();
+ const download=await downloadReady;expect(await download.failure()).toBeNull();
+ expect(download.suggestedFilename()).toBe(`SORA_Evaluation_${child}.pdf`);
+ const stream=await download.createReadStream();expect(stream).not.toBeNull();
+ const chunks:Buffer[]=[];for await(const chunk of stream!) chunks.push(Buffer.from(chunk));
+ const bytes=Buffer.concat(chunks);expect(bytes.subarray(0,5).toString('latin1')).toBe('%PDF-');
+ const text=pdfText(bytes);
+ expect(text,'Downloaded PDF must name the opened saved evaluation').toContain(`Evaluation ID: ${child}`);
+ expect(text).toContain('Project: Вариант — larger budget');
+ expect(text).toContain(`Variant of evaluation: ${source}`);
+ expect(text).toContain(`Methodology: ${stored.body.calculation_provenance.methodology.id}`);
+ expect(text).toContain('unvalidated estimate');
+ const score=text.match(/Total ESG score: ([0-9]+(?:\.[0-9]+)?)\b/);
+ expect(score).not.toBeNull();expect(Number(score![1])).toBe(stored.body.total_score);
+ expect(reports).toEqual([`${API}/history/${child}/report.pdf`]);
+ expect(calculations).toEqual([]); // Reading a saved report must not recalculate or save.
+ expect(await getHistoryIds(baseURL!,token),'PDF download must not create another saved evaluation').toEqual([child,source]);
+ expect(await getRecord(baseURL!,token,source)).toEqual(before);
+ expect(await getRecord(baseURL!,token,child)).toEqual(stored);
  await page.getByRole('link',{name:'Open original evaluation'}).click();
  await expect(page.getByRole('region',{name:'Saved evaluation'}).getByRole('heading',{level:2})).toHaveText('Оригинал — solar');
  const tokenB=await apiLogin(baseURL!,other,SPECIALIST_PASSWORD);
@@ -40,3 +87,5 @@ test('linked variant preserves the original, reopens from history, and keeps PDF
  expect((await page.request.get(`${API}/history/${child}/report.pdf`,{headers:apiHeaders(tokenB)})).status()).toBe(404);
  expect((await page.request.get(`${API}/history/${child}/report.pdf`,{headers:apiHeaders()})).status()).toBe(401);
 });
+
+}

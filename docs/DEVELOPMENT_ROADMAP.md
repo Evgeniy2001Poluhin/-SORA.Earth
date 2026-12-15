@@ -96,7 +96,7 @@ It must be revised, not quietly followed, if any of these becomes true:
 - the retrain lifecycle contract in #199 is settled differently from phases 1–5;
 - a phase's exit criterion is found to be unreachable, as happened to M2.
 
-## Closed ESG pilot engineering track — 3 December 2026
+## Closed ESG pilot engineering track — verified 16 December 2026
 
 The owner is continuing the technical pilot while supervisor review and real
 specialist sessions are deferred. This track implements the specialist workspace
@@ -105,23 +105,33 @@ start a new research/data collection run, or authorise model training/promotion.
 
 | Order | Work | Measured state | Next acceptance |
 |---|---|---|---|
-| Done | Isolated HTTPS pilot and five specialist accounts | Existing VPS pilot is separate from the production application; credentials remain private | Keep the environments and account scopes separate |
+| Done | Isolated HTTPS pilot and five specialist accounts | Access recovered after the owner reported payment. All four pilot containers are running; backend/PostgreSQL/Redis healthy. Image `c7243893` matches the accepted PDF release. Anonymous pilot health returns401; production health200 | Preserve the isolated runtime and access scopes |
 | Done | Saved inputs, methodology/source snapshot, linked variants and saved PDF | Implemented and installed in the pilot; originals are not recalculated or overwritten | Changes must retain ownership, provenance and report checks |
-| Done | Backups, second recovery-key copy and Mac notification delivery | Existing isolated restore evidence, offsite pull and owner-confirmed notification; documented availability limits remain | Monitor real failures; do not repeat destructive drills by routine |
+| Done — P0 recovered | Offsite backup freshness and VPS access | Existing persistent backup/export timers succeeded at boot. Mac pull passed at 15 December21:07UTC (16 December00:07MSK); latest encrypted copy `20261215T210338Z`, one latest copy verified among14 local completed directories. Recovery notification accepted; user receipt unconfirmed | Keep the daily export and30-minute pull; this check does not claim decryption or a new restore |
 | Done | Model identity and UTC history filtering | [PR534](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/534) and [PR537](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/537); accepted installed baseline `f7af0543eab936a37f7b2dbf141265ff7530c37a`, exact CI all 11 jobs passed | Preserve the distinction between formula score, experimental probability and registry status |
 | Done | Trustworthy side-by-side comparison | [PR538](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/538), installed UI `27e4ee2f2f2832671413040f433895b67fea659f`; exact CI all 11 jobs passed, mobile checks accepted | Preserve coherent pairs, revision-bound inputs, validation and explicit failures |
-| Now | Saved PDF delivery follows the open card and session | Reproduced late downloads after closing a record and successful HTML/JSON replies mistaken for PDF; lifecycle/signature guards implemented on `codex/pilot-saved-pdf-lifecycle`, local tests and packaged browser checks passed | Exact source CI and isolated pilot release acceptance; the signature guard is not full PDF authenticity validation |
-| Next | Continue the end-to-end specialist workflow review | Fix concrete reproduced save/history/variant/report/usability defects and accept each release | A complete synthetic session on the accepted release; no invented user feedback |
+| Done | Saved PDF delivery follows the open card and session | [PR539](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/539) source `9d2a525f` passed all 11 CI jobs and was installed in the isolated pilot on 3 December, image `c7243893`; runtime preservation checks passed then | Signature guard is not full PDF authenticity validation; current running image matches the accepted installation |
+| Done | Integrate the pilot stack into main | [PR540](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/540) merged by owner authorization as `8033cd123c5a53d53424428b3776f13aa188acc1`; 42 commits/100 files. Post-merge CI47204102017: all 11 jobs passed; secret-scan47204102667 passed | Source integration does not itself deploy production |
+| Done locally — P1 | Specialist browser journey acceptance | Nine real-stack browser tests passed again on16December with desktop1280/mobile390. Correct control passed; wrong PDF, hidden extra save and empty saved-day response were rejected at the intended assertions. Independent narrow review found no remaining concrete issue; temporary services stopped | Preserve the stored original/variant, PDF content, no-write and access-isolation assertions |
+| Now — P2 | Publish the accepted browser journey and technical release summary | Existing E2E suite and roadmap updated; application/model/runtime code unchanged | Focused PR and exact-source CI; no application redeployment is needed for these test/documentation changes |
 | Deferred by owner | Supervisor review and 3–5 specialist sessions | No real-session success rate is claimed | Real participants, observed tasks and an explicit review of findings |
 | Owner decision before private projects | Data operator, retention and concrete cleanup targets | Cleanup tooling exists; no real participant cleanup was executed | Name the responsible operator and exact data/retention decision |
 | Separate scientific track | Independent outcome definition and validation | Predictive validity remains unconfirmed | Reviewed scientific protocol and admissible independent data before training or quality claims |
 
-Source and deployment states are distinct. A local comparison fix or draft PR
-does not itself establish a new installed release. The table names the accepted
-baseline before the saved-PDF change, not a promise that the runtime stays there.
-The deployment journal records runtime hashes and preservation checks. Earlier
-calendar/evidence sections below are not permission to restart the closed M3
-work or to treat historical observations as current validation.
+Source and deployment states are distinct. Remote main was rechecked on
+16 December and still points to `8033cd123c5a53d53424428b3776f13aa188acc1`.
+The current pilot image was rechecked after access recovered on16 December:
+`c7243893` matches the accepted3December PDF installation. All four pilot
+containers are running; backend, PostgreSQL and Redis are healthy. Anonymous
+pilot health returns401 and production health200. The existing persistent
+backup/export timers ran successfully at boot, and the existing Mac pull agent
+received the fresh encrypted copy `20261215T210338Z`. No application deployment,
+manual service restart, model training or participant data operation was needed.
+
+The local backup report checks the latest encrypted copy only; decryption was
+not checked. Real specialist sessions and supervisor/scientific acceptance
+remain deferred. Earlier calendar/evidence sections below are not permission
+to restart the closed M3 work or treat historical observations as fresh validation.
 
 ## Phases
 
@@ -150,7 +160,25 @@ must be recorded under a canonical run to be aggregatable at all.
 
 ## Now
 
+The active technical queue follows the closed ESG pilot track above. Completed
+access/backup recovery and local browser acceptance are recorded there, rather
+than assigned again. Exact-source check and merge results live with the PR and
+operational journal; this table states the remaining acceptance sequence.
+
 | Priority | Task | Result |
+|---|---|---|
+| P1 | Accept exact-source browser-journey CI | The published test/documentation/CI commit passes all required checks |
+| P2 | Integrate accepted changes and record the closed pilot release identity | Main, installed application, backup receipt and limitations are explicitly identified |
+
+## Research engineering queue — paused
+
+The active execution order is the closed ESG pilot track above. This older
+research queue is retained for context; it is not the current P0 backlog.
+Supervisor review, specialist interviews and scientific/data work remain
+deferred by the owner. Its dates and gate constants below are historical
+planning context, not a fresh validation or permission to resume collection.
+
+| Earlier priority | Task | Result |
 |---|---|---|
 | P0 | Measure the ambiguity window | The count of new rows without `registry_ok` is known |
 | P2 | Specialist interviews and UX scenarios | The UAT protocol exists in advance |
@@ -243,22 +271,16 @@ seven call sites turned out to exist where one was assumed.
 ## Immediate sequence
 
 ```
-one gate and orchestrator
-→ challengers
-→ M3 evidence
-→ crisis benchmark
-→ specialist UAT
-→ evidence pack
-→ pilot
+accept exact-source CI for the specialist browser journey
+→ integrate accepted changes and record the pilot release identity
+→ owner-approved specialist pilot sessions and go/no-go
 ```
 
-The first four steps are struck rather than reworded: `#199 Phase 0`,
-`#199 Phase 1`, `#191 + seed/staged/active` and `evaluation harness` are done,
-and the table above says what in the tree shows each one. The order of what
-remains is unchanged -- nothing here is a new decision.
-
-The governing principle: make one model run self-consistent and reproducible
-first, then widen what the models and the product can do.
+The last step remains deferred by the owner; it is not permission to invent
+participants, send invitations or report real-session success. Scientific
+challengers, M3 evidence and crisis benchmarks belong to the separate paused
+research track. The already completed promotion/storage decisions remain
+recorded below and must not be assigned again.
 
 ## Already true — do not re-plan
 

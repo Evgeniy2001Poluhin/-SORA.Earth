@@ -1562,6 +1562,15 @@ jobs:
         run: |
           cd e2e/ownership
           npm ci
+          # Chromium needs Ubuntu packages, not Microsoft's unrelated feed.
+          # A 403 from that preinstalled feed otherwise aborts apt-get update.
+          # Disable only this source on the disposable runner; retain apt's
+          # signature checks and all Ubuntu repositories.
+          for source in /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources; do
+            if [ -f "$source" ] && grep -Fq 'packages.microsoft.com/ubuntu/24.04/prod' "$source"; then
+              sudo mv "$source" "$source.disabled"
+            fi
+          done
           npx playwright install chromium --with-deps
 
       - name: Start backend with SPA
