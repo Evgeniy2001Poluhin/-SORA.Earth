@@ -105,26 +105,28 @@ start a new research/data collection run, or authorise model training/promotion.
 
 | Order | Work | Measured state | Next acceptance |
 |---|---|---|---|
-| At risk | Isolated HTTPS pilot and five specialist accounts | Installed on the existing VPS on 3 December; SSH and HTTPS checks from the current Mac connection time out on 16 December. Current container/version state is unverified | Restore reachability and inspect the existing runtime before any deployment or restart |
+| Done | Isolated HTTPS pilot and five specialist accounts | Access recovered after the owner reported payment. All four pilot containers are running; backend/PostgreSQL/Redis healthy. Image `c7243893` matches the accepted PDF release. Anonymous pilot health returns401; production health200 | Preserve the isolated runtime and access scopes |
 | Done | Saved inputs, methodology/source snapshot, linked variants and saved PDF | Implemented and installed in the pilot; originals are not recalculated or overwritten | Changes must retain ownership, provenance and report checks |
-| Now — P0 | Offsite backup freshness and VPS access | Latest local pull report: 15 December 20:57 UTC, pull/transport exit 1; latest verified encrypted copy is 12 December 04:15 UTC. Agent is loaded, last exit 1. Latest failure-notification receipt is unconfirmed; earlier restore/key-copy/notification evidence remains historical | Diagnose reachability, obtain and verify a fresh encrypted offsite copy; do not claim decryption or a new restore |
+| Done — P0 recovered | Offsite backup freshness and VPS access | Existing persistent backup/export timers succeeded at boot. Mac pull passed at 15 December21:07UTC (16 December00:07MSK); latest encrypted copy `20261215T210338Z`, one latest copy verified among14 local completed directories. Recovery notification accepted; user receipt unconfirmed | Keep the daily export and30-minute pull; this check does not claim decryption or a new restore |
 | Done | Model identity and UTC history filtering | [PR534](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/534) and [PR537](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/537); accepted installed baseline `f7af0543eab936a37f7b2dbf141265ff7530c37a`, exact CI all 11 jobs passed | Preserve the distinction between formula score, experimental probability and registry status |
 | Done | Trustworthy side-by-side comparison | [PR538](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/538), installed UI `27e4ee2f2f2832671413040f433895b67fea659f`; exact CI all 11 jobs passed, mobile checks accepted | Preserve coherent pairs, revision-bound inputs, validation and explicit failures |
-| Done | Saved PDF delivery follows the open card and session | [PR539](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/539) source `9d2a525f` passed all 11 CI jobs and was installed in the isolated pilot on 3 December, image `c7243893`; runtime preservation checks passed then | Signature guard is not full PDF authenticity validation; current runtime is not revalidated while access is unavailable |
+| Done | Saved PDF delivery follows the open card and session | [PR539](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/539) source `9d2a525f` passed all 11 CI jobs and was installed in the isolated pilot on 3 December, image `c7243893`; runtime preservation checks passed then | Signature guard is not full PDF authenticity validation; current running image matches the accepted installation |
 | Done | Integrate the pilot stack into main | [PR540](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/540) merged by owner authorization as `8033cd123c5a53d53424428b3776f13aa188acc1`; 42 commits/100 files. Post-merge CI47204102017: all 11 jobs passed; secret-scan47204102667 passed | Source integration does not itself deploy production |
-| Next — P1 | Finish acceptance of the specialist browser journey | Local branch `codex/pilot-specialist-journey-20261204` has two uncommitted E2E/README changes. Nine browser tests passed on 4 December against disposable PostgreSQL; three negative controls and final review/publication remain unconfirmed. The temporary control script is absent | Recover the unfinished control results or recreate the bounded checks, complete review and publish the exact source; no new application defect is claimed |
+| Done locally — P1 | Specialist browser journey acceptance | Nine real-stack browser tests passed again on16December with desktop1280/mobile390. Correct control passed; wrong PDF, hidden extra save and empty saved-day response were rejected at the intended assertions. Independent narrow review found no remaining concrete issue; temporary services stopped | Preserve the stored original/variant, PDF content, no-write and access-isolation assertions |
+| Now — P2 | Publish the accepted browser journey and technical release summary | Existing E2E suite and roadmap updated; application/model/runtime code unchanged | Focused PR and exact-source CI; no application redeployment is needed for these test/documentation changes |
 | Deferred by owner | Supervisor review and 3–5 specialist sessions | No real-session success rate is claimed | Real participants, observed tasks and an explicit review of findings |
 | Owner decision before private projects | Data operator, retention and concrete cleanup targets | Cleanup tooling exists; no real participant cleanup was executed | Name the responsible operator and exact data/retention decision |
 | Separate scientific track | Independent outcome definition and validation | Predictive validity remains unconfirmed | Reviewed scientific protocol and admissible independent data before training or quality claims |
 
 Source and deployment states are distinct. Remote main was rechecked on
 16 December and still points to `8033cd123c5a53d53424428b3776f13aa188acc1`.
-The last confirmed pilot installation is the 3 December PDF release; current
-VPS container state could not be inspected because SSH timed out. Pilot HTTPS
-on port 8443 and production health on port 443 also timed out from this Mac
-connection. DNS resolves to `109.120.147.12`; these checks do not establish the
-cause or a global outage. This update performed no deployment, restart, backup
-pull, training or real participant data operation.
+The current pilot image was rechecked after access recovered on16 December:
+`c7243893` matches the accepted3December PDF installation. All four pilot
+containers are running; backend, PostgreSQL and Redis are healthy. Anonymous
+pilot health returns401 and production health200. The existing persistent
+backup/export timers ran successfully at boot, and the existing Mac pull agent
+received the fresh encrypted copy `20261215T210338Z`. No application deployment,
+manual service restart, model training or participant data operation was needed.
 
 The local backup report checks the latest encrypted copy only; decryption was
 not checked. Real specialist sessions and supervisor/scientific acceptance
@@ -156,9 +158,15 @@ before the first M3 evidence date. That ordering is the point: the observations
 accumulating between now and February are what M3 will be argued from, and they
 must be recorded under a canonical run to be aggregatable at all.
 
-## Now
+## Research engineering queue — paused
 
-| Priority | Task | Result |
+The active execution order is the closed ESG pilot track above. This older
+research queue is retained for context; it is not the current P0 backlog.
+Supervisor review, specialist interviews and scientific/data work remain
+deferred by the owner. Its dates and gate constants below are historical
+planning context, not a fresh validation or permission to resume collection.
+
+| Earlier priority | Task | Result |
 |---|---|---|
 | P0 | Measure the ambiguity window | The count of new rows without `registry_ok` is known |
 | P2 | Specialist interviews and UX scenarios | The UAT protocol exists in advance |
