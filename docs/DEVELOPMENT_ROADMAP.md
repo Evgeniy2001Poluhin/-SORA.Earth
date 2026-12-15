@@ -158,6 +158,18 @@ before the first M3 evidence date. That ordering is the point: the observations
 accumulating between now and February are what M3 will be argued from, and they
 must be recorded under a canonical run to be aggregatable at all.
 
+## Now
+
+The active technical queue follows the closed ESG pilot track above. Completed
+access/backup recovery and local browser acceptance are recorded there, rather
+than assigned again. Exact-source check and merge results live with the PR and
+operational journal; this table states the remaining acceptance sequence.
+
+| Priority | Task | Result |
+|---|---|---|
+| P1 | Accept exact-source browser-journey CI | The published test/documentation/CI commit passes all required checks |
+| P2 | Integrate accepted changes and record the closed pilot release identity | Main, installed application, backup receipt and limitations are explicitly identified |
+
 ## Research engineering queue — paused
 
 The active execution order is the closed ESG pilot track above. This older
@@ -259,22 +271,16 @@ seven call sites turned out to exist where one was assumed.
 ## Immediate sequence
 
 ```
-one gate and orchestrator
-→ challengers
-→ M3 evidence
-→ crisis benchmark
-→ specialist UAT
-→ evidence pack
-→ pilot
+accept exact-source CI for the specialist browser journey
+→ integrate accepted changes and record the pilot release identity
+→ owner-approved specialist pilot sessions and go/no-go
 ```
 
-The first four steps are struck rather than reworded: `#199 Phase 0`,
-`#199 Phase 1`, `#191 + seed/staged/active` and `evaluation harness` are done,
-and the table above says what in the tree shows each one. The order of what
-remains is unchanged -- nothing here is a new decision.
-
-The governing principle: make one model run self-consistent and reproducible
-first, then widen what the models and the product can do.
+The last step remains deferred by the owner; it is not permission to invent
+participants, send invitations or report real-session success. Scientific
+challengers, M3 evidence and crisis benchmarks belong to the separate paused
+research track. The already completed promotion/storage decisions remain
+recorded below and must not be assigned again.
 
 ## Already true — do not re-plan
 
