@@ -142,7 +142,8 @@ export function EvaluatePage() {
 
   const evalMut = useMutation({ mutationFn: (b: EvaluateRequest) => evaluateApi.evaluate(b) });
   const saveMut = useMutation({ mutationFn: ({ payload, source }: { payload: EvaluateRequest; source?: number }) => evaluateApi.save(payload, { variantOf: source }) });
-  const rankMut = useMutation({ mutationFn: evaluateApi.ranking });
+  const { data: ranking, status: rankingStatus, mutate: requestRanking, reset: resetRanking } =
+    useMutation({ mutationFn: evaluateApi.ranking });
   const mcMut = useMutation({ mutationFn: evaluateApi.monteCarlo });
   const explainMut = useMutation({ mutationFn: evaluateApi.explain });
   // A scored result is one that carries a score. `evalMut.data` being `{}` —
@@ -158,6 +159,11 @@ export function EvaluatePage() {
   const rawResult: EvaluateResponse|undefined = run?.result;
   const result: EvaluateResponse|undefined =
     rawResult && rawResult.total_score != null ? rawResult : undefined;
+  useEffect(() => {
+    if (activeTab === "ranking" && run && result && rankingStatus === "idle") {
+      requestRanking(run.inputs);
+    }
+  }, [activeTab, run, result, rankingStatus, requestRanking]);
   const rawExplain = explainMut.data;
   // Dropping an invalid contribution would make the displayed SHAP sum misleading.
   const explain = rawExplain && Number.isFinite(rawExplain.probability) &&
@@ -214,12 +220,9 @@ export function EvaluatePage() {
       } else {
         toast.success("Evaluation complete");
       }
-      // The explanation and the ranking are extras: their failure is theirs,
-      // and does not withdraw a result or a save that already succeeded.
       explainMut.reset();
-      rankMut.reset();
+      resetRanking();
       if (answer.model_identity !== "formula:macro") explainMut.mutate(payload);
-      rankMut.mutate(payload);
     } catch (e: unknown) {
       if (isSessionEnded(e) || !mounted.current) return;
       if (mode === "save") {
@@ -403,9 +406,9 @@ export function EvaluatePage() {
                 </>
               ) : activeTab === "ranking" ? (
                 <CountryRanking
-                  data={rankMut.data}
-                  status={rankMut.status}
-                  onRetry={() => rankMut.mutate(run.inputs)}
+                  data={ranking}
+                  status={rankingStatus === "idle" ? "pending" : rankingStatus}
+                  onRetry={() => requestRanking(run.inputs)}
                   currentCountry={run.inputs.country}
                   onPickCountry={(c)=>setField("country", c)}
                 />

@@ -153,9 +153,13 @@ describe("country ranking failures", () => {
     await user.click(screen.getByRole("button", { name: "Calculate" }));
     await screen.findByText("Medium risk");
     await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    expect(callsOf(stub).filter(call => call.url === rankingUrl)).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: "Country Ranking" }));
 
     expect(await screen.findByText("Country ranking is unavailable.")).toHaveAttribute("role", "alert");
+    await user.click(screen.getByRole("button", { name: "Project" }));
+    await user.click(screen.getByRole("button", { name: "Country Ranking" }));
+    expect(attempts).toBe(1);
     await user.click(screen.getByRole("button", { name: "Retry country ranking" }));
     expect(await screen.findByText("No country scores were returned. 0 of 2 countries scored.")).toHaveAttribute("role", "alert");
     expect(screen.queryByRole("button", { name: /France/ })).not.toBeInTheDocument();
@@ -172,6 +176,39 @@ describe("country ranking failures", () => {
     expect(rankings[2].body).toEqual(rankings[0].body);
     expect(calls.filter(call => call.url === CALC_URL)).toHaveLength(1);
     expect(saves(stub)).toHaveLength(0);
+  });
+
+  it("uses the current completed run and ignores a late ranking from the previous one", async () => {
+    const rankingUrl = "/api/v1/evaluate/ranking";
+    const previous = deferred<Response>();
+    let attempts = 0;
+    const stub = serve(() => jsonResponse({}), [
+      ["POST", rankingUrl, () => ++attempts === 1 ? previous.promise :
+        jsonResponse({ ranking: [{ country: "Germany", total_score: 78, risk_level: "Low" }] })],
+    ]);
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+    await screen.findByText("Medium risk");
+    await user.click(screen.getByRole("button", { name: "Country Ranking" }));
+    expect(await screen.findByText("Scoring countries...")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+    expect(await screen.findByRole("button", { name: /Germany.*78\.0/ })).toBeInTheDocument();
+
+    await act(async () => { previous.resolve(jsonResponse({
+      ranking: [{ country: "Sweden", total_score: 54, risk_level: "Medium" }],
+    })); });
+    expect(screen.queryByRole("button", { name: /Sweden.*54\.0/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Project" }));
+    await user.click(screen.getByRole("button", { name: "Country Ranking" }));
+    expect(screen.getByRole("button", { name: /Germany.*78\.0/ })).toBeInTheDocument();
+    const ranks = callsOf(stub).filter(call => call.url === rankingUrl);
+    expect(ranks).toHaveLength(2);
+    expect(ranks[0].body).toMatchObject({ country: "Sweden", budget_usd: 150000 });
+    expect(ranks[1].body).toMatchObject({ country: "Germany", budget_usd: 280000 });
   });
 });
 
