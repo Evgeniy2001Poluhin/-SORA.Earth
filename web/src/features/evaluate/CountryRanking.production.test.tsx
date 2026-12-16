@@ -118,6 +118,36 @@ describe("CountryRanking on the production path", () => {
     expect(scoreLikeNumbersIn(data)).toEqual([]);
   });
 
+  it("distinguishes scored countries from attempted countries and the display limit", async () => {
+    stubJson({
+      count: 20,
+      ranking: [
+        ...Array.from({ length: 18 }, (_, i) => ({ country: `Country ${i + 1}`, total_score: 18 - i })),
+        { country: "First unavailable", error: "No score" },
+        { country: "Second unavailable", error: "No score" },
+      ],
+    });
+    const data = await evaluateApi.ranking(REQUEST);
+    renderWithQuery(
+      <CountryRanking data={data} status="success" currentCountry="Country 1" onPickCountry={vi.fn()} />,
+    );
+
+    expect(screen.getByText("18 of 20 countries scored. Showing the top 15.")).toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(15);
+    expect(screen.queryByText("First unavailable")).not.toBeInTheDocument();
+  });
+
+  it("states the attempted count after every country has failed to score", async () => {
+    stubJson({ count: 1, ranking: [{ country: "Sweden", error: "No score" }] });
+    const data = await evaluateApi.ranking(REQUEST);
+    renderWithQuery(
+      <CountryRanking data={data} status="success" currentCountry="Sweden" onPickCountry={vi.fn()} />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("No country scores were returned. 0 of 1 countries scored.");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("renders no score when the request failed and there is no data", () => {
     // The component's own half of the contract: absent data must render as
     // an empty state, never as a number that looks measured.
