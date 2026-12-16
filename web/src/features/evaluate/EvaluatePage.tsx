@@ -63,7 +63,7 @@ function useCountUp(target:number, duration=900) {
  *  save. The result card, What-If and the PDF read these, never the form, which
  *  the user may have edited since. */
 type SaveState = { kind: "none" } | { kind: "saved"; id: number };
-interface Run { inputs: EvaluateRequest & { region: string }; result: EvaluateResponse; save: SaveState }
+interface Run { revision: number; inputs: EvaluateRequest & { region: string }; result: EvaluateResponse; save: SaveState }
 
 /** Why a save cannot be shown as saved. No id, and no claim either way unless the server made one. */
 function saveFailureText(e: unknown): string {
@@ -94,6 +94,7 @@ export function EvaluatePage() {
     ? variantSelection.id : null;
   const setVariantOf = (id: number | null) => setVariantSelection(id === null ? null : { id, account: user?.user_id ?? null, epoch });
   const [run, setRun] = useState<Run | null>(null);
+  const runRevision = useRef(0);
   const [busy, setBusy] = useState<null | "calculate" | "save">(null);
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>("project");
@@ -193,7 +194,9 @@ export function EvaluatePage() {
         answer = await evalMut.mutateAsync(payload);
       }
       if (!mounted.current) return;
-      setRun({ inputs: payload, result: answer, save });
+      // A late simulation from the previous evaluation must not populate this one.
+      mcMut.reset();
+      setRun({ revision: ++runRevision.current, inputs: payload, result: answer, save });
       if (save.kind === "saved") {
         void qc.invalidateQueries({ queryKey: ["history"] });
         toast.success("Saved as evaluation #" + save.id);
@@ -252,6 +255,7 @@ export function EvaluatePage() {
       <div class="muted">/ 100 · ESG Score · ${escapeHtml(result?.success_probability?.toFixed(1))}% success probability (unvalidated model estimate)</div>
       <table>
         <tr><td class="k">Country</td><td>${escapeHtml(inputs.country)}</td></tr>
+        ${inputs.category ? `<tr><td class="k">Category</td><td>${escapeHtml(inputs.category)}</td></tr>` : ""}
         <tr><td class="k">Budget (USD)</td><td>${escapeHtml(inputs.budget_usd.toLocaleString())}</td></tr>
         <tr><td class="k">CO₂ Reduction</td><td>${escapeHtml(inputs.co2_reduction_tons_per_year)} t/yr</td></tr>
         <tr><td class="k">Social Impact</td><td>${escapeHtml(inputs.social_impact_score)} / 10</td></tr>
@@ -364,7 +368,7 @@ export function EvaluatePage() {
         </aside>
 
         <section className="card ev-result">
-          {busy !== null && !result ? <Skeleton/> : !result ? <Empty/> : (
+          {busy !== null && !result ? <Skeleton/> : !run || !result ? <Empty/> : (
             <>
               <div className="ev-tabs">
                 <button className={"ev-tab" + (activeTab==="project" ? " active" : "")} onClick={()=>setActiveTab("project")}>Project</button>
@@ -377,18 +381,18 @@ export function EvaluatePage() {
                   data={mcMut.data}
                   loading={mcMut.isPending}
                   failed={mcMut.isError}
-                  onRun={(n)=>mcMut.mutate({ ...form, region: form.country, n })}
+                  onRun={(n)=>mcMut.mutate({ ...run.inputs, n })}
                 />
               ) : activeTab === "whatif" ? (
                 <>
-                  <WhatIf form={form} lastRun={{...run?.inputs, total_score: result.total_score, country: run?.inputs.country || form.country}}/>
-                  <UncertaintyCard payload={form}/>
+                  <WhatIf key={run.revision} form={run.inputs} lastRun={{ ...run.inputs, total_score: result.total_score }}/>
+                  <UncertaintyCard payload={run.inputs}/>
                 </>
               ) : activeTab === "ranking" ? (
                 <CountryRanking
                   data={rankMut.data}
                   loading={rankMut.isPending}
-                  currentCountry={form.country}
+                  currentCountry={run.inputs.country}
                   onPickCountry={(c)=>setField("country", c)}
                 />
               ) : (<>
@@ -436,7 +440,7 @@ export function EvaluatePage() {
         </section>
 
         <AnimatePresence>
-          {explain && (
+          {result && explain && (
             <motion.section className="card ev-shap"
               initial={{opacity:0,y:16}} animate={{opacity:1,y:0}} exit={{opacity:0}}
               transition={{duration:.4,ease:[.16,1,.3,1]}}>

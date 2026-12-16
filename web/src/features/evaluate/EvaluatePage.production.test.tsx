@@ -143,7 +143,7 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     vi.restoreAllMocks();
   });
 
-  it("escapes HTML in project names and country names", async () => {
+  it("escapes recorded project fields in the PDF, including the category before a draft edit", async () => {
     interface MockWindow {
       document: {
         write: ReturnType<typeof vi.fn>;
@@ -181,11 +181,16 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     const nameInput = screen.getByLabelText("Project name");
     await user.clear(nameInput);
     await user.type(nameInput, '<b id="x">x</b>');
+    const categoryInput = screen.getByLabelText("Category");
+    await user.clear(categoryInput);
+    await user.type(categoryInput, '<em>Research</em>');
 
     await runEvaluation();
     await waitFor(() => expect(screen.queryByText(/No evaluation yet/i)).not.toBeInTheDocument(), {
       timeout: 3000,
     });
+
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
 
     // Click Download PDF
     const pdfButton = screen.getByText(/Download PDF/i);
@@ -199,6 +204,9 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     // The markup should be escaped
     expect(writtenHtml).toContain("&lt;b id=&quot;x&quot;&gt;x&lt;/b&gt;");
     expect(writtenHtml).not.toContain("<b id=\"x\">x</b>");
+    expect(writtenHtml).toContain("&lt;em&gt;Research&lt;/em&gt;");
+    expect(writtenHtml).not.toContain("<em>Research</em>");
+    expect(writtenHtml).not.toContain("Wind Energy");
 
     // And opener should be nulled
     expect(mockWindow.opener).toBeNull();

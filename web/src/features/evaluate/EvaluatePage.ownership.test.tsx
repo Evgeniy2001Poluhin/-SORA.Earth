@@ -73,6 +73,67 @@ describe("Calculate computes and saves nothing", () => {
   });
 });
 
+describe("analysis uses the submitted evaluation", () => {
+  const SIM_URL = "/api/v1/evaluate/monte-carlo";
+  const UNCERTAINTY_URL = "/api/v1/predict/uncertainty";
+  const SIMULATION = {
+    n: 100, mean: 22.2, stdev: 2, min: 15, max: 30, p10: 17, p50: 22, p90: 28,
+    histogram: { edges: [10, 30], counts: [100] },
+  };
+
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("uses the last submitted values for Monte Carlo and the tree vote after a draft edit", async () => {
+    const stub = serve(() => jsonResponse({}), [
+      ["POST", SIM_URL, () => jsonResponse(SIMULATION)],
+      ["POST", UNCERTAINTY_URL, () => jsonResponse({})],
+    ]);
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+    await screen.findByText("Medium risk");
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+
+    await user.click(screen.getByRole("button", { name: "Monte Carlo" }));
+    await user.click(screen.getByRole("button", { name: "Run 100" }));
+    expect(callsOf(stub).find(call => call.url === SIM_URL)?.body).toMatchObject({
+      project_name: "Solar Farm", budget_usd: 150000, category: "Solar Energy", country: "Sweden", n: 100,
+    });
+
+    await user.click(screen.getByRole("button", { name: "What-If" }));
+    await waitFor(() => {
+      expect(callsOf(stub).find(call => call.url === UNCERTAINTY_URL)?.body).toMatchObject({
+        budget: 150000, co2_reduction: 340, social_impact: 9, duration_months: 18,
+      });
+    });
+  });
+
+  it("discards a late simulation from the previous calculation", async () => {
+    const simulation = deferred<Response>();
+    const stub = serve(() => jsonResponse({}), [
+      ["POST", SIM_URL, () => simulation.promise],
+    ]);
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+    await screen.findByText("Medium risk");
+    await user.click(screen.getByRole("button", { name: "Monte Carlo" }));
+    await user.click(screen.getByRole("button", { name: "Run 100" }));
+
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+    await waitFor(() => {
+      expect(callsOf(stub).filter(call => call.url === CALC_URL)).toHaveLength(2);
+      expect(screen.getByRole("button", { name: "Calculate" })).toBeEnabled();
+    });
+    await act(async () => { simulation.resolve(jsonResponse(SIMULATION)); });
+
+    expect(screen.getByRole("button", { name: "Run 100" })).toBeEnabled();
+    expect(screen.queryByText("22.2")).not.toBeInTheDocument();
+    expect(screen.getByText(/^Click "Run" to simulate/)).toBeInTheDocument();
+  });
+});
+
 describe("who is offered a save", () => {
   beforeEach(() => vi.restoreAllMocks());
 
