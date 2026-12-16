@@ -28,23 +28,31 @@ type Props = {
   onRun: (n: number) => void;
 };
 
+function isUsableDistribution(data: MCData | undefined): data is MCData {
+  if (!data || !Number.isSafeInteger(data.n) || data.n < 1) return false;
+
+  const { mean, min, max, stdev, p10, p50, p90, histogram, requested, failed } = data;
+  if (![mean, min, max, stdev, p10, p50, p90].every(Number.isFinite)) return false;
+  if (stdev < 0 || min > p10 || p10 > p50 || p50 > p90 || p90 > max) return false;
+
+  const counts = histogram?.counts;
+  const edges = histogram?.edges;
+  if (!Array.isArray(counts) || !Array.isArray(edges) || counts.length === 0 || edges.length !== counts.length + 1) return false;
+  if (!counts.every(count => Number.isSafeInteger(count) && count >= 0)) return false;
+  if (!edges.every((edge, index) => Number.isFinite(edge) && (index === 0 || edge > edges[index - 1]))) return false;
+  if (counts.reduce((sum, count) => sum + count, 0) !== data.n) return false;
+
+  if (requested === undefined && failed === undefined) return true;
+  return Number.isSafeInteger(requested) && typeof failed === "number" &&
+    Number.isSafeInteger(failed) && failed >= 0 && requested === data.n + failed;
+}
+
 export default function MonteCarlo(props: Props) {
   const { data: raw, loading, failed, onRun } = props;
-  // #236, and the third crash path in EvaluatePage on the same trigger: this
-  // renders inside it, on the Monte Carlo tab, so an empty 200 from
-  // /evaluate/monte-carlo took the page down here too even after the result
-  // and explain paths were guarded. `{}` is truthy, so `!data` passed it to
-  // `data.histogram.counts` and to six `.toFixed` calls.
-  //
-  // A simulation is the histogram plus its percentiles; without them there is
-  // nothing to draw, and the "Click Run to simulate" state is the honest one.
-  const data =
-    raw &&
-    Array.isArray(raw.histogram?.counts) &&
-    Array.isArray(raw.histogram?.edges) &&
-    typeof raw.mean === "number"
-      ? raw
-      : undefined;
+  const data = isUsableDistribution(raw) ? raw : undefined;
+  const problem = failed ? "Simulation failed — no run produced a score."
+    : raw !== undefined && !data ? "No usable simulation distribution was returned."
+    : null;
   const max = useMemo(() => {
     if (!data) return 1;
     let m = 1;
@@ -64,12 +72,9 @@ export default function MonteCarlo(props: Props) {
       </div>
 
       {!data ? (
-        <div className="mc-empty">
-          {loading
-            ? "Running simulations..."
-            : failed
-              ? "Simulation failed — no run produced a score."
-              : "Click \"Run\" to simulate input uncertainty (+/- 15% triangular noise on budget, CO2, social impact and duration)."}
+        <div className="mc-empty" role={!loading && problem ? "alert" : undefined}>
+          {loading ? "Running simulations..." : problem ??
+            "Click \"Run\" to simulate input uncertainty (+/- 15% triangular noise on budget, CO2, social impact and duration)."}
         </div>
       ) : (
         <>

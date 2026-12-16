@@ -138,7 +138,7 @@ describe("MonteCarlo on the production path", () => {
   // asserting what the client returns is not asserting what the page does
   // with it. These render it.
 
-  it("renders the empty state rather than crashing on that same {}", () => {
+  it("reports the unusable response rather than crashing on that same {}", () => {
     // MonteCarlo draws inside EvaluatePage, so this was a third way the page
     // blanked on an empty 200 -- `data.histogram.counts` on the Monte Carlo
     // tab, surviving the fixes to the result and explain paths.
@@ -147,10 +147,10 @@ describe("MonteCarlo on the production path", () => {
     );
 
     expect(container.querySelector(".mc-empty")).not.toBeNull();
-    expect(container.textContent ?? "").toContain("Click");
+    expect(screen.getByRole("alert")).toHaveTextContent("No usable simulation distribution was returned.");
   });
 
-  it("renders the empty state when the histogram is there but the stats are not", () => {
+  it("reports the unusable histogram when its stats are absent", () => {
     const { container } = renderWithQuery(
       <MonteCarlo
         data={{ histogram: { counts: [1, 2], edges: [0, 1, 2] } } as never}
@@ -163,6 +163,19 @@ describe("MonteCarlo on the production path", () => {
     expect(container.textContent ?? "").not.toContain("NaN");
   });
 
+  it.each([
+    { ...SERVER_RUN, p90: undefined },
+    { ...SERVER_RUN, histogram: { ...SERVER_RUN.histogram, counts: [1, 1, 1, 1, 1] } },
+    { ...SERVER_RUN, histogram: { ...SERVER_RUN.histogram, edges: [11, 12] } },
+    { ...SERVER_RUN, requested: 10, failed: 1 },
+  ])("reports an unusable distribution instead of drawing it %#", (data) => {
+    renderWithQuery(<MonteCarlo data={data as never} loading={false} onRun={vi.fn()} />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("No usable simulation distribution was returned.");
+    expect(screen.queryByText("MEAN")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run 100" })).toBeEnabled();
+  });
+
   it("shows n out of requested when part of the sample failed", () => {
     // `n` counted successful runs while reading as the number asked for, so a
     // mean over 50 of 1000 samples looked like a mean over 50 of 50.
@@ -171,7 +184,7 @@ describe("MonteCarlo on the production path", () => {
         data={{
           status: "ok", requested: 1000, n: 50, failed: 950, reason_code: "partial_sample",
           mean: 61.25, stdev: 4.75, p10: 55.5, p50: 61.5, p90: 67.25, min: 48.5, max: 74.5,
-          histogram: { counts: [2, 7, 3], edges: [48, 57, 66, 75] },
+          histogram: { counts: [8, 34, 8], edges: [48, 57, 66, 75] },
         } as never}
         loading={false}
         onRun={() => {}}
@@ -187,13 +200,14 @@ describe("MonteCarlo on the production path", () => {
         data={{
           status: "ok", requested: 500, n: 500, failed: 0, reason_code: null,
           mean: 61.25, stdev: 4.75, p10: 55.5, p50: 61.5, p90: 67.25, min: 48.5, max: 74.5,
-          histogram: { counts: [2, 7, 3], edges: [48, 57, 66, 75] },
+          histogram: { counts: [80, 340, 80], edges: [48, 57, 66, 75] },
         } as never}
         loading={false}
         onRun={() => {}}
       />,
     );
 
+    expect(screen.getByText("500", { exact: true })).toBeInTheDocument();
     expect(container.textContent ?? "").not.toContain("500 / 500");
   });
 
@@ -224,7 +238,7 @@ describe("MonteCarlo on the production path", () => {
         data={{
           n: 500, mean: 61.25, stdev: 4.75, p10: 55.5, p50: 61.5, p90: 67.25,
           min: 48.5, max: 74.5,
-          histogram: { counts: [2, 7, 3], edges: [48, 57, 66, 75] },
+          histogram: { counts: [80, 340, 80], edges: [48, 57, 66, 75] },
         } as never}
         loading={false}
         onRun={() => {}}
