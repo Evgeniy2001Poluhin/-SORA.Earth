@@ -402,7 +402,7 @@ app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), na
 # not fitted on, the probabilities stay in [0, 1], and every check passes.
 #
 # recover() runs here, once, at process start. It is not on the prediction path.
-from app.model_loader import load_champion
+from app.model_loader import Champion, load_champion
 
 _champion = load_champion(recover_first=True)
 rf_model = _champion.model
@@ -712,12 +712,13 @@ def _esg_components(budget, co2_reduction, social_impact, cb, rf):
 
 
 def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
-                  calculation_context_out=None):
+                  calculation_context_out=None, *, model_snapshot: Champion | None = None):
     """ESG score and the champion's success probability.
 
     `provenance_out`, when a list, receives the identity of the model that
     computed `success_probability`, taken together with the model itself before
     the prediction -- not re-read afterwards, when a reload may have replaced it.
+    Scenario comparisons can pass one model_snapshot for all their probabilities.
     """
     rf = dict(REGIONAL_FACTORS.get(region_name, REGIONAL_FACTORS["Europe"]))
     try:
@@ -784,7 +785,10 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
 
     total = round((score_env * 0.4 + score_soc * 0.3 + score_eco * 0.3) * duration_factor * 100, 2)
     total = min(total, 100.0)
-    model, current = rf_model, champion
+    if model_snapshot is None:
+        model, current = rf_model, champion
+    else:
+        model, current = model_snapshot.model, model_snapshot
     # Use the captured model's own scaler when its provenance is known.
     feature_scaler = current.scaler if current is not None and current.model is model else None
     features_scaled = make_features(project, feature_scaler=feature_scaler)

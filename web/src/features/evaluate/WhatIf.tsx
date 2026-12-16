@@ -30,9 +30,9 @@ const signed = (d: number, body: string) => (d > 0 ? "+" : d < 0 ? "-" : "") + b
  * tornado memo below), never from a percentage written into this table.
  */
 const TORNADO_ROWS = [
-  { key: "budget",        name: "Budget", amount: (d: number) => signed(d, "$" + Math.round(Math.abs(d)).toLocaleString("en-US")) },
-  { key: "co2_reduction", name: "CO2",    amount: (d: number) => signed(d, Math.abs(d) + " t/yr") },
-  { key: "social_impact", name: "Social", amount: (d: number) => signed(d, String(Math.abs(d))) },
+  { key: "budget",        name: "Budget", amount: (d: number) => signed(d, "$" + Math.abs(d).toLocaleString("en-US", { maximumFractionDigits: 2 })) },
+  { key: "co2_reduction", name: "CO2",    amount: (d: number) => signed(d, Math.abs(d).toLocaleString("en-US") + " t/yr") },
+  { key: "social_impact", name: "Social", amount: (d: number) => signed(d, Math.abs(d).toLocaleString("en-US")) },
 ] as const;
 
 export function WhatIf({ form, lastRun }: Props) {

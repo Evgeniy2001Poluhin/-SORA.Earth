@@ -24,6 +24,8 @@ from app.schemas import (
     HistoryCleared,
     HistoryDeleted,
     ProjectInput as Project,
+    PROJECT_BUDGET_MAX,
+    PROJECT_CO2_MAX,
     GHGInput,
     MonteCarloHistogram,
     MonteCarloOk,
@@ -619,32 +621,28 @@ def _shared_telemetry(caller) -> bool:
 def what_if(project: Project, caller: Optional[UserInfo] = Depends(optional_auth)):
     import uuid
 
-    from app.main import COUNTRIES, calculate_esg
+    from app.main import COUNTRIES, calculate_esg, champion, model_identity
 
     started = time.perf_counter()
     event_id = uuid.uuid4().hex[:12]
     cdata = COUNTRIES.get(project.region or "Germany", {"region": "Europe"})
     wi_region = cdata.get("region", "Europe")
-    base = calculate_esg(project, wi_region)
+    identity = model_identity(champion.model, champion)
+    base = calculate_esg(project, wi_region, model_snapshot=champion)
+    base["model_identity"] = identity
     variations = {}
-    deltas = {
-        "budget": ("budget", 0.2, True),
-        "co2_reduction": ("co2_reduction", 20, False),
-        "social_impact": ("social_impact", 2, False),
-        "duration_months": ("duration_months", -6, False),
+    inputs = project.model_dump()
+    scenarios = {
+        "budget": min(project.budget * 1.2, PROJECT_BUDGET_MAX),
+        "co2_reduction": min(project.co2_reduction + 20, PROJECT_CO2_MAX),
+        "social_impact": min(project.social_impact + 2, 10),
+        "duration_months": max(project.duration_months - 6, 1),
     }
-    for key, (field, delta, is_pct) in deltas.items():
-        d = project.model_dump()
-        d[field] = d[field] * (1 + delta) if is_pct else d[field] + delta
-        d[field] = max(d[field], 0)
-        if field == "social_impact":
-            d[field] = min(d[field], 10)
-        if field == "duration_months":
-            d[field] = max(int(d[field]), 1)
-        mod = Project(**d)
-        mr = calculate_esg(mod, wi_region)
-        variations[key] = {
-            "new_value": round(d[field], 0),
+    for field, value in scenarios.items():
+        mod = Project(**{**inputs, field: value})
+        mr = calculate_esg(mod, wi_region, model_snapshot=champion)
+        variations[field] = {
+            "new_value": value,
             "new_score": mr["total_score"],
             "score_change": round(mr["total_score"] - base["total_score"], 2),
             "new_probability": mr["success_probability"],
@@ -668,7 +666,7 @@ def what_if(project: Project, caller: Optional[UserInfo] = Depends(optional_auth
                 "duration_ms": round((time.perf_counter() - started) * 1000, 2),
             },
             tags={"event_id": event_id, "region": wi_region,
-                  "model_version": _model_version()},
+                  "model_version": identity},
         )
     return {"base": base, "variations": variations}
 

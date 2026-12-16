@@ -155,6 +155,15 @@ describe("WhatIf on the production path", () => {
     expect(screen.getByText("Social +1")).toBeInTheDocument();
   });
 
+  it("shows a fractional increase at the CO2 limit", async () => {
+    const nearLimit = { ...FORM, co2_reduction_tons_per_year: 9999.8 };
+    stubJson({ base: {}, variations: { co2_reduction: variation(10000, 0.1) } });
+
+    renderWithQuery(<WhatIf form={nearLimit} lastRun={nearLimit} />);
+
+    expect(await screen.findByText("CO2 +0.2 t/yr")).toBeInTheDocument();
+  });
+
   it("a 500 rejects instead of returning a sensitivity", async () => {
     stubStatus(500);
     await expect(

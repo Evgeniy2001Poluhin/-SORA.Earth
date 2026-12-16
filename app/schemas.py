@@ -3,6 +3,10 @@ from datetime import datetime
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from typing import Annotated, Optional, List, Tuple, Dict, Any, Literal, Union
 
+PROJECT_BUDGET_MAX = 100_000_000_000
+PROJECT_CO2_MAX = 10000
+
+
 class ProjectInput(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -10,14 +14,14 @@ class ProjectInput(BaseModel):
     budget: float = Field(
         default=50000,
         ge=1000,
-        le=100_000_000_000,
+        le=PROJECT_BUDGET_MAX,
         alias="budget_usd",
         description="Budget in USD (range: $1K to $100B based on training data)"
     )
     co2_reduction: float = Field(
         default=50,
         ge=0,
-        le=10000,
+        le=PROJECT_CO2_MAX,
         alias="co2_reduction_tons_per_year",
         description="CO2 reduction tons/year (max 10K tons based on training data)"
     )
@@ -46,7 +50,7 @@ class ProjectInput(BaseModel):
         """Validate budget is within training data range to prevent extrapolation."""
         if v < 1000:
             raise ValueError(f"budget ${v:,.0f} below training range (min $1,000)")
-        if v > 100_000_000_000:
+        if v > PROJECT_BUDGET_MAX:
             raise ValueError(f"budget ${v:,.0f} exceeds training range (max $100B)")
         return v
 
@@ -56,7 +60,7 @@ class ProjectInput(BaseModel):
         """Validate CO2 is within training data range."""
         if v < 0:
             raise ValueError("co2_reduction cannot be negative")
-        if v > 10000:
+        if v > PROJECT_CO2_MAX:
             raise ValueError(f"co2_reduction {v:,.1f} tons exceeds training range (max 10K tons/year)")
         return v
 
