@@ -59,6 +59,8 @@ class Evaluation(Base):
         index=True,
     )
 
+    comparison_note = Column(String(240), nullable=True)
+
     @property
     def variant_of_evaluation_id(self):
         snapshot = self.calculation_provenance

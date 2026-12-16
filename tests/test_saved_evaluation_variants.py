@@ -386,5 +386,110 @@ def test_comparison_pdf_explains_differing_methods_and_defaulted_input(client, m
     assert len(pages) == 1
     text = " ".join(pages[0].extract_text().split())
     assert "Score changes are withheld because the recorded methods or weights are missing or differ." in text
-    assert "CO₂ per capita: 7.5" in text
+    assert "CO₂ per capita 7.5" in text
     assert "Formula-based estimate" in text
+
+
+def test_comparison_summary_and_conclusion_are_private_and_reopen_unchanged(client, make_account):
+    owner = make_account(prefix="conclusion-owner")
+    specialist = make_account(prefix="conclusion-other")
+    viewer = make_account(prefix="conclusion-viewer", role="viewer")
+    admin = make_account(prefix="conclusion-admin", role="admin")
+    header = bearer(owner.username)
+    source = save(client, owner, payload={**PROJECT, "co2_per_capita": 4}).json()["evaluation_id"]
+    child = save(client, owner, source=source, payload={
+        **PROJECT, "budget": 350000, "co2_per_capita": 0
+    }).json()["evaluation_id"]
+    base_path = f"/api/v1/history/{child}"
+    pair_path = base_path + "/comparison"
+    note_path = base_path + "/comparison-note"
+    before = detail(client, owner, child)
+    opened = client.get(pair_path, headers=header)
+    assert opened.status_code == 200 and opened.headers["cache-control"] == "private, no-store"
+    pair = opened.json()
+    assert pair["original"]["id"] == source and pair["variant"]["id"] == child
+    assert pair["note"] is None and pair["can_edit_note"] is True
+    assert pair["evidence"]["method_status"] == "matching"
+    assert pair["evidence"]["scores"][0]["change"] is not None
+    assert {"label": "Budget", "original": "250,000 USD", "variant": "350,000 USD"} in pair["evidence"]["changes"]
+    assert any("Variant: verify defaults for CO₂ per capita 7.5" in point for point in pair["evidence"]["review_points"])
+
+    note = "Сверить CO2 с паспортом проекта."
+    payload = {"note": "  " + note + "\n", "previous_note": None}
+    for actor, expected in ((None, 401), (specialist, 404), (viewer, 403), (admin, 404)):
+        response = client.put(note_path, headers=bearer(actor.username) if actor else {}, json=payload)
+        assert response.status_code == expected
+    assert client.get(pair_path, headers=bearer(specialist.username)).status_code == 404
+    assert client.get(base_path + "/comparison.pdf", headers=bearer(specialist.username)).status_code == 404
+    assert client.put(note_path, headers=header, json={**payload, "note": "x" * 241}).status_code == 422
+
+    saved = client.put(note_path, headers=header, json=payload)
+    assert saved.status_code == 200 and saved.json() == {"note": note}
+    assert saved.headers["cache-control"] == "private, no-store"
+    assert client.put(note_path, headers=header, json=payload).status_code == 200
+    conflict = client.put(note_path, headers=header, json={"note": "Earlier draft", "previous_note": None})
+    assert conflict.status_code == 409
+    assert client.get(pair_path, headers=header).json() == {**pair, "note": note}
+    audit_read = client.get(pair_path, headers=bearer(admin.username))
+    assert audit_read.status_code == 200 and audit_read.json()["note"] == note
+    assert audit_read.json()["can_edit_note"] is False
+    with database.SessionLocal() as db:
+        events = db.query(database.ProjectAccessEvent).filter_by(action="detail").all()
+        assert len(events) == 2  # both records were audited before disclosure
+    assert detail(client, owner, child) == before
+    assert all("comparison_note" not in row for row in client.get("/api/v1/history", headers=header).json()["items"])
+
+    pdf = client.get(base_path + "/comparison.pdf", headers=header)
+    assert pdf.status_code == 200
+    pages = PdfReader(BytesIO(pdf.content)).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert "Decision summary" in text and "Checks before deciding" in text
+    assert "Specialist conclusion " + note in text
+    assert client.put(note_path, headers=header, json={"note": None, "previous_note": note}).status_code == 200
+    assert client.get(pair_path, headers=header).json()["note"] is None
+
+
+def test_conclusion_cannot_be_written_when_live_original_link_is_missing(client, make_account):
+    owner = make_account(prefix="conclusion-orphan")
+    source = save(client, owner).json()["evaluation_id"]
+    child = save(client, owner, source=source).json()["evaluation_id"]
+    headers = bearer(owner.username)
+    with database.SessionLocal.begin() as db:
+        db.get(Evaluation, child).source_evaluation_id = None
+    assert client.get(f"/api/v1/history/{child}/comparison", headers=headers).status_code == 404
+    assert client.put(f"/api/v1/history/{child}/comparison-note", headers=headers,
+                      json={"note": "Paragraph", "previous_note": None}).status_code == 404
+
+
+@requires_postgres
+def test_comparison_note_migration_preserves_existing_variant_and_snapshot():
+    import sqlalchemy as sa
+    from sqlalchemy.orm import sessionmaker
+    from tests.test_project_ownership_postgres import _user
+
+    with empty_scratch_database() as url:
+        _migrate(url, "d7f2c8a9e431")
+        engine = sa.create_engine(url)
+        try:
+            owner = _user(sessionmaker(bind=engine), "comparison-note-migration")
+            with engine.begin() as conn:
+                conn.execute(sa.text(
+                    "INSERT INTO evaluations (id, name, data_scope, owner_user_id) "
+                    "VALUES (801, 'Original', 'pilot', :owner)"
+                ), {"owner": owner.id})
+                conn.execute(sa.text(
+                    "INSERT INTO evaluations (id, name, data_scope, owner_user_id, total_score, "
+                    "source_evaluation_id, calculation_provenance) "
+                    "VALUES (802, 'Variant', 'pilot', :owner, 55.25, 801, CAST(:snapshot AS JSONB))"
+                ), {"owner": owner.id, "snapshot": '{"schema_version":1,"variant_of":{"evaluation_id":801}}'})
+            _migrate(url)
+            with engine.connect() as conn:
+                row = conn.execute(sa.text(
+                    "SELECT name, total_score, source_evaluation_id, calculation_provenance, comparison_note "
+                    "FROM evaluations WHERE id=802"
+                )).one()
+                assert tuple(row) == ("Variant", 55.25, 801,
+                                      {"schema_version": 1, "variant_of": {"evaluation_id": 801}}, None)
+        finally:
+            engine.dispose()

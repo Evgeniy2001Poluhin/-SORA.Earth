@@ -1,9 +1,10 @@
 """PDF for a persisted evaluation. No scoring, external data or model calls."""
-from math import isfinite
 from pathlib import Path
 
 from fpdf import FPDF
 from matplotlib import get_data_path
+
+from app.services.evaluation_comparison import _input_text, _number, comparison_evidence
 
 
 def _recorded_value(item):
@@ -135,69 +136,6 @@ def render_saved_evaluation(row):
     return result.encode("latin-1") if isinstance(result, str) else bytes(result)
 
 
-_PROJECT_INPUTS = {
-    "budget": ("Budget", "USD"),
-    "co2_reduction": ("CO₂ reduction", "tCO2e/year"),
-    "social_impact": ("Social impact", "score 0-10"),
-    "duration_months": ("Duration", "months"),
-}
-_INPUT_LABELS = {
-    **{key: label for key, (label, _) in _PROJECT_INPUTS.items()},
-    "country": "Country",
-    "category": "Category",
-    "co2_per_capita": "CO₂ per capita",
-    "renewable_share": "Renewable share",
-    "gdp_per_capita": "GDP per capita",
-    "forest_area": "Forest area",
-    "industrial_share": "Industrial share",
-    "energy_intensity": "Energy intensity",
-    "political_stability": "Political stability",
-    "rule_of_law": "Rule of law",
-}
-_SCORES = (
-    ("total_score", "Total ESG index"),
-    ("environment_score", "Environment"),
-    ("social_score", "Social"),
-    ("economic_score", "Economic"),
-)
-
-
-def _number(value):
-    return type(value) in (int, float) and isfinite(value)
-
-
-def _recorded_items(row, key):
-    items = (row.calculation_provenance or {}).get(key)
-    return (item for item in items if isinstance(item, dict)) if isinstance(items, list) else ()
-
-
-def _inputs(row):
-    values = {}
-    for key, (_, unit) in _PROJECT_INPUTS.items():
-        value = getattr(row, key)
-        if _number(value):
-            values[key] = (value, unit)
-    for item in _recorded_items(row, "inputs"):
-        name, value = item.get("name"), item.get("value")
-        if isinstance(name, str) and (_number(value) or isinstance(value, str) and value.strip()):
-            values[name] = (value, item.get("unit") or "")
-    return values
-
-
-def _method_key(row):
-    snapshot = row.calculation_provenance or {}
-    method = snapshot.get("methodology")
-    if snapshot.get("schema_version") != 1 or not isinstance(method, dict):
-        return None
-    weights = method.get("weights")
-    if (not all(isinstance(method.get(key), str) and method[key].strip() for key in ("id", "calculation_kind"))
-            or not isinstance(weights, dict)
-            or not all(_number(weights.get(name)) for name in ("environment", "social", "economic"))
-            or not all(_number(weight) for weight in weights.values())):
-        return None
-    return method["id"], method["calculation_kind"], weights
-
-
 def _probability_source(row):
     model = (row.calculation_provenance or {}).get("model")
     if not isinstance(model, dict):
@@ -210,18 +148,9 @@ def _probability_source(row):
     return "Model identity unavailable"
 
 
-def _defaults(row):
-    if row.calculation_provenance is None:
-        return "Unavailable"
-    values = []
-    for item in _recorded_items(row, "calculation_values"):
-        name = item.get("name")
-        if item.get("source") == "SORA.Earth methodology default" and isinstance(name, str):
-            values.append(f"{_INPUT_LABELS.get(name, name)}: {_recorded_value(item)}")
-    if not values:
-        return "None recorded"
-    first, *extra = values
-    return f"{first} + {len(extra)} more" if extra else first
+def _methodology_name(row):
+    method = (row.calculation_provenance or {}).get("methodology")
+    return (method.get("id") or "Unavailable") if isinstance(method, dict) else "Unavailable"
 
 
 def _fit(pdf, text, width):
@@ -249,24 +178,7 @@ def _brief_section(pdf, title):
     pdf.ln(7)
 
 
-def _input_text(entry):
-    if entry is None:
-        return "Not recorded"
-    value, unit = entry
-    text = f"{int(value):,}" if _number(value) and float(value).is_integer() else (
-        f"{value:,}" if _number(value) else str(value)
-    )
-    return f"{text} {unit}" if unit else text
-
-
-def _difference(before, after, comparable):
-    if not comparable or not (_number(before) and _number(after)):
-        return "—"
-    change = after - before
-    return "0.00" if abs(change) < 0.005 else f"{change:+.2f}"
-
-
-def render_saved_comparison(original, variant):
+def render_saved_comparison(original, variant, note=None):
     """One-page brief built entirely from two authorized, immutable evaluations."""
     pdf = _new_pdf()
     pdf.set_auto_page_break(False)
@@ -282,42 +194,65 @@ def render_saved_comparison(original, variant):
     _brief_row(pdf, ("Saved assessment", f"Original #{original.id}", f"Variant #{variant.id}"), pair_widths, header=True)
     _brief_row(pdf, ("Project", original.name or "Unnamed evaluation", variant.name or "Unnamed evaluation"), pair_widths)
 
-    base_method, var_method = _method_key(original), _method_key(variant)
-    comparable = base_method is not None and base_method == var_method
+    evidence = comparison_evidence(original, variant)
+    total = evidence.scores[0]
+    _brief_section(pdf, "Decision summary")
+    pdf.set_font("DejaVu", "", 10)
+    pdf.multi_cell(0, 5, f"Total ESG index: {total.original} to {total.variant}", align="L")
+    pdf.set_x(pdf.l_margin)
+    if evidence.method_status != "matching":
+        score_note = "Score changes are withheld because the recorded methods or weights are missing or differ."
+    elif total.change is None:
+        score_note = "Score change is unavailable because a recorded index is missing."
+    else:
+        changes = " | ".join(f"{row.label} {row.change or 'unavailable'}" for row in evidence.scores[1:])
+        score_note = f"Change: {total.change} points | {changes}"
+    pdf.multi_cell(0, 5, score_note, align="L")
+    pdf.set_x(pdf.l_margin)
+
     _brief_section(pdf, "Recorded ESG scores")
     score_widths = (70, 40, 40, 40)
     _brief_row(pdf, ("Score", "Original", "Variant", "Change"), score_widths, header=True)
-    for key, label in _SCORES:
-        a, b = getattr(original, key), getattr(variant, key)
-        _brief_row(pdf, (label, f"{a:.2f}" if _number(a) else "Not recorded",
-                         f"{b:.2f}" if _number(b) else "Not recorded", _difference(a, b, comparable)), score_widths)
+    for row in evidence.scores:
+        _brief_row(pdf, (row.label, row.original, row.variant, row.change or "—"), score_widths)
 
     _brief_section(pdf, "Changed inputs")
     _brief_row(pdf, ("Input", "Original", "Variant"), pair_widths, header=True)
-    base_inputs, var_inputs = _inputs(original), _inputs(variant)
-    changed = [key for key in dict.fromkeys((*base_inputs, *var_inputs)) if base_inputs.get(key) != var_inputs.get(key)]
-    for key in changed[:14]:
-        _brief_row(pdf, (_INPUT_LABELS.get(key, key.replace("_", " ")),
-                         _input_text(base_inputs.get(key)), _input_text(var_inputs.get(key))), pair_widths)
-    if not changed:
+    for row in evidence.changes[:7]:
+        _brief_row(pdf, (row.label, row.original, row.variant), pair_widths)
+    if not evidence.changes:
         _brief_row(pdf, ("No differences recorded", "—", "—"), pair_widths)
-    elif len(changed) > 14:
-        _brief_row(pdf, (f"{len(changed) - 14} more inputs", "See saved comparison", ""), pair_widths)
+    elif len(evidence.changes) > 7:
+        _brief_row(pdf, (f"{len(evidence.changes) - 7} more inputs", "See saved comparison", ""), pair_widths)
 
-    _brief_section(pdf, "Assumptions to review")
-    for label, item_a, item_b in (
-        ("Recorded methodology", base_method[0] if base_method else "Unavailable", var_method[0] if var_method else "Unavailable"),
-        ("Defaults applied", _defaults(original), _defaults(variant)),
+    _brief_section(pdf, "Checks before deciding")
+    pdf.set_font("DejaVu", "", 9)
+    for point in evidence.review_points[:3]:
+        pdf.cell(0, 5, _fit(pdf, point, 190))
+        pdf.ln(5)
+    if len(evidence.review_points) > 3 or any(pdf.get_string_width(point) > 188 for point in evidence.review_points[:3]):
+        pdf.cell(0, 5, "See the saved comparison for all checks.")
+        pdf.ln(5)
+    if not evidence.review_points:
+        pdf.cell(0, 5, "Verify the recorded reference values and their dates for this project.")
+        pdf.ln(5)
+
+    for label, a, b in (
+        ("Recorded methodology", _methodology_name(original), _methodology_name(variant)),
+        ("Probability source", _probability_source(original), _probability_source(variant)),
         ("Success probability", _input_text((original.success_probability, "%")) if _number(original.success_probability) else "Not recorded",
          _input_text((variant.success_probability, "%")) if _number(variant.success_probability) else "Not recorded"),
-        ("Probability source", _probability_source(original), _probability_source(variant)),
     ):
-        _brief_row(pdf, (label, item_a, item_b), pair_widths)
+        _brief_row(pdf, (label, a, b), pair_widths)
+
+    if note:
+        _brief_section(pdf, "Specialist conclusion")
+        pdf.set_font("DejaVu", "", 9)
+        pdf.multi_cell(0, 5, note, align="L")
+        pdf.set_x(pdf.l_margin)
 
     pdf.ln(3)
     pdf.set_font("DejaVu", "", 9)
-    method_note = ("Change is the variant minus the original. Check recorded inputs and reference values before drawing conclusions."
-                   if comparable else "Score changes are withheld because the recorded methods or weights are missing or differ.")
-    pdf.multi_cell(0, 5, method_note + " Probability estimates are unvalidated. Both scores are shown as saved.")
+    pdf.multi_cell(0, 5, "Probability estimates are unvalidated. Both scores are shown as saved.", align="L")
     result = pdf.output(dest="S")
     return result.encode("latin-1") if isinstance(result, str) else bytes(result)

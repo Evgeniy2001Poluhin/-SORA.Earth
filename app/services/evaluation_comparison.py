@@ -1,0 +1,154 @@
+"""Decision evidence derived from two saved records without running another calculation."""
+
+from math import isfinite
+
+from app.schemas import ComparisonEvidence, ComparisonInput, ComparisonScore
+
+_PROJECT_INPUTS = {
+    "budget": ("Budget", "USD"),
+    "co2_reduction": ("CO₂ reduction", "tCO2e/year"),
+    "social_impact": ("Social impact", "score 0-10"),
+    "duration_months": ("Duration", "months"),
+}
+_INPUT_LABELS = {
+    **{key: label for key, (label, _) in _PROJECT_INPUTS.items()},
+    "country": "Country",
+    "category": "Category",
+    "co2_per_capita": "CO₂ per capita",
+    "renewable_share": "Renewable share",
+    "gdp_per_capita": "GDP per capita",
+    "forest_area": "Forest area",
+    "hdi": "Human development index",
+    "industrial_share": "Industrial share",
+    "energy_intensity": "Energy intensity",
+    "political_stability": "Political stability",
+    "rule_of_law": "Rule of law",
+}
+_SCORES = (
+    ("total_score", "Total ESG index"),
+    ("environment_score", "Environment"),
+    ("social_score", "Social"),
+    ("economic_score", "Economic"),
+)
+
+
+def _number(value):
+    return type(value) in (int, float) and isfinite(value)
+
+
+def _recorded_items(row, key):
+    items = (row.calculation_provenance or {}).get(key)
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def _inputs(row):
+    values = {}
+    for key, (_, unit) in _PROJECT_INPUTS.items():
+        value = getattr(row, key)
+        if _number(value):
+            values[key] = (value, unit)
+    for item in _recorded_items(row, "inputs"):
+        name, value = item.get("name"), item.get("value")
+        if isinstance(name, str) and (_number(value) or isinstance(value, str) and value.strip()):
+            values[name] = (value, item.get("unit") or "")
+    return values
+
+
+def _method_key(row):
+    snapshot = row.calculation_provenance or {}
+    method = snapshot.get("methodology")
+    if snapshot.get("schema_version") != 1 or not isinstance(method, dict):
+        return None
+    weights = method.get("weights")
+    if (not all(isinstance(method.get(key), str) and method[key].strip() for key in ("id", "calculation_kind"))
+            or not isinstance(weights, dict)
+            or not all(_number(weights.get(name)) for name in ("environment", "social", "economic"))
+            or not all(_number(weight) for weight in weights.values())):
+        return None
+    return method["id"], method["calculation_kind"], weights
+
+
+def _input_text(entry):
+    if entry is None:
+        return "Not recorded"
+    value, unit = entry
+    text = f"{int(value):,}" if _number(value) and float(value).is_integer() else (
+        f"{value:,}" if _number(value) else str(value)
+    )
+    return f"{text} {unit}" if unit else text
+
+
+def _difference(before, after, comparable):
+    if not comparable or not (_number(before) and _number(after)):
+        return None
+    change = after - before
+    return "0.00" if abs(change) < 0.005 else f"{change:+.2f}"
+
+
+
+_DEFAULT = "SORA.Earth methodology default"
+
+
+def _input_label(name):
+    return _INPUT_LABELS.get(name, name.replace("_", " "))
+
+
+def _reference_values(items):
+    return {item["name"]: item for item in items
+            if isinstance(item.get("name"), str)
+            and item.get("source") not in ("request", "SORA.Earth methodology", _DEFAULT)}
+
+
+def _reference_signature(item):
+    return tuple(item.get(key) for key in ("value", "unit", "source", "series", "period", "retrieved_at"))
+
+
+def _review_points(original, variant):
+    points = []
+    left, right = (_recorded_items(row, "calculation_values") for row in (original, variant))
+    for label, items in (("Original", left), ("Variant", right)):
+        if not items:
+            points.append(f"{label}: calculation inputs and reference sources are unavailable.")
+            continue
+        applied, missing = [], []
+        for item in items:
+            name = item.get("name")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            if item.get("source") == _DEFAULT:
+                value = item.get("value")
+                if _number(value) or isinstance(value, str) and value.strip():
+                    applied.append(f"{_input_label(name)} {_input_text((value, item.get('unit') or ''))}")
+            if item.get("value") is None or item.get("status") == "unknown" or not item.get("source"):
+                missing.append(_input_label(name))
+        if applied:
+            points.append(f"{label}: verify defaults for " + ", ".join(applied) + ".")
+        if missing:
+            points.append(f"{label}: check missing values or sources for " + ", ".join(missing) + ".")
+
+    a, b = _reference_values(left), _reference_values(right)
+    different = [_input_label(name) for name in a if name in b and _reference_signature(a[name]) != _reference_signature(b[name])]
+    if different:
+        points.append("Check differing reference values or sources for " + ", ".join(different) + ".")
+    return points
+
+
+def comparison_evidence(original, variant) -> ComparisonEvidence:
+    a_method, b_method = _method_key(original), _method_key(variant)
+    same_method = a_method is not None and a_method == b_method
+    left, right = _inputs(original), _inputs(variant)
+    changes = [
+        ComparisonInput(label=_input_label(name), original=_input_text(left.get(name)),
+                        variant=_input_text(right.get(name)))
+        for name in dict.fromkeys((*left, *right)) if left.get(name) != right.get(name)
+    ]
+    scores = []
+    for key, label in _SCORES:
+        a, b = getattr(original, key), getattr(variant, key)
+        scores.append(ComparisonScore(label=label, original=f"{a:.2f}" if _number(a) else "Not recorded",
+                                      variant=f"{b:.2f}" if _number(b) else "Not recorded",
+                                      change=_difference(a, b, same_method)))
+    return ComparisonEvidence(
+        method_status="matching" if same_method else "unavailable" if not (a_method and b_method) else "different",
+        scores=scores, changes=changes, review_points=_review_points(original, variant),
+    )

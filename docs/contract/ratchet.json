@@ -13,8 +13,8 @@
     "WS /ws/live @app/api/infra.py": "websocket"
   },
   "counts": {
-    "considered": 177,
-    "with_response_model": 38
+    "considered": 179,
+    "with_response_model": 40
   },
   "uncovered": [
     "DELETE /api/v1/webhooks/{sub_id} @app/api/webhooks.py",

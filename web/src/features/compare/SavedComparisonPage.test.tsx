@@ -1,7 +1,8 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CalculationProvenance, HistoryItem } from "@/api/endpoints/history";
+import type { CalculationProvenance, HistoryItem, SavedComparison } from "@/api/endpoints/history";
 import { useAuth } from "@/store/auth";
 import { callsOf } from "@/test/http";
 import { deferred, jsonResponse, renderWithQuery, routeFetch, seedSession, SPECIALIST_A, SPECIALIST_B } from "@/test/utils";
@@ -42,11 +43,27 @@ function openComparison(path = "/compare/saved/8") {
     <Route path="/compare/saved/:variantId" element={<SavedComparisonPage />} />
   </Routes></MemoryRouter>);
 }
-function serve(original: HistoryItem = ORIGINAL, variant: HistoryItem = VARIANT) {
-  return routeFetch([
-    ["GET", "/api/v1/history/8", () => jsonResponse(variant)],
-    ["GET", "/api/v1/history/7", () => jsonResponse(original)],
-  ]);
+const PATH = "/api/v1/history/8/comparison";
+const NOTE_PATH = "/api/v1/history/8/comparison-note";
+const EVIDENCE: SavedComparison["evidence"] = {
+  method_status: "matching",
+  scores: [
+    { label: "Total ESG index", original: "59.23", variant: "61.48", change: "+2.25" },
+    { label: "Environment", original: "65.00", variant: "65.00", change: "0.00" },
+    { label: "Social", original: "64.00", variant: "64.00", change: "0.00" },
+    { label: "Economic", original: "49.00", variant: "56.50", change: "+7.50" },
+  ],
+  changes: [{ label: "Budget", original: "100,000 USD", variant: "175,000 USD" }],
+  review_points: ["Variant: verify defaults for CO₂ per capita 7.5 tCO2e/person/year."],
+};
+const PAIR: SavedComparison = {
+  original: ORIGINAL, variant: VARIANT, can_edit_note: true, note: null, evidence: EVIDENCE,
+};
+const DIFFERENT: SavedComparison["evidence"] = {
+  ...EVIDENCE, method_status: "different", scores: EVIDENCE.scores.map(row => ({ ...row, change: null })),
+};
+function serve(override: Partial<SavedComparison> = {}) {
+  return routeFetch([["GET", PATH, () => jsonResponse({ ...PAIR, ...override })]]);
 }
 
 beforeEach(() => {
@@ -55,63 +72,59 @@ beforeEach(() => {
 });
 
 describe("saved comparison", () => {
-  it("uses only the linked snapshots, with stable recorded scores and changed inputs", async () => {
+  it("uses only the paired saved snapshots and explains what to check", async () => {
     const fetches = serve();
     const first = openComparison();
-    const scores = await screen.findByRole("table", { name: "ESG scores" });
+    const summary = await screen.findByRole("region", { name: "Decision summary" });
+    expect(summary).toHaveTextContent("Budget 100,000 USD → 175,000 USD");
+    expect(summary).toHaveTextContent("Total ESG index 59.23 → 61.48 (+2.25 points)");
+    expect(summary).toHaveTextContent("Economic+7.50");
+    expect(summary).toHaveTextContent(EVIDENCE.review_points[0]);
+    const scores = screen.getByRole("table", { name: "ESG scores" });
     const row = within(scores).getByRole("row", { name: /Total ESG index/ });
     expect(within(row).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["59.23", "61.48", "+2.25"]);
     const inputs = screen.getByRole("table", { name: "Changed inputs" });
     const budget = within(inputs).getByRole("row", { name: /Budget/ });
     expect(within(budget).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["100,000 USD", "175,000 USD"]);
     expect(within(inputs).queryByRole("row", { name: /Country/ })).not.toBeInTheDocument();
-    expect(callsOf(fetches).map(({ method, url }) => [method, url])).toEqual([
-      ["GET", "/api/v1/history/8"], ["GET", "/api/v1/history/7"],
-    ]);
-    for (const [, init] of fetches.mock.calls) {
-      expect(init?.cache).toBe("no-store");
-      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer tok-a");
-    }
+    expect(callsOf(fetches).map(({ method, url }) => [method, url])).toEqual([["GET", PATH]]);
+    expect(fetches.mock.calls[0][1]?.cache).toBe("no-store");
+    expect(new Headers(fetches.mock.calls[0][1]?.headers).get("Authorization")).toBe("Bearer tok-a");
 
     first.unmount();
     openComparison();
     const reopened = await screen.findByRole("row", { name: /Total ESG index/ });
     expect(within(reopened).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["59.23", "61.48", "+2.25"]);
-    expect(callsOf(fetches)).toHaveLength(4);
+    expect(callsOf(fetches)).toHaveLength(2);
   });
 
-  it("retains stored values and labels when the methodology and model differ", async () => {
-    serve(ORIGINAL, { ...VARIANT, calculation_provenance: {
-      ...PROVENANCE, methodology: { ...METHOD, weights: { environment: 0.5, social: 0.2, economic: 0.3 } },
-      model: { status: "confirmed", identity: "active:later" },
-    } });
+  it("keeps the absolute scores when the methodology and probability sources differ", async () => {
+    serve({
+      variant: { ...VARIANT, calculation_provenance: {
+        ...PROVENANCE, methodology: { ...METHOD, id: "sora-esg-macro-v1", calculation_kind: "macro_formula" },
+        model: { status: "not_applicable", identity: null },
+      } },
+      evidence: DIFFERENT,
+    });
     openComparison();
     const row = await screen.findByRole("row", { name: /Total ESG index/ });
     expect(within(row).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["59.23", "61.48", "—"]);
     expect(screen.getByText(/methodologies or weights differ/)).toBeInTheDocument();
-    expect(screen.getByText(/different recorded models/)).toBeInTheDocument();
-    expect(screen.getByText("Bundled seed model: seed:baseline")).toBeInTheDocument();
-    expect(screen.getByText("Activated model: active:later")).toBeInTheDocument();
-  });
-
-  it("labels a formula probability and keeps it distinct from the original's model estimate", async () => {
-    serve(ORIGINAL, { ...VARIANT, calculation_provenance: {
-      ...PROVENANCE, methodology: { ...METHOD, id: "sora-esg-macro-v1", calculation_kind: "macro_formula" },
-      model: { status: "not_applicable", identity: null },
-    } });
-    openComparison();
-    expect(await screen.findByText("Formula-based success probability · unvalidated")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Decision summary" })).queryByText(/\+2.25 points/)).toBeNull();
+    expect(screen.getByText("Formula-based success probability · unvalidated")).toBeInTheDocument();
     expect(screen.getByText("ML success probability · unvalidated")).toBeInTheDocument();
     expect(screen.getByText("The probability sources differ between the records.")).toBeInTheDocument();
-    expect(screen.getByText(/methodologies or weights differ/)).toBeInTheDocument();
   });
 
-  it("keeps unavailable legacy scores and an entered zero distinct", async () => {
-    serve({ ...ORIGINAL, calculation_provenance: null, total_score: null, co2_reduction: null },
-      { ...VARIANT, co2_reduction: 0, calculation_provenance: {
-        ...PROVENANCE, inputs: [{ name: "co2_reduction", value: 0, unit: "tCO2e/year" }],
-        model: { status: "unknown" },
-      } });
+  it("keeps a legacy missing value distinct from a recorded zero", async () => {
+    serve({
+      original: { ...ORIGINAL, calculation_provenance: null, total_score: null, co2_reduction: null },
+      evidence: {
+        ...DIFFERENT, method_status: "unavailable",
+        scores: [{ label: "Total ESG index", original: "Not recorded", variant: "61.48", change: null }],
+        changes: [{ label: "CO₂ reduction", original: "Not recorded", variant: "0 tCO2e/year" }],
+      },
+    });
     openComparison();
     const row = await screen.findByRole("row", { name: /Total ESG index/ });
     expect(within(row).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["Not recorded", "61.48", "—"]);
@@ -120,24 +133,21 @@ describe("saved comparison", () => {
     expect(screen.getByText(/shared model identity could not be verified/)).toBeInTheDocument();
   });
 
-  it.each([null, 999])("does not fetch an unavailable or mismatched original %s", async source => {
-    const fetches = serve(ORIGINAL, { ...VARIANT, source_evaluation_id: source });
+  it.each([null, 999])("does not display an invalid link %s", async source => {
+    const fetches = serve({ variant: { ...VARIANT, source_evaluation_id: source } });
     openComparison();
     expect(await screen.findByRole("alert")).toHaveTextContent("Saved comparison unavailable");
-    expect(callsOf(fetches).map(call => call.url)).toEqual(["/api/v1/history/8"]);
+    expect(callsOf(fetches).map(call => call.url)).toEqual([PATH]);
     expect(screen.queryByText("Solar variant")).not.toBeInTheDocument();
   });
 
-  it.each([8, 7])("shows the same empty failure for a forbidden or missing record %s", async missing => {
-    const fetches = routeFetch([
-      ["GET", "/api/v1/history/8", () => missing === 8 ? jsonResponse({}, 404) : jsonResponse(VARIANT)],
-      ["GET", "/api/v1/history/7", () => jsonResponse({}, 404)],
-    ]);
+  it("shows the same empty failure for a forbidden or missing pair", async () => {
+    const fetches = routeFetch([["GET", PATH, () => jsonResponse({}, 404)]]);
     openComparison();
     expect(await screen.findByRole("alert")).toHaveTextContent("Saved comparison unavailable");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(screen.queryByText("Solar variant")).not.toBeInTheDocument();
-    expect(callsOf(fetches)).toHaveLength(missing === 8 ? 1 : 2);
+    expect(callsOf(fetches)).toHaveLength(1);
   });
 
   it("does not fetch for anonymous visitors or invalid evaluation IDs", () => {
@@ -152,21 +162,67 @@ describe("saved comparison", () => {
     expect(fetches).not.toHaveBeenCalled();
   });
 
-  it("drops a late original from the previous account", async () => {
+  it("drops a late pair and its private conclusion after the account changes", async () => {
     const held = deferred<Response>();
     const fetches = routeFetch([
-      ["GET", "/api/v1/history/8", ({ init }) => new Headers(init?.headers).get("Authorization") === "Bearer tok-a"
-        ? jsonResponse(VARIANT) : jsonResponse({}, 404)],
-      ["GET", "/api/v1/history/7", () => held.promise],
+      ["GET", PATH, ({ init }) => new Headers(init?.headers).get("Authorization") === "Bearer tok-a"
+        ? held.promise : jsonResponse({}, 404)],
     ]);
     openComparison();
-    await waitFor(() => expect(callsOf(fetches).map(call => call.url)).toContain("/api/v1/history/7"));
+    await waitFor(() => expect(callsOf(fetches)).toHaveLength(1));
 
     act(() => seedSession(SPECIALIST_B, "tok-b"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Saved comparison unavailable");
-    await act(async () => held.resolve(jsonResponse(ORIGINAL)));
+    await act(async () => held.resolve(jsonResponse({ ...PAIR, note: "Private conclusion" })));
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    expect(screen.queryByText("Solar original")).not.toBeInTheDocument();
-    expect(callsOf(fetches).map(call => call.url)).toEqual(["/api/v1/history/8", "/api/v1/history/7", "/api/v1/history/8"]);
+    expect(screen.queryByDisplayValue("Private conclusion")).not.toBeInTheDocument();
+    expect(callsOf(fetches).map(call => call.url)).toEqual([PATH, PATH]);
+  });
+
+  it("keeps export tied to the saved conclusion and does not send an extra evaluation", async () => {
+    const user = userEvent.setup();
+    let note: string | null = null;
+    const fetches = routeFetch([
+      ["GET", PATH, () => jsonResponse({ ...PAIR, note })],
+      ["PUT", NOTE_PATH, ({ init }) => {
+        const payload = JSON.parse(String(init?.body));
+        expect(payload).toEqual({ note: "Verify project figures", previous_note: null });
+        note = payload.note;
+        return jsonResponse({ note });
+      }],
+    ]);
+    const first = openComparison();
+    await user.type(await screen.findByLabelText("Specialist conclusion"), "Verify project figures");
+    expect(screen.getByRole("button", { name: "Download comparison PDF" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Save conclusion" }));
+    expect(await screen.findByText("Conclusion saved.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Download comparison PDF" })).toBeEnabled();
+
+    first.unmount();
+    openComparison();
+    expect(await screen.findByDisplayValue("Verify project figures")).toBeVisible();
+    expect(callsOf(fetches).map(({ method, url }) => [method, url])).toEqual([
+      ["GET", PATH], ["PUT", NOTE_PATH], ["GET", PATH],
+    ]);
+  });
+
+  it("keeps the draft on a concurrent-write conflict and reloads only when asked", async () => {
+    const user = userEvent.setup();
+    let latest = "Initial note";
+    const fetches = routeFetch([
+      ["GET", PATH, () => jsonResponse({ ...PAIR, note: latest })],
+      ["PUT", NOTE_PATH, () => { latest = "Other tab"; return jsonResponse({}, 409); }],
+    ]);
+    openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    await user.clear(editor);
+    await user.type(editor, "My draft");
+    await user.click(screen.getByRole("button", { name: "Save conclusion" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("another tab");
+    expect(editor).toHaveValue("My draft");
+    expect(screen.getByRole("button", { name: "Save conclusion" })).toBeDisabled();
+    expect(callsOf(fetches)).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Discard draft and reload" }));
+    expect(await screen.findByDisplayValue("Other tab")).toBeVisible();
   });
 });

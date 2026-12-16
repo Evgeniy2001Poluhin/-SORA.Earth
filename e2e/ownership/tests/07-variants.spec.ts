@@ -91,6 +91,7 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
  expect(await getHistoryIds(baseURL!,token),'PDF download must not create another saved evaluation').toEqual([child,source]);
  expect(await getRecord(baseURL!,token,source)).toEqual(before);
  expect(await getRecord(baseURL!,token,child)).toEqual(stored);
+ const conclusion = "Сверить сокращение CO2 с паспортом проекта.";
  const seeStoredComparison = async (downloadBrief = false) => {
   await page.getByRole('link',{name:'Compare with original',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Saved comparison'})).toBeVisible();
@@ -108,7 +109,18 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
    Math.abs(change) < 0.005 ? '0.00' : (change > 0 ? '+' : '') + change.toFixed(2),
   ]);
   expect(await inputs.evaluate(table => table.scrollWidth <= table.clientWidth)).toBe(true);
+  const summary = page.getByRole('region', {name: 'Decision summary'});
+  await expect(summary).toContainText('Total ESG index');
+  await expect(summary.getByRole('heading', {name: 'Checks before deciding'})).toBeVisible();
+  const note = summary.getByLabel('Specialist conclusion');
   if (downloadBrief) {
+   await note.fill(conclusion);
+   await expect(page.getByRole('button', {name: 'Download comparison PDF'})).toBeDisabled();
+   const written = page.waitForResponse(r => r.request().method() === 'PUT'
+    && new URL(r.url()).pathname === API + '/history/' + child + '/comparison-note');
+   await summary.getByRole('button', {name: 'Save conclusion', exact: true}).click();
+   expect((await written).status()).toBe(200);
+   await expect(summary.getByRole('status')).toHaveText('Conclusion saved.');
    const briefResponse = page.waitForResponse(r => new URL(r.url()).pathname === API + '/history/' + child + '/comparison.pdf');
    const briefDownload = page.waitForEvent('download');
    await page.getByRole('button', {name: 'Download comparison PDF', exact: true}).click();
@@ -123,9 +135,12 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
    const briefText = pdfText(Buffer.concat(briefChunks));
    expect(briefText).toContain(before.body.name);
    expect(briefText).toContain(stored.body.name);
+   expect(briefText).toContain('Specialist conclusion');
+   expect(briefText).toContain(conclusion);
    expect(briefText).toContain(Number(before.body.budget).toLocaleString('en-US') + ' USD');
    expect(briefText).toContain(Number(stored.body.budget).toLocaleString('en-US') + ' USD');
   }
+  await expect(note).toHaveValue(conclusion);
   await page.getByRole('link',{name:'Вариант — larger budget',exact:true}).click();
  };
  await seeStoredComparison(true);
@@ -149,12 +164,12 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
     const path=new URL(request.url()).pathname;
     if(path.startsWith(API+'/history/')) detailReads.push(path);
    });
-   const rejected=otherPage.waitForResponse(r=>new URL(r.url()).pathname===`${API}/history/${child}`);
+   const rejected=otherPage.waitForResponse(r=>new URL(r.url()).pathname===`${API}/history/${child}/comparison`);
    await otherPage.goto('/compare/saved/'+child);
    expect((await rejected).status()).toBe(404);
    await expect(otherPage.getByRole('alert')).toHaveText('Saved comparison unavailable.');
    await expect(otherPage.getByRole('table',{name:'ESG scores'})).toHaveCount(0);
-   expect(detailReads).toEqual([`${API}/history/${child}`]);
+   expect(detailReads).toEqual([`${API}/history/${child}/comparison`]);
   } finally {
    await otherPage.close();
   }

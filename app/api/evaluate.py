@@ -8,21 +8,24 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi import Response
 from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.auth import UserInfo, optional_auth, require_admin, require_auth
 from app import project_audit
-from app.project_access import (FORBIDDEN_BODY_KEYS, PUBLIC, SAVING_ROLES, is_service_read,
+from app.project_access import (FORBIDDEN_BODY_KEYS, PILOT, PUBLIC, SAVING_ROLES, is_service_read,
                                 project_read_predicate, shared_data_predicate)
 from app.security.spreadsheet import neutralize_cell
 from app.services.evaluation_store import save_evaluation, EvaluationSourceNotFound, EvaluationOwnerUnavailable
 
 from app.schemas import (
+    ComparisonNote,
+    ComparisonNoteUpdate,
     EvaluationHistoryPage,
     EvaluationView,
     HistoryCleared,
     HistoryDeleted,
+    SavedComparisonView,
     ProjectInput as Project,
     PROJECT_BUDGET_MAX,
     PROJECT_CO2_MAX,
@@ -35,7 +38,7 @@ from app.schemas import (
 from app.country_benchmarks import BENCHMARKS, GLOBAL_AVG, SOURCES
 from app import external_data
 from app.mlflow_tracking import log_simulation
-from app.database import Evaluation
+from app.database import Evaluation, User
 from app.map_position import marker_offset
 
 import csv, io, time, math
@@ -466,42 +469,46 @@ def get_history(
         db.close()
 
 
+def _missing_evaluation():
+    return HTTPException(status_code=404, detail="Evaluation not found", headers=NO_STORE)
+
+
+def _read_evaluation(db, eval_id, request, actor):
+    """Read with ownership in SQL and commit the required service audit."""
+    service = is_service_read(actor)
+    row = db.query(Evaluation).filter(
+        Evaluation.id == eval_id,
+        project_read_predicate(Evaluation, actor),
+    ).first()
+    view = _evaluation_view(row, service=service) if row is not None else None
+    private = row is not None and row.data_scope == PILOT
+    note = row.comparison_note if private else None
+    owned = private and actor.role in SAVING_ROLES and str(row.owner_user_id) == actor.user_id
+    if service:
+        found = row is not None
+        project_audit.record(
+            db, actor=actor, request=request, action="detail",
+            status_code=200 if found else 404,
+            outcome="ok" if found else "not_found",
+            targets=[project_audit.target(project_audit.EVALUATION, row, effect="returned")
+                     if found else
+                     project_audit.target(project_audit.EVALUATION, resource_id=eval_id, effect="not_found")],
+            returned_count=int(found), matched_count=int(found))
+        project_audit.commit_or_refuse(db)
+    if view is None:
+        raise _missing_evaluation()
+    return view, note, owned
+
+
 @router.get("/history/{eval_id}", response_model=EvaluationView,
             response_model_exclude_unset=True)
 def get_evaluation_by_id(eval_id: int, request: Request, response: Response,
                          actor: UserInfo = Depends(require_auth)):
-    """One evaluation, if the caller may read it; otherwise 404.
-
-    Somebody else's id answers exactly like an id that does not exist. The
-    lookup carries the access rule, so there is no step at which the row was
-    found and then refused -- and nothing to tell the two cases apart by.
-    """
+    """Read a saved assessment or return the same 404 for foreign and missing rows."""
     from app.main import get_db_sync
     response.headers.update(NO_STORE)
-    service = is_service_read(actor)
-    db = get_db_sync()
-    try:
-        row = db.query(Evaluation).filter(
-            Evaluation.id == eval_id,
-            project_read_predicate(Evaluation, actor),
-        ).first()
-        if service:
-            found = row is not None
-            project_audit.record(
-                db, actor=actor, request=request, action="detail",
-                status_code=200 if found else 404,
-                outcome="ok" if found else "not_found",
-                targets=[project_audit.target(project_audit.EVALUATION, row, effect="returned")
-                         if found else
-                         project_audit.target(project_audit.EVALUATION, resource_id=eval_id,
-                                              effect="not_found")],
-                returned_count=1 if found else 0, matched_count=1 if found else 0)
-            project_audit.commit_or_refuse(db)
-        if row is None:
-            raise HTTPException(status_code=404, detail="Evaluation not found", headers=NO_STORE)
-        return _evaluation_view(row, service=service)
-    finally:
-        db.close()
+    with get_db_sync() as db:
+        return _read_evaluation(db, eval_id, request, actor)[0]
 
 
 @router.get("/history/{eval_id}/report.pdf", response_class=Response,
@@ -517,20 +524,79 @@ def saved_evaluation_pdf(eval_id: int, request: Request, response: Response,
                              "Content-Disposition": f'attachment; filename="SORA_Evaluation_{eval_id}.pdf"'})
 
 
+def _linked_original_id(variant):
+    original_id = variant.source_evaluation_id
+    if (original_id is None or original_id <= 0 or original_id == variant.id
+            or original_id != variant.variant_of_evaluation_id):
+        raise _missing_evaluation()
+    return original_id
+
+
+def _comparison_pair(eval_id, request, actor):
+    from app.main import get_db_sync
+
+    # Resolve the original from the authorized variant and apply the same
+    # access and audit rules to both before returning any part of the pair.
+    with get_db_sync() as db:
+        variant, note, own_variant = _read_evaluation(db, eval_id, request, actor)
+        original, _, own_original = _read_evaluation(db, _linked_original_id(variant), request, actor)
+    return original, variant, note, own_variant and own_original
+
+
+@router.get("/history/{eval_id}/comparison", response_model=SavedComparisonView,
+            response_model_exclude_unset=True)
+def read_saved_comparison(eval_id: int, request: Request, response: Response,
+                          actor: UserInfo = Depends(require_auth)):
+    from app.services.evaluation_comparison import comparison_evidence
+    response.headers.update(NO_STORE)
+    original, variant, note, can_edit = _comparison_pair(eval_id, request, actor)
+    return SavedComparisonView(original=original, variant=variant, note=note, can_edit_note=can_edit,
+                               evidence=comparison_evidence(original, variant))
+
+
+@router.put("/history/{eval_id}/comparison-note", response_model=ComparisonNote)
+def save_comparison_note(eval_id: int, update: ComparisonNoteUpdate, response: Response,
+                         actor: UserInfo = Depends(require_auth)):
+    from app.main import get_db_sync
+    response.headers.update(NO_STORE)
+    if actor.role not in SAVING_ROLES:
+        raise HTTPException(status_code=403, detail="This account cannot save conclusions", headers=NO_STORE)
+    owner_id = uuid.UUID(actor.user_id)
+    try:
+        with get_db_sync() as db, db.begin():
+            if db.get_bind().dialect.name == "sqlite":
+                db.execute(text("BEGIN IMMEDIATE"))
+            active = db.query(User.id).filter(User.id == owner_id, User.is_blocked.is_(False),
+                                             User.role.in_(SAVING_ROLES)).with_for_update(read=True).first()
+            if active is None:
+                raise HTTPException(status_code=401, detail="Account can no longer save conclusions", headers=NO_STORE)
+            owned = db.query(Evaluation).filter(Evaluation.data_scope == PILOT,
+                                               Evaluation.owner_user_id == owner_id)
+            variant = owned.filter(Evaluation.id == eval_id).with_for_update().first()
+            if variant is None:
+                raise _missing_evaluation()
+            original = owned.filter(Evaluation.id == _linked_original_id(variant)).with_for_update(read=True).first()
+            if original is None:
+                raise _missing_evaluation()
+            # A duplicate submission is idempotent. A differently edited
+            # conclusion cannot overwrite a change made from another tab.
+            if variant.comparison_note != update.note:
+                if variant.comparison_note != update.previous_note:
+                    raise HTTPException(status_code=409, detail="Saved conclusion changed", headers=NO_STORE)
+                variant.comparison_note = update.note
+    except SQLAlchemyError as exc:
+        logger.error("comparison conclusion could not be saved: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Conclusion could not be saved", headers=NO_STORE) from None
+    return ComparisonNote(note=update.note)
+
+
 @router.get("/history/{eval_id}/comparison.pdf", response_class=Response,
             responses={200: {"content": {"application/pdf": {}}}})
 def saved_comparison_pdf(eval_id: int, request: Request, response: Response,
                          actor: UserInfo = Depends(require_auth)):
-    # Read the live link only from an authorized variant. Apply the same
-    # access and audit rules to its original before rendering either record.
-    variant = get_evaluation_by_id(eval_id, request, response, actor)
-    original_id = variant.source_evaluation_id
-    if (original_id is None or original_id <= 0 or original_id == eval_id
-            or original_id != variant.variant_of_evaluation_id):
-        raise HTTPException(status_code=404, detail="Evaluation not found", headers=NO_STORE)
-    original = get_evaluation_by_id(original_id, request, response, actor)
+    original, variant, note, _ = _comparison_pair(eval_id, request, actor)
     from app.services.evaluation_report import render_saved_comparison
-    return Response(render_saved_comparison(original, variant), media_type="application/pdf",
+    return Response(render_saved_comparison(original, variant, note), media_type="application/pdf",
                     headers={**NO_STORE,
                              "Content-Disposition": f'attachment; filename="SORA_Comparison_{eval_id}.pdf"'})
 

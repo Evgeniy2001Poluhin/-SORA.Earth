@@ -1,4 +1,5 @@
 from datetime import datetime
+from unicodedata import category as unicode_category
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from typing import Annotated, Optional, List, Tuple, Dict, Any, Literal, Union
@@ -1008,6 +1009,53 @@ class EvaluationView(BaseModel):
     )
     owner_user_id: Optional[str] = None
     data_scope: Optional[str] = None
+
+
+COMPARISON_NOTE_LIMIT = 240
+
+
+class ComparisonNote(BaseModel):
+    note: str | None
+
+
+class ComparisonNoteUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: str | None = Field(max_length=COMPARISON_NOTE_LIMIT)
+    previous_note: str | None = Field(max_length=COMPARISON_NOTE_LIMIT)
+
+    @field_validator("note", "previous_note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = " ".join(value.split())
+        if any(unicode_category(char) in {"Cc", "Cs"} for char in text):
+            raise ValueError("The conclusion must contain displayable text")
+        return text or None
+
+
+class ComparisonInput(BaseModel):
+    label: str
+    original: str
+    variant: str
+
+
+class ComparisonScore(ComparisonInput):
+    change: str | None
+
+
+class ComparisonEvidence(BaseModel):
+    method_status: Literal["matching", "different", "unavailable"]
+    scores: list[ComparisonScore]
+    changes: list[ComparisonInput]
+    review_points: list[str]
+
+
+class SavedComparisonView(ComparisonNote):
+    original: EvaluationView
+    variant: EvaluationView
+    evidence: ComparisonEvidence
+    can_edit_note: bool
 
 
 class EvaluationHistoryPage(BaseModel):

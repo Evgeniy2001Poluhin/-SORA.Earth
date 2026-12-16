@@ -65,6 +65,21 @@ export type CalculationProvenance = {
   model: { status: string; identity?: string | null; role?: string | null };
   response_context?: { used_in_score: false; values: unknown };
 };
+type ComparisonInput = { label: string; original: string; variant: string };
+export type SavedComparison = {
+  original: HistoryItem;
+  variant: HistoryItem;
+  note: string | null;
+  can_edit_note: boolean;
+  evidence: {
+    method_status: "matching" | "different" | "unavailable";
+    scores: Array<ComparisonInput & { change: string | null }>;
+    changes: ComparisonInput[];
+    review_points: string[];
+  };
+};
+export const COMPARISON_NOTE_LIMIT = 240;
+
 export type HistoryPage = { items: HistoryItem[]; total: number; limit: number; offset: number };
 export type HistoryParams = { region?: string; risk_level?: "LOW" | "MED" | "HIGH"; date_from?: string; date_to?: string; min_score?: number; max_score?: number; limit?: number; offset?: number };
 
@@ -86,6 +101,15 @@ const ITEMS: HistoryItem[] = Array.from({ length: 546 }, (_, i) => {
 const PRIVATE: RequestInit = { cache: "no-store" };
 
 export const historyApi = {
+  comparison(id: number, signal?: AbortSignal): Promise<SavedComparison | null> {
+    if (isMock) return Promise.resolve(null);
+    return api<SavedComparison>("/history/" + id + "/comparison", { ...PRIVATE, signal });
+  },
+  saveComparisonNote(id: number, note: string | null, previousNote: string | null) {
+    return api<{ note: string | null }>("/history/" + id + "/comparison-note", {
+      ...PRIVATE, method: "PUT", body: JSON.stringify({ note, previous_note: previousNote }),
+    });
+  },
   list(p: HistoryParams = {}, opts: { signal?: AbortSignal } = {}) {
     if (!isMock) {
       const q = new URLSearchParams();
