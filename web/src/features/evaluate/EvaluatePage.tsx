@@ -667,6 +667,7 @@ function SavedProvenance({provenance}:{provenance:HistoryItem["calculation_prove
     </section>
   );
   const model = calculationModelText(provenance.model.identity, provenance.model.status);
+  const submittedInputs = new Map(provenance.inputs.map((item) => [item.name, item]));
   return (
     <section className="ev-provenance" aria-label="Calculation provenance">
       <h4>Calculation provenance</h4>
@@ -687,10 +688,25 @@ function SavedProvenance({provenance}:{provenance:HistoryItem["calculation_prove
       </ul>
       <h5>Values used in the calculation</h5>
       <ul>
-        {provenance.calculation_values.map((item) => <li key={item.name}>
-          <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
-          {`; ${item.source ?? "source unknown"}; ${item.period ?? "period unknown"}`}
-        </li>)}
+        {provenance.calculation_values.map((item) => {
+          const submitted = submittedInputs.get(item.name);
+          let defaultReason;
+          if (item.source === "SORA.Earth methodology default") {
+            if (!submitted) {
+              defaultReason = "input omitted";
+            } else if (submitted.value === null || submitted.value === undefined || submitted.value === "") {
+              defaultReason = "input empty";
+            } else {
+              defaultReason = `submitted: ${provenanceValue(submitted.value)}${submitted.unit ? ` ${submitted.unit}` : ""}`;
+            }
+          }
+          return <li key={item.name}>
+            <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
+            {`; ${item.source ?? "source unknown"}; ${item.period ?? "period unknown"}`}
+            {item.retrieved_at && `; Retrieved ${item.retrieved_at}`}
+            {defaultReason && `; Default applied (${defaultReason})`}
+          </li>;
+        })}
       </ul>
       {provenance.response_context && <p>Additional response context was stored separately and was not used in the score.</p>}
     </section>

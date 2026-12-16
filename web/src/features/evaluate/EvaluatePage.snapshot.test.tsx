@@ -50,7 +50,7 @@ const PROVENANCE = {
     { name: "duration_months", value: 30, unit: "months" },
   ],
   calculation_values: [
-    { name: "co2_per_capita", value: 6.9, unit: "tCO2e/person/year", source: "World Bank", period: 2024 },
+    { name: "co2_per_capita", value: 6.9, unit: "tCO2e/person/year", source: "World Bank", period: 2024, retrieved_at: "2026-09-29" },
   ],
   model: { status: "confirmed", identity: "seed:20261114", role: "experimental success probability" },
   response_context: { used_in_score: false as const, values: { indicators: { gdp_per_capita: 56000 } } },
@@ -123,7 +123,37 @@ describe("the record as stored", () => {
     expect(provenance).toHaveTextContent("seed:20261114");
     expect(provenance).toHaveTextContent("budget: 250000 USD");
     expect(provenance).toHaveTextContent("co2_per_capita: 6.9 tCO2e/person/year; World Bank; 2024");
+    expect(provenance).toHaveTextContent("Retrieved 2026-09-29");
     expect(provenance).toHaveTextContent("was not used in the score");
+  });
+
+  it("explains recorded methodology defaults beside the effective values", async () => {
+    const macro = {
+      ...PROVENANCE,
+      methodology: { ...PROVENANCE.methodology, id: "sora-esg-macro-v1", calculation_kind: "macro_formula" },
+      inputs: [
+        { name: "co2_per_capita", value: 0, unit: "tCO2e/person/year" },
+        { name: "renewable_share", value: 55, unit: "%" },
+        { name: "industrial_share", value: null, unit: "%" },
+      ],
+      calculation_values: [
+        { name: "co2_per_capita", value: 7.5, unit: "tCO2e/person/year", source: "SORA.Earth methodology default" },
+        { name: "forest_area", value: 30, unit: "%", source: "SORA.Earth methodology default" },
+        { name: "industrial_share", value: 25, unit: "%", source: "SORA.Earth methodology default" },
+        { name: "renewable_share", value: 55, unit: "%", source: "request" },
+      ],
+    };
+    routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: macro })]], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+
+    const provenance = await screen.findByRole("region", { name: "Calculation provenance" });
+    const effectiveItems = within(provenance).getAllByRole("list")[1];
+    const rows = within(effectiveItems).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("co2_per_capita: 7.5 tCO2e/person/year");
+    expect(rows[0]).toHaveTextContent("Default applied (submitted: 0 tCO2e/person/year)");
+    expect(rows[1]).toHaveTextContent("Default applied (input omitted)");
+    expect(rows[2]).toHaveTextContent("Default applied (input empty)");
+    expect(rows[3]).not.toHaveTextContent("Default applied");
   });
 
   it("labels missing provenance as legacy instead of using current settings", async () => {

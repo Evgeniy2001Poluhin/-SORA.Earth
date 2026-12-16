@@ -5,6 +5,14 @@ from fpdf import FPDF
 from matplotlib import get_data_path
 
 
+def _recorded_value(item):
+    value = item.get("value")
+    if value is None or value == "":
+        return "Not recorded"
+    unit = item.get("unit")
+    return f"{value} {unit}" if unit else str(value)
+
+
 def render_saved_evaluation(row):
     pdf = FPDF()
     # These Unicode fonts ship with our pinned matplotlib dependency. Embed
@@ -90,19 +98,32 @@ def render_saved_evaluation(row):
         pdf.set_x(pdf.l_margin)
         pdf.multi_cell(0, 7, "Stored inputs")
         pdf.set_font("DejaVu", "", 10)
-        for item in provenance.get("inputs") or []:
-            unit = f" {item.get('unit')}" if item.get("unit") else ""
+        inputs = provenance.get("inputs") or []
+        submitted_inputs = {item.get("name"): item for item in inputs}
+        for item in inputs:
             pdf.set_x(pdf.l_margin)
-            pdf.multi_cell(0, 6, f"{item.get('name')}: {item.get('value')}{unit}")
+            pdf.multi_cell(0, 6, f"{item.get('name')}: {_recorded_value(item)}")
         pdf.set_font("DejaVu", "B", 11)
         pdf.set_x(pdf.l_margin)
         pdf.multi_cell(0, 7, "Values used in the calculation")
         pdf.set_font("DejaVu", "", 10)
         for item in provenance.get("calculation_values") or []:
-            unit = f" {item.get('unit')}" if item.get("unit") else ""
+            name = item.get("name")
             source = item.get("source") or "source unknown"
-            period = item.get("period") or "period unknown"
+            period = item.get("period")
+            parts = [f"{name}: {_recorded_value(item)}", source, str(period) if period is not None else "period unknown"]
+            if item.get("retrieved_at"):
+                parts.append(f"Retrieved {item['retrieved_at']}")
+            if source == "SORA.Earth methodology default":
+                submitted = submitted_inputs.get(name)
+                if submitted is None:
+                    reason = "input omitted"
+                elif submitted.get("value") is None or submitted["value"] == "":
+                    reason = "input empty"
+                else:
+                    reason = f"submitted: {_recorded_value(submitted)}"
+                parts.append(f"Default applied ({reason})")
             pdf.set_x(pdf.l_margin)
-            pdf.multi_cell(0, 6, f"{item.get('name')}: {item.get('value')}{unit}; {source}; {period}")
+            pdf.multi_cell(0, 6, "; ".join(parts))
     result = pdf.output(dest="S")
     return result.encode("latin-1") if isinstance(result, str) else bytes(result)

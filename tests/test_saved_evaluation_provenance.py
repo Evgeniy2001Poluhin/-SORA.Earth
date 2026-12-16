@@ -108,6 +108,7 @@ def test_immutable_detail_and_pdf_do_not_read_changed_benchmarks(client, make_ac
     text = _pdf_text(pdf)
     assert "Methodology: sora-esg-project-v1" in text
     assert "co2_per_capita: 6.9" in text
+    assert "Retrieved 2026-09-29" in text
     assert "Changed later" not in text
     assert "999" not in text
 
@@ -232,6 +233,15 @@ def test_saved_macro_keeps_the_requested_zero_separate_from_effective_default(cl
     assert inputs["co2_per_capita"]["value"] == 0
     assert effective["co2_per_capita"]["value"] == 7.5
     assert effective["co2_per_capita"]["source"] == "SORA.Earth methodology default"
+
+    pdf = client.get(
+        f"/api/v1/history/{evaluation_id}/report.pdf", headers=bearer(owner.username)
+    )
+    text = " ".join(_pdf_text(pdf).split())
+    assert "co2_per_capita: 0 tCO2e/person/year" in text
+    assert "co2_per_capita: 7.5 tCO2e/person/year" in text
+    assert "Default applied (submitted: 0 tCO2e/person/year)" in text
+    assert "Default applied (input omitted)" in text
 
 
 def test_duration_adjustment_and_benchmark_location_are_part_of_saved_evidence(client, make_account, monkeypatch):
