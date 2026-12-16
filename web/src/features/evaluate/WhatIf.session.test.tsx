@@ -150,6 +150,51 @@ describe("a sweep stops when its component goes", () => {
   });
 });
 
+describe("switching the sweep parameter", () => {
+  it("cancels the budget run and sends only CO2 points under the new selection", async () => {
+    const { held, inits, sweepCalls } = serveSweep();
+    const { container } = renderWhatIf();
+
+    await userEvent.click(sweepButton());
+    await waitFor(() => expect(sweepCalls()).toHaveLength(2));
+    expect(sweepCalls()[0].body).toMatchObject({ budget_usd: 50000, co2_reduction_tons_per_year: 340 });
+
+    const co2 = screen.getByRole("button", { name: "CO2 (t/yr)" });
+    await userEvent.click(co2);
+    expect(inits[1].signal?.aborted).toBe(true);
+    expect(co2).toHaveAttribute("aria-pressed", "true");
+    expect(sweepButton()).toHaveTextContent("Run sweep");
+    expect(container.querySelector(".recharts-responsive-container")).toBeNull();
+
+    await userEvent.click(sweepButton());
+    await waitFor(() => expect(sweepButton()).toHaveTextContent("Run sweep"));
+    expect(sweepCalls()).toHaveLength(14);
+    const co2Calls = sweepCalls().slice(2);
+    expect(co2Calls.every(call => (call.body as typeof FORM).budget_usd === FORM.budget_usd)).toBe(true);
+    expect(co2Calls[0].body).toMatchObject({ co2_reduction_tons_per_year: 50 });
+    expect(co2Calls[11].body).toMatchObject({ co2_reduction_tons_per_year: 800 });
+
+    held.resolve(scored(2));
+    await settle();
+    expect(sweepCalls()).toHaveLength(14);
+    expect(container.querySelector(".recharts-line")).toBeInTheDocument();
+  });
+});
+
+describe("a sweep with no scores", () => {
+  it("reports the missing data when every answer is an empty success", async () => {
+    const stub = routeFetch([["POST", EVALUATE, () => jsonResponse({})]], () => jsonResponse({}));
+    const { container } = renderWhatIf();
+
+    await userEvent.click(sweepButton());
+    await waitFor(() => expect(sweepButton()).toHaveTextContent("Run sweep"));
+
+    expect(callsOf(stub).filter(call => call.url === EVALUATE)).toHaveLength(12);
+    expect(container.querySelector(".recharts-responsive-container")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("No valid scores were returned for this sweep.");
+  });
+});
+
 describe("a sweep that is not interrupted", () => {
   it("still sends all twelve points with the Bearer and draws them", async () => {
     // Control: the guards must not stop a sweep that nothing interrupted.

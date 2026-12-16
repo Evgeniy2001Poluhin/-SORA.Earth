@@ -87,6 +87,16 @@ export function WhatIf({ form, lastRun }: Props) {
   // 401 or 403, and when the component goes. Swallowing every error used to
   // keep it going -- after a 401 ended the session the remaining requests went
   // out without a Bearer, and after an account switch with the next account's.
+  const selectSweepParameter = (key: SweepKey) => {
+    if (key === paramKey) return;
+    sweepAbort.current?.abort();
+    sweepAbort.current = null;
+    setParamKey(key);
+    setSweepData([]);
+    setSweepError(null);
+    setSweepLoading(false);
+  };
+
   const runSweep = async () => {
     sweepAbort.current?.abort();
     const ctrl = new AbortController();
@@ -96,6 +106,7 @@ export function WhatIf({ form, lastRun }: Props) {
     // A stopped sweep shows none of its points; only the newest sweep owns the spinner.
     const stop = () => { if (sweepAbort.current === ctrl) setSweepLoading(false); };
     setSweepError(null);
+    setSweepData([]);
     setSweepLoading(true);
     const points: Array<{x:number; total:number}> = [];
     const xs = sweepXs;
@@ -116,9 +127,10 @@ export function WhatIf({ form, lastRun }: Props) {
     for (const x of xs) {
       if (!live()) return stop();
       const override: Partial<EvaluateRequest> = { [param.key]: x };
-      let r: { total_score: number } | null = null;
+      let score: number | undefined;
       try {
-        r = await evaluateApi.evaluate({ ...sweepBase, ...override }, { signal: ctrl.signal });
+        const response = await evaluateApi.evaluate({ ...sweepBase, ...override }, { signal: ctrl.signal });
+        score = response?.total_score;
       } catch (e) {
         if (!live() || isSessionEnded(e)) return stop();
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
@@ -130,9 +142,10 @@ export function WhatIf({ form, lastRun }: Props) {
         // Any other failure loses this point only, as before.
       }
       if (!live()) return stop();
-      if (r) points.push({ x, total: r.total_score });
+      if (isNum(score)) points.push({ x, total: score });
     }
     setSweepData(points);
+    if (points.length === 0) setSweepError("No valid scores were returned for this sweep.");
     setSweepLoading(false);
   };
 
@@ -202,7 +215,8 @@ export function WhatIf({ form, lastRun }: Props) {
       <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:14}}>
         {PARAMS.map(p => (
           <button key={p.key}
-            onClick={()=>{ setParamKey(p.key); setSweepData([]); }}
+            aria-pressed={paramKey === p.key}
+            onClick={() => selectSweepParameter(p.key)}
             className={"ev-tab"+(paramKey===p.key?" active":"")}>
             {p.label}
           </button>
