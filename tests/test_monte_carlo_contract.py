@@ -139,6 +139,27 @@ def test_no_successful_run_is_a_failure_not_an_answer(client, monkeypatch):
     assert body["requested"] == body["n"] + body["failed"], "the invariant holds on failure too"
 
 
+@pytest.mark.parametrize(
+    "extra, expected_category",
+    [({}, "Solar Energy"), ({"category": "Wind Energy"}, "Wind Energy"), ({"category": None}, None)],
+)
+def test_preserves_project_category_in_every_sample(client, monkeypatch, extra, expected_category):
+    sampled = []
+
+    def score(req, region, jitter):
+        fields = evaluate_module._clamped_sample(req, jitter)
+        sampled.append(evaluate_module.Project(**fields))
+        return 61.5
+
+    monkeypatch.setattr(evaluate_module, "_simulate_once", score)
+
+    response = post(client, **extra)
+
+    assert response.status_code == 200
+    assert len(sampled) == REQUEST["n"]
+    assert {project.category for project in sampled} == {expected_category}
+
+
 def test_the_failure_body_carries_no_number_a_caller_could_chart(client, monkeypatch):
     monkeypatch.setattr(evaluate_module, "_simulate_once", always_raises(ValueError("boom")))
 

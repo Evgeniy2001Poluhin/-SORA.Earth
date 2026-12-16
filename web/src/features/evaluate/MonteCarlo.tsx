@@ -69,7 +69,7 @@ export default function MonteCarlo(props: Props) {
             ? "Running simulations..."
             : failed
               ? "Simulation failed — no run produced a score."
-              : "Click \"Run\" to simulate input uncertainty (+/- 15% triangular noise on budget, CO2, social impact)."}
+              : "Click \"Run\" to simulate input uncertainty (+/- 15% triangular noise on budget, CO2, social impact and duration)."}
         </div>
       ) : (
         <>

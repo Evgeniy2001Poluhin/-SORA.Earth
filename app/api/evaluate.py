@@ -911,6 +911,7 @@ async def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depend
 from pydantic import BaseModel as _BM_MC
 class _MCRequest(_BM_MC):
     project_name: str = "Project"
+    category: str | None = Project.model_fields["category"].default
     region: str = "Sweden"
     budget_usd: float
     co2_reduction_tons_per_year: float
@@ -961,6 +962,7 @@ def _clamped_sample(req: "_MCRequest", jitter) -> dict:
     """
     return {
         "project_name": req.project_name,
+        "category": req.category,
         "region": req.region,
         "budget_usd": max(1000.0, jitter(req.budget_usd)),
         "co2_reduction_tons_per_year": max(1.0, jitter(req.co2_reduction_tons_per_year)),
