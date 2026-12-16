@@ -181,7 +181,7 @@ describe("SHAP explanation failures", () => {
   it("keeps the result and retries its explanation after a failure or a malformed answer", async () => {
     const explainUrl = "/api/v1/predict/explain";
     const response = {
-      probability: 60, base_value: 0.6,
+      probability: SCORED.success_probability, base_value: SCORED.success_probability / 100,
       explanation: [{ feature: "budget", value: 0, shap_value: 0, direction: "negative" }],
     };
     let attempts = 0;
@@ -206,7 +206,8 @@ describe("SHAP explanation failures", () => {
     expect(screen.getByText("Medium risk")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Retry SHAP explanation" }));
-    expect(await screen.findByText("f(x) = 60.0%")).toBeInTheDocument();
+    expect(await screen.findByText("f(x) = 66.5%")).toBeInTheDocument();
+    expect(screen.getByText("Model match to this evaluation could not be verified.")).toBeInTheDocument();
     expect(screen.getByText("0.0 pp")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
@@ -218,6 +219,56 @@ describe("SHAP explanation failures", () => {
     expect(explanations[2].body).toEqual(explanations[0].body);
     expect(calls.filter(call => call.url === CALC_URL)).toHaveLength(1);
     expect(saves(stub)).toHaveLength(0);
+  });
+});
+
+describe("the model used for the SHAP explanation", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it.each([
+    { identity: "active:second", probability: 66.5, message: "SHAP used a different model from this evaluation." },
+    { identity: "seed:first", probability: 78, message: "The SHAP prediction differs from this evaluation." },
+  ])("holds back the chart when the model or prediction differs", async ({ identity, probability, message }) => {
+    routeFetch([
+      ["POST", CALC_URL, () => jsonResponse({ ...SCORED, model_identity: "seed:first" })],
+      ["POST", "/api/v1/predict/explain", () => jsonResponse({
+        probability, model_identity: identity, base_value: probability / 100,
+        explanation: [{ feature: "budget", value: 0, shap_value: 0, direction: "negative" }],
+      })],
+    ], () => jsonResponse({}));
+    renderAs(SPECIALIST_A);
+    await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByText("Medium risk")).toBeInTheDocument();
+    expect(screen.queryByText(/^f\(x\) =/)).not.toBeInTheDocument();
+  });
+
+  it("shows a verified model match when both responses agree", async () => {
+    const identity = "seed:first";
+    routeFetch([
+      ["POST", CALC_URL, () => jsonResponse({ ...SCORED, model_identity: identity })],
+      ["POST", "/api/v1/predict/explain", () => jsonResponse({
+        probability: SCORED.success_probability, model_identity: identity, base_value: SCORED.success_probability / 100,
+        explanation: [{ feature: "budget", value: 0, shap_value: 0, direction: "negative" }],
+      })],
+    ], () => jsonResponse({}));
+    renderAs(SPECIALIST_A);
+    await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+
+    expect(await screen.findByText("Model used for this explanation: Bundled seed model: seed:first")).toBeInTheDocument();
+    expect(screen.getByText("f(x) = 66.5%")).toBeInTheDocument();
+  });
+
+  it("does not ask SHAP to explain a formula-based probability", async () => {
+    const stub = routeFetch([
+      ["POST", CALC_URL, () => jsonResponse({ ...SCORED, model_identity: "formula:macro" })],
+    ], () => jsonResponse({}));
+    renderAs(SPECIALIST_A);
+    await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+
+    expect(await screen.findByText("SHAP is unavailable for formula-based probability.")).toBeInTheDocument();
+    expect(callsOf(stub).some(call => call.url === "/api/v1/predict/explain")).toBe(false);
   });
 });
 

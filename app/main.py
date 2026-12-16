@@ -566,7 +566,7 @@ FEATURE_COLS_BASE = ["budget", "co2_reduction", "social_impact", "duration_month
 # imports the real one from `app.mlflow_tracking` directly.
 
 
-def make_features(data):
+def make_features(data, *, feature_scaler=None):
     """Returns 9-feature DataFrame consistent with retrain feature_cols."""
     from datetime import datetime as _dt
     from app.scales import social_impact_to_model
@@ -605,7 +605,8 @@ def make_features(data):
         ],
     )
 
-    scaled = pd.DataFrame(scaler.transform(df9), columns=df9.columns)
+    transform = scaler if feature_scaler is None else feature_scaler
+    scaled = pd.DataFrame(transform.transform(df9), columns=df9.columns)
     return scaled[FEATURE_COLS]
 
 def make_features_xgb(data):
@@ -783,8 +784,10 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
 
     total = round((score_env * 0.4 + score_soc * 0.3 + score_eco * 0.3) * duration_factor * 100, 2)
     total = min(total, 100.0)
-    features_scaled = make_features(project)
     model, current = rf_model, champion
+    # Use the captured model's own scaler when its provenance is known.
+    feature_scaler = current.scaler if current is not None and current.model is model else None
+    features_scaled = make_features(project, feature_scaler=feature_scaler)
     success_prob = round(float(model.predict_proba(features_scaled)[0][1]) * 100, 2)
     if provenance_out is not None:
         provenance_out.append(model_identity(model, current))

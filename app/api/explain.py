@@ -22,10 +22,13 @@ def _to_legacy(p):
 @router.post("/predict/explain")
 def explain_prediction(project: Project):
     import app.main as m
-    feats = m.make_features(_to_legacy(project))
+    # Hold the same loaded forest, scaler and threshold throughout the request.
+    current = m.champion
+    model = current.model
+    feats = m.make_features(_to_legacy(project), feature_scaler=current.scaler)
     names = list(feats.columns) if hasattr(feats, "columns") else [f"f{i}" for i in range(feats.shape[1])]
 
-    explainer = shap.TreeExplainer(m.rf_model)
+    explainer = shap.TreeExplainer(model)
     raw_sv = explainer.shap_values(feats)
 
     if isinstance(raw_sv, list):
@@ -49,7 +52,7 @@ def explain_prediction(project: Project):
     else:
         base = float(base)
 
-    proba = float(m.rf_model.predict_proba(feats)[0][1])
+    proba = float(model.predict_proba(feats)[0][1])
     vals = feats.values.flatten() if hasattr(feats, "values") else feats.flatten()
 
     contribs_raw = [
@@ -88,7 +91,8 @@ def explain_prediction(project: Project):
         })
 
     return {
-        "prediction": int(proba >= m.best_threshold),
+        "prediction": int(proba >= current.best_threshold),
+        "model_identity": m.model_identity(model, current),
         "probability": round(proba * 100, 2),
         "base_value": round(base, 6),
         "explanation": contribs,
@@ -103,7 +107,7 @@ def explain_prediction(project: Project):
         ],
         "top_factors": [f"{c['feature']} ({c['impact']}: {c['shap_value']:+.4f})" for c in contribs[:3]],
         "top_features": [c["feature"] for c in contribs[:3]],
-        "verdict": "success" if proba >= m.best_threshold else "low_probability",
+        "verdict": "success" if proba >= current.best_threshold else "low_probability",
     }
 
 

@@ -30,6 +30,7 @@ export interface ShapFeature {
   direction: "positive"|"negative"; impact: "high"|"medium"|"low";
 }
 export interface ExplainResponse {
+  model_identity?: string | null;
   prediction: 0|1; probability: number; base_value: number;
   explanation: ShapFeature[];
   all_features: { name:string; direction:string; impact:string; shap_value:number; value:number }[];

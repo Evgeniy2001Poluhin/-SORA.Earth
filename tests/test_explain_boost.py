@@ -26,6 +26,37 @@ def test_shap_does_not_require_a_category(path):
     assert r.status_code == 200, r.text
 
 
+def test_explanation_keeps_the_model_and_scaler_captured_before_reload(monkeypatch):
+    from app import main
+
+    baseline = client.post("/api/v1/evaluate", json=PROJECT)
+    assert baseline.status_code == 200, baseline.text
+    assessed = baseline.json()
+    model_identity = assessed["model_identity"]
+    assert model_identity != "unknown"
+
+    captured = main.champion
+    original = main.make_features
+    scalers = []
+
+    def change_model_after_features(*args, **kwargs):
+        scalers.append(kwargs.get("feature_scaler"))
+        features = original(*args, **kwargs)
+        # A reload after feature extraction must not replace the forest used
+        # for SHAP or change the provenance reported by the endpoint.
+        monkeypatch.setattr(main, "rf_model", object())
+        monkeypatch.setattr(main, "scaler", object())
+        monkeypatch.setattr(main, "champion", None)
+        return features
+
+    monkeypatch.setattr(main, "make_features", change_model_after_features)
+    explanation = client.post("/api/v1/predict/explain", json=PROJECT)
+    assert explanation.status_code == 200, explanation.text
+    assert scalers == [captured.scaler]
+    assert explanation.json()["model_identity"] == model_identity
+    assert explanation.json()["probability"] == assessed["success_probability"]
+
+
 def test_explain_waterfall():
     r = client.post("/api/v1/predict/explain/waterfall", json=PROJECT)
     assert r.status_code == 200, r.text

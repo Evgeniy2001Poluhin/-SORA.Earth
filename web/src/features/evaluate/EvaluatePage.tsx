@@ -168,6 +168,14 @@ export function EvaluatePage() {
       Number.isFinite(f.value) && Number.isFinite(f.shap_value) &&
       (f.direction === "positive" || f.direction === "negative"))
     ? rawExplain : undefined;
+  const evaluationModel = result?.model_identity;
+  const explanationModel = explain?.model_identity;
+  const isFormulaEstimate = evaluationModel === "formula:macro";
+  const canCompareModels = [evaluationModel, explanationModel].every(
+    identity => typeof identity === "string" && identity.trim() !== "" && identity !== "unknown"
+  );
+  const modelMismatch = canCompareModels && evaluationModel !== explanationModel;
+  const predictionMismatch = explain && result && explain.probability !== result.success_probability;
   const score = useCountUp(result?.total_score ?? 0);
   const prob  = useCountUp(result?.success_probability ?? 0);
   // The hero's Models and Status are the service's own answer, not constants.
@@ -214,7 +222,7 @@ export function EvaluatePage() {
       // and does not withdraw a result or a save that already succeeded.
       explainMut.reset();
       rankMut.reset();
-      explainMut.mutate(payload);
+      if (answer.model_identity !== "formula:macro") explainMut.mutate(payload);
       rankMut.mutate(payload);
     } catch (e: unknown) {
       if (isSessionEnded(e) || !mounted.current) return;
@@ -457,10 +465,21 @@ export function EvaluatePage() {
                 <span className="eyebrow">RandomForest</span>
               </div>
               <div className="card-body">
-                {explainMut.isPending || explainMut.isIdle ? (
+                {isFormulaEstimate ? (
+                  <p className="muted">SHAP is unavailable for formula-based probability.</p>
+                ) : explainMut.isPending || explainMut.isIdle ? (
                   <p className="muted" role="status">Loading SHAP explanation…</p>
+                ) : modelMismatch || predictionMismatch ? (
+                  <p className="muted" role="alert">
+                    {modelMismatch ? "SHAP used a different model from this evaluation." : "The SHAP prediction differs from this evaluation."} Run a new evaluation to see its explanation.
+                  </p>
                 ) : explain ? (
-                  <ShapWaterfall data={explain}/>
+                  <>
+                    <p className="muted">{canCompareModels
+                      ? "Model used for this explanation: " + calculationModelText(explanationModel)
+                      : "Model match to this evaluation could not be verified."}</p>
+                    <ShapWaterfall data={explain}/>
+                  </>
                 ) : (
                   <>
                     <p className="muted" role="alert">
