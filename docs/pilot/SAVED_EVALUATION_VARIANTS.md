@@ -39,6 +39,14 @@ card links to a still-existing original. PDF uses the stored result/provenance,
 including the historical original id; it does not recalculate either record.
 The ordinary unlinked reuse-inputs action remains available.
 
+From History, open the saved variant and choose **Compare with original**.
+The comparison reads the saved variant, then follows its current original link
+through the same authorized detail API. The page shows changed recorded inputs,
+the stored component scores, and the origins of the stored probabilities.
+Score changes are shown when both records carry the same methodology and weights.
+The page issues no evaluation or save requests. A missing original link or a
+failed read leaves the pair unavailable.
+
 ## Schema and deletion
 
 Migration `d7f2c8a9e431`, after `c6e4a91d2b70`, adds nullable indexed

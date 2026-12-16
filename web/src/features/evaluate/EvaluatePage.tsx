@@ -10,7 +10,7 @@ import MonteCarlo from "./MonteCarlo";
 import { WhatIf } from "./WhatIf";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { historyApi } from "@/api/endpoints/history";
+import { historyApi, linkedOriginalId } from "@/api/endpoints/history";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -629,6 +629,9 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
           ? <Link to={`/evaluate?snapshot=${it.source_evaluation_id}`}>Open original evaluation</Link>
           : "Original link is unavailable. The historical source id is retained."}
       </p>}
+      {linkedOriginalId(it) !== null && (
+        <p className="ev-save-note"><Link to={"/compare/saved/" + it.id}>Compare with original</Link></p>
+      )}
       <SavedProvenance provenance={it.calculation_provenance}/>
       <button type="button" className="ev-btn" disabled={pdfPending} onClick={downloadSavedPdf}>
         {pdfPending ? "Preparing report…" : "Download saved PDF"}

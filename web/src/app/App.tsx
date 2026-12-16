@@ -9,6 +9,7 @@ import { canOpen } from "./access";
 
 const EvaluatePage    = lazy(() => import("@/features/evaluate/EvaluatePage").then(m => ({ default: m.EvaluatePage })));
 const ComparePage     = lazy(() => import("@/features/compare/ComparePage").then(m => ({ default: m.ComparePage })));
+const SavedComparisonPage = lazy(() => import("@/features/compare/SavedComparisonPage").then(m => ({ default: m.SavedComparisonPage })));
 const DriftPage       = lazy(() => import("@/features/drift/DriftPage").then(m => ({ default: m.DriftPage })));
 const ExplainPage     = lazy(() => import("@/features/explain/ExplainPage").then(m => ({ default: m.ExplainPage })));
 const CopilotPage     = lazy(() => import("@/features/copilot/CopilotPage").then(m => ({ default: m.CopilotPage })));
@@ -62,6 +63,7 @@ export function App() {
             <Route path="/" element={<Guarded path="/"><HomePage /></Guarded>} />
             <Route path="/evaluate" element={<Guarded path="/evaluate"><EvaluatePage /></Guarded>} />
             <Route path="/compare" element={<Guarded path="/compare"><ComparePage /></Guarded>} />
+            <Route path="/compare/saved/:variantId" element={<Guarded path="/compare"><SavedComparisonPage /></Guarded>} />
             <Route path="/drift" element={<Guarded path="/drift"><DriftPage /></Guarded>} />
             <Route path="/explain" element={<Guarded path="/explain"><ExplainPage /></Guarded>} />
             <Route path="/copilot" element={<Guarded path="/copilot"><CopilotPage /></Guarded>} />

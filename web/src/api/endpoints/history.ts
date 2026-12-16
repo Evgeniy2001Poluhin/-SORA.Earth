@@ -33,6 +33,13 @@ export type HistoryItem = {
   data_scope?: string | null;
 };
 
+/** Navigation follows the live pointer only when it agrees with the recorded relation. */
+export function linkedOriginalId(item: HistoryItem): number | null {
+  const source = item.source_evaluation_id;
+  return typeof source === "number" && Number.isSafeInteger(source) && source > 0
+    && source !== item.id && source === item.variant_of_evaluation_id ? source : null;
+}
+
 export type ProvenanceValue = {
   name: string;
   value: unknown;

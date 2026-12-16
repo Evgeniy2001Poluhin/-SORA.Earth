@@ -64,3 +64,16 @@
 @media (max-width:600px) { .cmp-page { padding:20px 16px 48px; } .cmp-hero h1 { font-size:32px; } .cmp-col-head { flex-wrap:wrap; } .cmp-name { width:100%; flex-basis:100%; } .cmp-diff-head { flex-wrap:wrap; gap:8px; overflow-wrap:anywhere; } .cmp-diff-axes { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:600px) { .cmp-winner-badge { position:static; display:inline-block; max-width:100%; box-sizing:border-box; margin:0 0 10px; line-height:1.5; } }
 @media (max-width:380px) { .cmp-diff-axes { grid-template-columns:1fr; } }
+
+.cmp-saved-card h2,.cmp-saved-table h2{margin:0 0 12px;font-size:20px;}
+.cmp-saved-card>a{overflow-wrap:anywhere;}
+.cmp-saved-card dl{margin:16px 0 0;}
+.cmp-saved-card dl>div{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:8px 0;border-top:1px solid var(--line);}
+.cmp-saved-card dt{color:var(--muted);}
+.cmp-saved-card dd{margin:0;overflow-wrap:anywhere;}
+.cmp-saved-table{margin-top:16px;}
+.cmp-saved-table table{width:100%;border-collapse:collapse;table-layout:fixed;text-align:left;}
+.cmp-saved-table th,.cmp-saved-table td{padding:9px 5px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;}
+.cmp-saved-table thead th{color:var(--muted);font-weight:500;}
+.cmp-saved-table td{font-variant-numeric:tabular-nums;}
+@media (max-width:600px){.cmp-saved-table{padding:12px;}.cmp-saved-table th,.cmp-saved-table td{font-size:13px;}}

@@ -16,13 +16,13 @@ const ROW = {id:7,name:"Peat restoration",budget:250000,co2_reduction:410,social
  calculation_provenance:{schema_version:1,methodology:{id:"sora-esg-project-v1",calculation_kind:"project_formula_with_experimental_model",weights:{}},
  location:{country:"Germany",region:"Europe"},inputs:[{name:"category",value:"Wind Energy",unit:"category"}],
  calculation_values:[],model:{status:"unknown"},response_context:{used_in_score:false,values:{}}}};
-function serve(row: unknown = ROW) {
- return routeFetch([["GET","/api/v1/history/7",()=>jsonResponse(row)],
+function serve(row: unknown = ROW, requestedId = 7) {
+ return routeFetch([["GET","/api/v1/history/" + requestedId,()=>jsonResponse(row)],
  ["GET","/api/v1/countries",()=>jsonResponse({Germany:"Europe",Sweden:"Europe"})],
  ["POST","/api/v1/evaluate",()=>jsonResponse({})],
  ["POST",/\/api\/v1\/evaluate\?save=true/,()=>jsonResponse({total_score:60,environment_score:55,social_score:65,economic_score:60,success_probability:60,risk_level:"Medium",recommendations:[],region:"Europe",saved:true,evaluation_id:8,variant_of_evaluation_id:7},201)]],()=>jsonResponse({}));
 }
-function render() { return renderWithQuery(<MemoryRouter initialEntries={["/evaluate?snapshot=7"]}><EvaluatePage/></MemoryRouter>); }
+function render(path = "/evaluate?snapshot=7") { return renderWithQuery(<MemoryRouter initialEntries={[path]}><EvaluatePage/></MemoryRouter>); }
 // The source is loaded asynchronously; allow bounded cold-render time when
 // this file runs beside the ownership/history suites, rather than a 1s default.
 async function link() { await userEvent.click(await screen.findByRole("button",{name:"Create linked variant"},{timeout:5000})); }
@@ -120,9 +120,17 @@ describe("linked variants",()=>{
   await waitFor(()=>expect(screen.queryByRole("region",{name:"Variant source"})).not.toBeInTheDocument());
  });
  it.each([7,null])("shows the original link only when available: %s",async source=>{
-  serve({...ROW,variant_of_evaluation_id:7,source_evaluation_id:source});render();await screen.findByText("Peat restoration");
-  if(source) expect(screen.getByRole("link",{name:"Open original evaluation"})).toHaveAttribute("href","/evaluate?snapshot=7");
-  else {expect(screen.queryByRole("link",{name:"Open original evaluation"})).not.toBeInTheDocument();expect(screen.getByText(/Original link is unavailable/)).toBeInTheDocument();}
+  serve({...ROW,id:8,variant_of_evaluation_id:7,source_evaluation_id:source}, 8);
+  render("/evaluate?snapshot=8");
+  await screen.findByText("Peat restoration");
+  if (source) {
+    expect(screen.getByRole("link", { name: "Open original evaluation" })).toHaveAttribute("href", "/evaluate?snapshot=7");
+    expect(screen.getByRole("link", { name: "Compare with original" })).toHaveAttribute("href", "/compare/saved/8");
+  } else {
+    expect(screen.queryByRole("link", { name: "Open original evaluation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Compare with original" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Original link is unavailable/)).toBeInTheDocument();
+  }
  });
  it.each([undefined,null,6])("does not confirm a save with an unconfirmed parent %s",source=>{
   expect(()=>confirmSaved(201,{saved:true,evaluation_id:8,variant_of_evaluation_id:source},7)).toThrow(/not confirmed/);

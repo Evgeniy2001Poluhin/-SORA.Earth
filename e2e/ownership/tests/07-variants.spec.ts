@@ -91,12 +91,56 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
  expect(await getHistoryIds(baseURL!,token),'PDF download must not create another saved evaluation').toEqual([child,source]);
  expect(await getRecord(baseURL!,token,source)).toEqual(before);
  expect(await getRecord(baseURL!,token,child)).toEqual(stored);
+ const seeStoredComparison = async () => {
+  await page.getByRole('link',{name:'Compare with original',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Saved comparison'})).toBeVisible();
+  const inputs = page.getByRole('table',{name:'Changed inputs'});
+  const budget = inputs.getByRole('row',{name:/Budget/}).getByRole('cell');
+  await expect(budget).toHaveText([
+   Number(before.body.budget).toLocaleString('en-US') + ' USD',
+   Number(stored.body.budget).toLocaleString('en-US') + ' USD',
+  ]);
+  const scores = page.getByRole('table',{name:'ESG scores'});
+  const total = scores.getByRole('row',{name:/Total ESG index/}).getByRole('cell');
+  const change = stored.body.total_score - before.body.total_score;
+  await expect(total).toHaveText([
+   before.body.total_score.toFixed(2), stored.body.total_score.toFixed(2),
+   Math.abs(change) < 0.005 ? '0.00' : (change > 0 ? '+' : '') + change.toFixed(2),
+  ]);
+  expect(await inputs.evaluate(table => table.scrollWidth <= table.clientWidth)).toBe(true);
+  await page.getByRole('link',{name:'Вариант — larger budget',exact:true}).click();
+ };
+ await seeStoredComparison();
+ await seeStoredComparison();
+ expect(calculations, 'Opening the comparison and reopening it must not calculate or save').toEqual([]);
+ expect(await getHistoryIds(baseURL!,token)).toEqual([child,source]);
+ expect(await getRecord(baseURL!,token,source)).toEqual(before);
+ expect(await getRecord(baseURL!,token,child)).toEqual(stored);
  await page.getByRole('link',{name:'Open original evaluation'}).click();
  await expect(page.getByRole('region',{name:'Saved evaluation'}).getByRole('heading',{level:2})).toHaveText('Оригинал — solar');
  const tokenB=await apiLogin(baseURL!,other,SPECIALIST_PASSWORD);
  expect((await getRecord(baseURL!,tokenB,child)).status).toBe(404);
  expect((await page.request.get(`${API}/history/${child}/report.pdf`,{headers:apiHeaders(tokenB)})).status()).toBe(404);
  expect((await page.request.get(`${API}/history/${child}/report.pdf`,{headers:apiHeaders()})).status()).toBe(401);
+ if(viewport.width===1280){
+  const otherPage=await page.context().newPage();
+  try {
+   await otherPage.addInitScript(token=>sessionStorage.setItem('sora.token',token),tokenB);
+   const detailReads:string[]=[];
+   otherPage.on('request',request=>{
+    const path=new URL(request.url()).pathname;
+    if(path.startsWith(API+'/history/')) detailReads.push(path);
+   });
+   const rejected=otherPage.waitForResponse(r=>new URL(r.url()).pathname===`${API}/history/${child}`);
+   await otherPage.goto('/compare/saved/'+child);
+   expect((await rejected).status()).toBe(404);
+   await expect(otherPage.getByRole('alert')).toHaveText('Saved comparison unavailable.');
+   await expect(otherPage.getByRole('table',{name:'ESG scores'})).toHaveCount(0);
+   expect(detailReads).toEqual([`${API}/history/${child}`]);
+  } finally {
+   await otherPage.close();
+  }
+ }
 });
 
 }
