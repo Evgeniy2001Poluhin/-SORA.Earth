@@ -173,7 +173,11 @@ export function EvaluatePage() {
   // query is shared with the header pill (useServiceHealth.ts).
   const service = useServiceSnapshot();
   const countryList = useMemo(()=> countries ? Object.keys(countries).sort() : [], [countries]);
-  const setField = <K extends keyof EvaluateRequest>(k:K, v:EvaluateRequest[K]) => setForm(s=>({...s,[k]:v}));
+  const setField = <K extends keyof EvaluateRequest>(k: K, v: EvaluateRequest[K]) => {
+    if (form[k] === v) return;
+    setForm(current => ({ ...current, [k]: v }));
+    setActivePreset("");
+  };
   const applyPreset = (id:string) => { const p=PRESETS.find(x=>x.id===id); if(!p) return; setForm(p.body); setActivePreset(id); setVariantOf(null); };
   const submit = async (mode: "calculate" | "save") => {
     if (inFlight.current) return;
@@ -310,8 +314,8 @@ export function EvaluatePage() {
               {!form.country && <p>Country was not recorded. Choose a country before calculating.</p>}
               <button type="button" className="ev-tab" onClick={() => setVariantOf(null)}>Save independently</button>
             </section>}
-            <div className="ev-presets">
-              {PRESETS.map(p => <button key={p.id} className={activePreset===p.id?"active":""} onClick={()=>applyPreset(p.id)}>{p.label}</button>)}
+            <div className="ev-presets" role="group" aria-label="Project examples">
+              {PRESETS.map(p => <button key={p.id} aria-pressed={activePreset === p.id} className={activePreset===p.id?"active":""} onClick={()=>applyPreset(p.id)}>{p.label}</button>)}
             </div>
             <Field label="Project name" id="ev-project-name">
               <input id="ev-project-name" value={form.project_name} onChange={e=>setField("project_name", e.target.value)}/>
@@ -370,11 +374,11 @@ export function EvaluatePage() {
         <section className="card ev-result">
           {busy !== null && !result ? <Skeleton/> : !run || !result ? <Empty/> : (
             <>
-              <div className="ev-tabs">
-                <button className={"ev-tab" + (activeTab==="project" ? " active" : "")} onClick={()=>setActiveTab("project")}>Project</button>
-                <button className={"ev-tab" + (activeTab==="ranking" ? " active" : "")} onClick={()=>setActiveTab("ranking")}>Country Ranking</button>
-                <button className={"ev-tab" + (activeTab==="mc" ? " active" : "")} onClick={()=>setActiveTab("mc")}>Monte Carlo</button>
-                <button className={"ev-tab" + (activeTab==="whatif" ? " active" : "")} onClick={()=>setActiveTab("whatif")}>What-If</button>
+              <div className="ev-tabs" role="group" aria-label="Evaluation views">
+                <button aria-pressed={activeTab === "project"} className={"ev-tab" + (activeTab==="project" ? " active" : "")} onClick={()=>setActiveTab("project")}>Project</button>
+                <button aria-pressed={activeTab === "ranking"} className={"ev-tab" + (activeTab==="ranking" ? " active" : "")} onClick={()=>setActiveTab("ranking")}>Country Ranking</button>
+                <button aria-pressed={activeTab === "mc"} className={"ev-tab" + (activeTab==="mc" ? " active" : "")} onClick={()=>setActiveTab("mc")}>Monte Carlo</button>
+                <button aria-pressed={activeTab === "whatif"} className={"ev-tab" + (activeTab==="whatif" ? " active" : "")} onClick={()=>setActiveTab("whatif")}>What-If</button>
               </div>
               {activeTab === "mc" ? (
                 <MonteCarlo

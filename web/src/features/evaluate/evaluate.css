@@ -126,9 +126,10 @@
 .cb-empty { padding:14px 12px; color:#6a6a72; text-align:center; }
 
 /* Tabs */
-.ev-tabs { display:flex; gap:4px; padding:0 0 16px; border-bottom:1px solid var(--line); margin-bottom:20px; }
+.ev-tabs { display:flex; flex-wrap:wrap; gap:4px; padding:0 0 16px; border-bottom:1px solid var(--line); margin-bottom:20px; }
 .ev-tab { background:transparent; border:0; color:var(--muted); padding:8px 14px; font:inherit; font-size:13px; cursor:pointer; border-bottom:2px solid transparent; margin-bottom:-1px; }
 .ev-tab.active { color:var(--text); border-bottom-color:var(--planet,#2FE0A6); }
+.ev-presets button:focus-visible, .ev-tab:focus-visible { outline:2px solid var(--planet,#2FE0A6); outline-offset:2px; }
 
 /* Country Ranking */
 .cr { display:flex; flex-direction:column; gap:2px; }

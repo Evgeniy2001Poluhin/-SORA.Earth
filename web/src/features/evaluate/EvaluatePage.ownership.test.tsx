@@ -134,6 +134,32 @@ describe("analysis uses the submitted evaluation", () => {
   });
 });
 
+describe("keyboard evaluation controls", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("announces the chosen example and result view, and clears the example on edit", async () => {
+    serve(() => jsonResponse({}));
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+
+    expect(screen.getByRole("button", { name: "Solar Energy", pressed: true })).toBeVisible();
+    screen.getByRole("button", { name: "Wind Farm", pressed: false }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Wind Farm", pressed: true })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Solar Energy", pressed: false })).toBeVisible();
+
+    await user.type(screen.getByLabelText("Project name"), " custom");
+    expect(screen.getByRole("button", { name: "Wind Farm", pressed: false })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+
+    expect(await screen.findByRole("button", { name: "Project", pressed: true })).toBeVisible();
+    screen.getByRole("button", { name: "Monte Carlo", pressed: false }).focus();
+    await user.keyboard(" ");
+    expect(screen.getByRole("button", { name: "Monte Carlo", pressed: true })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Project", pressed: false })).toBeVisible();
+  });
+});
+
 describe("who is offered a save", () => {
   beforeEach(() => vi.restoreAllMocks());
 
