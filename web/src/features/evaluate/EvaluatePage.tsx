@@ -97,6 +97,7 @@ export function EvaluatePage() {
   const runRevision = useRef(0);
   const [busy, setBusy] = useState<null | "calculate" | "save">(null);
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
+  const [pdfPreviewBlocked, setPdfPreviewBlocked] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("project");
   const [searchParams, setSearchParams] = useSearchParams();
   // A second click before React re-renders the disabled button must not send a
@@ -205,6 +206,7 @@ export function EvaluatePage() {
       if (!mounted.current) return;
       // A late simulation from the previous evaluation must not populate this one.
       mcMut.reset();
+      setPdfPreviewBlocked(false);
       setRun({ revision: ++runRevision.current, inputs: payload, result: answer, save });
       if (save.kind === "saved") {
         void qc.invalidateQueries({ queryKey: ["history"] });
@@ -247,7 +249,9 @@ export function EvaluatePage() {
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#x27;");
     };
-    const w = window.open("", "_blank", "width=900,height=1200"); if(!w) return;
+    const w = window.open("", "_blank", "width=900,height=1200");
+    setPdfPreviewBlocked(!w);
+    if (!w) return;
     w.opener = null;
     const rows = (result?.recommendations||[]).map(r=>`<li>${escapeHtml(r)}</li>`).join("");
     w.document.write(`<html><head><title>${escapeHtml(inputs.project_name)} · ESG Report</title>
@@ -431,6 +435,11 @@ export function EvaluatePage() {
                     <span className="dot"/>Download PDF
                   </button>
                 </div>
+                {pdfPreviewBlocked && (
+                  <p role="alert" style={{ fontSize: 13, color: "var(--muted)" }}>
+                    The browser blocked the PDF preview. Allow pop-ups and try again.
+                  </p>
+                )}
                 <p className="muted" aria-label="Calculation model">Model used for probability: {calculationModelText(result.model_identity)}. {CALCULATION_MODEL_NOTE}</p>
                 <div className="ev-bars">
                   <Bar kind="env" k="Environment" v={result.environment_score}/>

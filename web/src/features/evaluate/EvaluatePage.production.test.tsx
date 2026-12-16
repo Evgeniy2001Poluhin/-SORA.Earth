@@ -30,7 +30,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 import { EvaluatePage } from "./EvaluatePage";
 import { isMock } from "@/api/mock";
 import { renderWithQuery } from "@/test/utils";
-import { stubJson, stubStatus } from "@/test/http";
+import { callsOf, stubJson, stubStatus } from "@/test/http";
 import { SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE } from "./successProbabilityNote";
 
 const renderPage = () => renderWithQuery(<MemoryRouter><EvaluatePage /></MemoryRouter>);
@@ -141,6 +141,34 @@ describe("every field on the form is named by its visible caption", () => {
 describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("explains a blocked PDF preview and retries the same completed assessment", async () => {
+    const preview = { document: { write: vi.fn(), close: vi.fn() }, print: vi.fn(), opener: null };
+    const open = vi.spyOn(window, "open").mockReturnValueOnce(null)
+      .mockReturnValue(preview as unknown as Window);
+    const fetch = stubJson({
+      total_score: 75, environment_score: 70, social_score: 80, economic_score: 75,
+      success_probability: 60, risk_level: "Low", recommendations: [], region: "Europe",
+    });
+    renderPage();
+    await runEvaluation();
+    const download = await screen.findByRole("button", { name: "Download PDF" });
+    await userEvent.click(download);
+
+    const explanation = "The browser blocked the PDF preview. Allow pop-ups and try again.";
+    expect(await screen.findByText(explanation)).toHaveAttribute("role", "alert");
+    expect(download).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: /^Wind Farm$/ }));
+    await userEvent.click(download);
+
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(explanation)).not.toBeInTheDocument();
+    expect(preview.document.write).toHaveBeenCalledTimes(1);
+    const html = preview.document.write.mock.calls[0][0];
+    expect(html).toContain("<h1>Solar Farm</h1>");
+    expect(html).not.toContain("Offshore Wind");
+    expect(callsOf(fetch).filter(call => call.url === "/api/v1/evaluate")).toHaveLength(1);
   });
 
   it("escapes recorded project fields in the PDF, including the category before a draft edit", async () => {
