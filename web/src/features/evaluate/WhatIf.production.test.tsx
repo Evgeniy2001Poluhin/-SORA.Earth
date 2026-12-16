@@ -247,6 +247,30 @@ describe("WhatIf on the production path", () => {
     expect(requests[1].body).toEqual(requests[0].body);
   });
 
+  it("withholds a differing baseline until sensitivity matches the completed assessment", async () => {
+    let calls = 0;
+    const fetch = routeFetch([
+      ["POST", "/api/v1/what-if", () =>
+        jsonResponse({ ...SERVER_WHATIF, base: { total_score: ++calls === 1 ? 50 : 71.5 } })],
+    ]);
+    const { container } = renderWithQuery(
+      <WhatIf form={{ ...FORM, budget_usd: 250000 }} lastRun={{ ...FORM, total_score: 71.5 }} />,
+    );
+    const user = userEvent.setup();
+
+    expect(await screen.findByText("Sensitivity returned a different ESG baseline. Retry or calculate the project again.")).toHaveAttribute("role", "alert");
+    expect(container.querySelectorAll(".wi-row")).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Retry sensitivity" }));
+
+    expect(await screen.findByText("CO2 +20 t/yr")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const requests = callsOf(fetch).filter(call => call.url === "/api/v1/what-if");
+    expect(requests).toHaveLength(2);
+    expect(requests[0].body).toMatchObject({ budget: 150000 });
+    expect(requests[1].body).toEqual(requests[0].body);
+  });
+
   it("asks for the missing inputs before making a sensitivity request", () => {
     const fetchStub = stubJson({});
     renderWithQuery(<WhatIf form={{ ...FORM, country: "" }} lastRun={null} />);

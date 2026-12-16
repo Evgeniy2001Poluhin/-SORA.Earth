@@ -150,9 +150,13 @@ export function WhatIf({ form, lastRun }: Props) {
   };
 
   const sweepScoredCount = sweepData.filter(point => point.total !== null).length;
+  const baseScore = base?.total_score;
+  const sensitivityBase = wi.data?.base?.total_score;
+  const baselineMismatch = isNum(baseScore) && isNum(sensitivityBase) && baseScore !== sensitivityBase;
 
   const tornado = useMemo(()=>{
-    const v = wi.data?.variations; if(!v) return [];
+    const v = wi.data?.variations;
+    if (!v || baselineMismatch) return [];
     // The label states the change the server applied: its `new_value` against
     // the value this request sent (`wi.variables`). A label written in advance
     // ("+20%", "+1") described what the code was meant to do, and the server
@@ -179,7 +183,7 @@ export function WhatIf({ form, lastRun }: Props) {
     return answered
       .map(r => ({ ...r, delta: r.delta as number }))
       .sort((a,b)=>b.abs-a.abs);
-  },[wi.data, wi.variables]);
+  },[wi.data, wi.variables, baselineMismatch]);
 
   const maxAbs = Math.max(0.5, ...tornado.map(t=>t.abs));
   // The baseline dot is the base form's own score at the base form's own value.
@@ -187,7 +191,10 @@ export function WhatIf({ form, lastRun }: Props) {
   // `?? 50` drew one at 50 as if it were the score, and `?? param.min` placed
   // it at an x the form never had.
   const baseX = base?.[paramKey];
-  const baseScore = base?.total_score;
+  const sensitivityProblem = wi.isError ? "Sensitivity calculation failed."
+    : baselineMismatch ? "Sensitivity returned a different ESG baseline. Retry or calculate the project again."
+    : wi.isSuccess && tornado.length === 0 ? "No sensitivity results were returned."
+    : null;
 
   return (
     <div className="card-body">
@@ -202,11 +209,9 @@ export function WhatIf({ form, lastRun }: Props) {
       {tornadoRequest && (wi.isIdle || wi.isPending) && (
         <p className="muted" role="status">Calculating sensitivity…</p>
       )}
-      {tornadoRequest && (wi.isError || (wi.isSuccess && tornado.length === 0)) && (
+      {tornadoRequest && sensitivityProblem && (
         <>
-          <p className="muted" role="alert">
-            {wi.isError ? "Sensitivity calculation failed." : "No sensitivity results were returned."}
-          </p>
+          <p className="muted" role="alert">{sensitivityProblem}</p>
           <button type="button" className="ev-tab" onClick={() => requestTornado(tornadoRequest)}>Retry sensitivity</button>
         </>
       )}
