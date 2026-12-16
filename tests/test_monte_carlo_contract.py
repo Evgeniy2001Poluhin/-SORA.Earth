@@ -53,6 +53,7 @@ class _MlflowStub(types.ModuleType):
 sys.modules.setdefault("app.mlflow_tracking", _MlflowStub("app.mlflow_tracking"))
 
 evaluate_module = importlib.import_module("app.api.evaluate")
+real_simulate_once = evaluate_module._simulate_once
 
 OK_KEYS = {
     "status", "requested", "n", "failed", "mean", "stdev", "min", "max",
@@ -253,6 +254,31 @@ def test_out_of_range_input_is_clamped_rather_than_raising():
     assert fields["co2_reduction_tons_per_year"] == 1.0
     assert fields["social_impact_score"] == 10.0, "400 is capped at the scale's top"
     assert fields["project_duration_months"] == 1, "a negative duration is floored"
+
+
+def test_simulation_matches_assessment_scores_when_probability_models_are_unavailable(client, monkeypatch):
+    from app import main
+
+    def full_assessment(req, region, jitter):
+        project = evaluate_module.Project(**evaluate_module._clamped_sample(req, jitter))
+        return main.calculate_esg(project, region)["total_score"]
+
+    monkeypatch.setattr(evaluate_module, "_simulate_once", full_assessment)
+    expected = post(client, n=50, project_duration_months=37)
+    assert expected.status_code == 200 and expected.json()["n"] == 50
+
+    class UnavailableModel:
+        def predict_proba(self, features):
+            raise RuntimeError("probability model unavailable")
+
+    monkeypatch.setattr(main, "rf_model", UnavailableModel())
+    monkeypatch.setattr(main, "ensemble_model_v2", UnavailableModel())
+    monkeypatch.setattr(evaluate_module, "_simulate_once", real_simulate_once)
+
+    result = post(client, n=50, project_duration_months=37)
+
+    assert result.status_code == 200, result.text
+    assert result.json() == expected.json()
 
 
 def test_valid_project_at_input_ceilings_completes_every_sample(client, monkeypatch):

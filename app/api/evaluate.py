@@ -979,9 +979,9 @@ def _simulate_once(req: "_MCRequest", region_name: str, jitter) -> float:
     this, every test of this endpoint paid that import -- a targeted run of
     eight cases took four minutes and told us nothing about the contract.
     """
-    from app.main import Project as _P, calculate_esg
+    from app.main import calculate_esg_score
 
-    return calculate_esg(_P(**_clamped_sample(req, jitter)), region_name)["total_score"]
+    return calculate_esg_score(Project(**_clamped_sample(req, jitter)), region_name)
 
 
 @router.post(
@@ -1043,7 +1043,7 @@ async def evaluate_monte_carlo(req: _MCRequest,
                 },
                 tags={
                     "event_id": event_id, "region": rname, "outcome": "no_successful_runs",
-                    "model_version": _model_version(), "partial_sample": "true",
+                    "scoring_method": "project_formula", "partial_sample": "true",
                 },
             )
         return JSONResponse(
@@ -1099,7 +1099,7 @@ async def evaluate_monte_carlo(req: _MCRequest,
             tags={
                 "event_id": event_id,
                 "region": rname,
-                "model_version": _model_version(),
+                "scoring_method": "project_formula",
                 "partial_sample": "true" if _failed else "false",
             },
         )

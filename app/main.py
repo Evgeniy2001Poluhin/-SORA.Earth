@@ -711,15 +711,8 @@ def _esg_components(budget, co2_reduction, social_impact, cb, rf):
     return (score_env, score_soc, score_eco)
 
 
-def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
-                  calculation_context_out=None, *, model_snapshot: Champion | None = None):
-    """ESG score and the champion's success probability.
-
-    `provenance_out`, when a list, receives the identity of the model that
-    computed `success_probability`, taken together with the model itself before
-    the prediction -- not re-read afterwards, when a reload may have replaced it.
-    Scenario comparisons can pass one model_snapshot for all their probabilities.
-    """
+def _project_scores(project, region_name: str, calculation_context_out=None):
+    """Apply the shared ESG formula and optionally record its calculation context."""
     rf = dict(REGIONAL_FACTORS.get(region_name, REGIONAL_FACTORS["Europe"]))
     try:
         from app.country_benchmarks import BENCHMARKS, GLOBAL_AVG, RETRIEVED, SOURCES
@@ -784,7 +777,27 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
     )
 
     total = round((score_env * 0.4 + score_soc * 0.3 + score_eco * 0.3) * duration_factor * 100, 2)
-    total = min(total, 100.0)
+    return min(total, 100.0), (score_env, score_soc, score_eco), cb, rf
+
+
+def calculate_esg_score(project, region_name: str = "Europe") -> float:
+    """Return the formula score without computing probabilities or recommendations."""
+    total, _, _, _ = _project_scores(project, region_name)
+    return total
+
+
+def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
+                  calculation_context_out=None, *, model_snapshot: Champion | None = None):
+    """ESG score and the champion's success probability.
+
+    `provenance_out`, when a list, receives the identity of the model that
+    computed `success_probability`, taken together with the model itself before
+    the prediction -- not re-read afterwards, when a reload may have replaced it.
+    Scenario comparisons can pass one model_snapshot for all their probabilities.
+    """
+    total, (score_env, score_soc, score_eco), cb, rf = _project_scores(
+        project, region_name, calculation_context_out
+    )
     if model_snapshot is None:
         model, current = rf_model, champion
     else:
