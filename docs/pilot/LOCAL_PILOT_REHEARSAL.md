@@ -34,9 +34,12 @@ bash e2e/ownership/run-local.sh
 
 This creates a NEW private temporary cluster/database, runs Alembic and the
 existing development-account bootstrap, builds the real production SPA and
-runs all eight browser tests with retries0. PostgreSQL has no TCP listener;
+runs the ownership browser suite with retries disabled. PostgreSQL has no TCP listener;
 its Unix socket sits in the private run directory. HTTP binds127.0.0.1 only,
 and readiness confirms the listener belongs to this run's backend PID.
+When adding browser checks that need more sign-ins, use a fresh synthetic
+instance if the shared login quota is already consumed by the standard suite.
+A 429 at sign-in leaves that scenario unverified.
 Port8000, invalid values and occupied backend ports are refused.
 
 The runtime path is printed. Logs, PostgreSQL version and ownership.json are

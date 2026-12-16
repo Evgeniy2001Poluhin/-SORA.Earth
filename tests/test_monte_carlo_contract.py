@@ -44,8 +44,10 @@ class _MlflowStub(types.ModuleType):
     from the stub the other had already installed.
     """
 
-    def __getattr__(self, _name):
-        return lambda *a, **k: None
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return lambda *args, **kwargs: None
 
 
 sys.modules.setdefault("app.mlflow_tracking", _MlflowStub("app.mlflow_tracking"))
