@@ -853,10 +853,11 @@ def generate_pdf_report(project: Project):
 
 
 @router.post("/evaluate/ranking")
-async def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depends(optional_auth)):
+def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depends(optional_auth)):
+    """Score countries in FastAPI's worker pool, with one serving model per request."""
     import uuid
 
-    from app.main import calculate_esg, COUNTRIES
+    from app.main import COUNTRIES, calculate_esg, champion, model_identity
 
     started = time.perf_counter()
     event_id = uuid.uuid4().hex[:12]
@@ -867,7 +868,7 @@ async def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depend
         except Exception:
             mod = project.copy(update={"region": country})
         try:
-            r = calculate_esg(mod, cdata.get("region", "Europe"))
+            r = calculate_esg(mod, cdata.get("region", "Europe"), model_snapshot=champion)
             out.append({
                 "country": country,
                 "region": cdata.get("region"),
@@ -900,7 +901,7 @@ async def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depend
             },
             tags={
                 "event_id": event_id,
-                "model_version": _model_version(),
+                "model_version": model_identity(champion.model, champion),
                 "partial_sample": "true" if len(scored) != len(out) else "false",
             },
         )
@@ -918,23 +919,6 @@ class _MCRequest(_BM_MC):
     project_duration_months: int
     n: int = 500
     noise: float = 0.15
-
-def _model_version() -> str:
-    """The serving model's identity, or `None` when it declares none.
-
-    A seam, like `_region_name`: it hides an `app.main` import that would
-    otherwise happen inside the request. `retrained_at` is what
-    `app/model_loader.py` already treats as the version -- nothing new is
-    invented here, and a model that carries no such field yields `None` rather
-    than a placeholder, because "unknown" written as a string reads like a
-    version somebody chose.
-    """
-    try:
-        from app.main import model_meta
-        return (model_meta or {}).get("retrained_at")
-    except Exception:
-        return None
-
 
 def _region_name(region: str) -> str:
     """The continent a country belongs to, or Europe.
