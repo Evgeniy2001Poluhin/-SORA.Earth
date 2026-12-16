@@ -163,7 +163,7 @@ export function EvaluatePage() {
   // to stop calling it with nothing, not to make nothing look printable.
   const rawResult: EvaluateResponse|undefined = run?.result;
   const result: EvaluateResponse|undefined =
-    rawResult && rawResult.total_score != null ? rawResult : undefined;
+    rawResult && Number.isFinite(rawResult.total_score) ? rawResult : undefined;
   useEffect(() => {
     if (activeTab === "ranking" && run && result && rankingStatus === "idle") {
       requestRanking(run.inputs);
@@ -185,7 +185,15 @@ export function EvaluatePage() {
   const probabilityNote = isFormulaEstimate ? FORMULA_PROBABILITY_NOTE : SUCCESS_PROBABILITY_NOTE;
   const explanationMatch = compareModelPrediction(result, explain);
   const score = useCountUp(result?.total_score ?? 0);
-  const prob  = useCountUp(result?.success_probability ?? 0);
+  const probability = result && Number.isFinite(result.success_probability) ? result.success_probability : undefined;
+  const prob = useCountUp(probability ?? 0);
+  const probabilityUnavailable = "Success probability was not returned.";
+  const risk = result?.risk_level;
+  const riskClass = typeof risk === "string" && Object.hasOwn(riskTone, risk) ? riskTone[risk] : "";
+  const riskLabel = riskClass ? risk + " risk" : "Risk not returned";
+  const recommendations = Array.isArray(result?.recommendations)
+    ? result.recommendations.filter(item => typeof item === "string")
+    : [];
   // The hero's Models and Status are the service's own answer, not constants.
   // While the call is pending, or after the latest attempt fails, there is no
   // answer, so both read "unknown" rather than a healthy default (#236). The
@@ -263,7 +271,9 @@ export function EvaluatePage() {
     setPdfPreviewBlocked(!w);
     if (!w) return;
     w.opener = null;
-    const rows = (result?.recommendations||[]).map(r=>`<li>${escapeHtml(r)}</li>`).join("");
+    const rows = recommendations.map(r=>`<li>${escapeHtml(r)}</li>`).join("");
+    const printedProbability = probability === undefined ? probabilityUnavailable
+      : `${probability.toFixed(1)}% success probability (unvalidated ${isFormulaEstimate ? "formula" : "model"} estimate)`;
     w.document.write(`<html><head><title>${escapeHtml(inputs.project_name)} · ESG Report</title>
       <style>body{font:14px/1.5 -apple-system,sans-serif;padding:40px;color:#111}
       h1{font-size:28px;margin:0 0 6px}.muted{color:#666;font-size:12px;letter-spacing:.18em;text-transform:uppercase}
@@ -273,9 +283,9 @@ export function EvaluatePage() {
       </style></head><body>
       <div class="muted">SORA.Earth · ESG Evaluation Report</div>
       <h1>${escapeHtml(inputs.project_name)}</h1>
-      <span class="badge">${escapeHtml(result?.risk_level)} risk</span>
+      <span class="badge">${escapeHtml(riskLabel)}</span>
       <div class="score">${escapeHtml(result?.total_score?.toFixed(1))}</div>
-      <div class="muted">/ 100 · ESG Score · ${escapeHtml(result?.success_probability?.toFixed(1))}% success probability (unvalidated ${isFormulaEstimate ? "formula" : "model"} estimate)</div>
+      <div class="muted">/ 100 · ESG Score · ${escapeHtml(printedProbability)}</div>
       <table>
         <tr><td class="k">Country</td><td>${escapeHtml(inputs.country)}</td></tr>
         ${inputs.category ? `<tr><td class="k">Category</td><td>${escapeHtml(inputs.category)}</td></tr>` : ""}
@@ -283,9 +293,9 @@ export function EvaluatePage() {
         <tr><td class="k">CO₂ Reduction</td><td>${escapeHtml(inputs.co2_reduction_tons_per_year)} t/yr</td></tr>
         <tr><td class="k">Social Impact</td><td>${escapeHtml(inputs.social_impact_score)} / 10</td></tr>
         <tr><td class="k">Duration</td><td>${escapeHtml(inputs.project_duration_months)} months</td></tr>
-        <tr><td class="k">Environment</td><td>${escapeHtml(result?.environment_score?.toFixed(1))}</td></tr>
-        <tr><td class="k">Social</td><td>${escapeHtml(result?.social_score?.toFixed(1))}</td></tr>
-        <tr><td class="k">Economic</td><td>${escapeHtml(result?.economic_score?.toFixed(1))}</td></tr>
+        <tr><td class="k">Environment</td><td>${escapeHtml(shown(result?.environment_score))}</td></tr>
+        <tr><td class="k">Social</td><td>${escapeHtml(shown(result?.social_score))}</td></tr>
+        <tr><td class="k">Economic</td><td>${escapeHtml(shown(result?.economic_score))}</td></tr>
       </table>
       <h3>Recommendations</h3><ul>${rows}</ul>
       <div class="muted" style="margin-top:40px;font-size:10px">Generated ${escapeHtml(new Date().toISOString())} · ${isFormulaEstimate ? "Formula score + formula-based estimate" : "Formula score + experimental ML estimate"} · Model used for probability: ${escapeHtml(calculationModelText(result?.model_identity))}. ${escapeHtml(CALCULATION_MODEL_NOTE)}</div>
@@ -426,20 +436,20 @@ export function EvaluatePage() {
                   <span>{run?.inputs.project_duration_months} MO</span><span className="sep">·</span>
                   <span>{fmtMoney(run?.inputs.budget_usd ?? 0)}</span>
                 </div>
-                <span className={"ev-badge "+riskTone[result.risk_level]}>{result.risk_level} risk</span>
+                <span className={"ev-badge "+riskClass}>{riskLabel}</span>
               </div>
               <div className="card-body">
                 <h2 className="display" style={{fontSize:24,margin:"0 0 4px"}}>{run?.inputs.project_name}</h2>
-                <p style={{color:"var(--muted)",fontSize:13,marginBottom:22}}>Weighted index across environment, social and economic axes · region {result.region}</p>
+                <p style={{color:"var(--muted)",fontSize:13,marginBottom:22}}>Weighted index across environment, social and economic axes{typeof result.region === "string" && result.region && ` · region ${result.region}`}</p>
                 <div className="ev-score-row">
                   <div>
                     <div className="ev-score tabular">{fmtNum(score,1)}</div>
                     <div className="ev-score-sub">/ 100 · ESG SCORE</div>
                   </div>
-                  <div className="ev-prob" title={probabilityNote}>
-                    <div className="big tabular">{fmtNum(prob,1)}%</div>
+                  <div className="ev-prob" title={probability === undefined ? probabilityUnavailable : probabilityNote}>
+                    <div className="big tabular">{probability === undefined ? "—" : fmtNum(prob,1) + "%"}</div>
                     <div className="lbl">{probabilityLabel}</div>
-                    <div className="ev-prob-note muted">{probabilityNote}</div>
+                    <div className="ev-prob-note muted">{probability === undefined ? probabilityUnavailable : probabilityNote}</div>
                   </div>
                   <button className="ev-pdf" onClick={downloadPDF} disabled={!result}>
                     <span className="dot"/>Download PDF
@@ -456,10 +466,10 @@ export function EvaluatePage() {
                   <Bar kind="soc" k="Social"      v={result.social_score}/>
                   <Bar kind="eco" k="Economic"    v={result.economic_score}/>
                 </div>
-                {result.recommendations?.length>0 && (
+                {recommendations.length > 0 && (
                   <div className="ev-recs">
                     <div className="eyebrow" style={{marginBottom:10}}>Recommendations</div>
-                    <ul>{result.recommendations.map((r,i)=><li key={i}>{r}</li>)}</ul>
+                    <ul>{recommendations.map((r,i)=><li key={i}>{r}</li>)}</ul>
                   </div>
                 )}
               </div>
@@ -697,11 +707,13 @@ function Field({label,id,children}:{label:string;id:string;children:React.ReactN
   return <div className="ev-field"><label htmlFor={id} id={`${id}-label`}>{label}</label>{children}</div>;
 }
 function Bar({kind,k,v}:{kind:"env"|"soc"|"eco";k:string;v:number}) {
-  const w = clamp(v);
+  const available = Number.isFinite(v);
   return (
     <div className={"ev-bar "+kind}>
-      <div className="top"><span className="k">{k}</span><span className="v tabular">{fmtNum(v,1)}</span></div>
-      <div className="track"><motion.span className="fill" initial={{width:0}} animate={{width:`${w}%`}} transition={{duration:.9,ease:[.16,1,.3,1]}}/></div>
+      <div className="top"><span className="k">{k}</span><span className="v tabular">{available ? fmtNum(v,1) : "—"}</span></div>
+      <div className="track">
+        {available && <motion.span className="fill" initial={{width:0}} animate={{width:`${clamp(v)}%`}} transition={{duration:.9,ease:[.16,1,.3,1]}}/>}
+      </div>
     </div>
   );
 }

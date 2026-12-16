@@ -83,6 +83,21 @@ describe("EvaluatePage when the API answers with nothing", () => {
     expect(screen.getByText(/No evaluation yet/i)).toBeInTheDocument();
   });
 
+  it("keeps a partial scored assessment and distinguishes a zero from an unavailable value", async () => {
+    stubJson({ total_score: 61.5, environment_score: 0, economic_score: null, region: "Europe" });
+
+    const { container } = renderPage();
+    await runEvaluation();
+
+    expect(await screen.findByText("Success probability was not returned.")).toBeVisible();
+    expect(container.querySelector(".ev-prob .big")).toHaveTextContent("—");
+    expect(container.querySelector(".ev-bar.env .v")).toHaveTextContent(/^0$/);
+    expect(container.querySelector(".ev-bar.soc .v")).toHaveTextContent("—");
+    expect(container.querySelector(".ev-bar.eco .v")).toHaveTextContent("—");
+    expect(screen.getByText("Risk not returned")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Download PDF" })).toBeEnabled();
+  });
+
   it("renders the score when the server actually sends one", async () => {
     // The other half: the guard must not suppress a real answer. 61.5 is
     // unlike anything the canned payload produces.
@@ -452,7 +467,7 @@ const SCORED = {
 async function printedReportWith(
   health: () => Response,
   afterFirstAnswer?: (queryClient: QueryClient) => Promise<void>,
-  scored: typeof SCORED & { model_identity?: string } = SCORED,
+  scored: Partial<typeof SCORED> & { model_identity?: string } = SCORED,
 ): Promise<string> {
   const mockWindow = {
     document: { write: vi.fn(), close: vi.fn() },
@@ -489,6 +504,22 @@ describe("the formula-based probability", () => {
     expect(html).toContain("66.5% success probability (unvalidated formula estimate)");
     expect(html).not.toContain("experimental ML estimate");
     expect(html).toContain("Not used (formula-based probability)");
+  });
+});
+
+describe("a print preview when some assessment fields are unavailable", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("prints the genuine score and zero component without inventing a probability", async () => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined,
+      { total_score: 61.5, environment_score: 0, risk_level: "Medium" },
+    );
+    expect(html).toContain('<div class="score">61.5</div>');
+    expect(html).toContain('<td class="k">Environment</td><td>0.0</td>');
+    expect(html).toContain('<td class="k">Social</td><td>—</td>');
+    expect(html).toContain("Success probability was not returned.");
+    expect(html).not.toContain("% success probability");
   });
 });
 
