@@ -945,7 +945,7 @@ class UncertaintyDetail(BaseModel):
 
 
 class UncertaintyOk(BaseModel):
-    """The one shape this endpoint has ever returned.
+    """The serving forest and its vote distribution for one project.
 
     `confidence` and `reliability` are the same computed value under two
     names -- the handler sets both from one variable -- and both are declared
@@ -953,6 +953,7 @@ class UncertaintyOk(BaseModel):
     a relationship the handler does not guarantee against a future edit.
     """
 
+    model_identity: str
     probability: float
     prediction: UncertaintyPrediction
     tree_distribution: UncertaintyTreeDistribution

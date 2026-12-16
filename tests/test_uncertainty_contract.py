@@ -33,6 +33,7 @@ def payload():
 
 def test_top_level_keys(payload):
     assert set(payload) == {
+        "model_identity",
         "probability",
         "prediction",
         "tree_distribution",
@@ -40,6 +41,36 @@ def test_top_level_keys(payload):
         "uncertainty",
         "reliability",
     }
+
+
+def test_votes_keep_the_forest_and_scaler_captured_before_reload(monkeypatch, payload):
+    from app import main
+
+    assessment = client.post("/api/v1/evaluate", json=PROJECT)
+    assert assessment.status_code == 200, assessment.text
+    assessed = assessment.json()
+    assert assessed["model_identity"] != "unknown"
+    captured = main.champion
+    original = main.make_features
+    scalers = []
+
+    def change_model_after_features(*args, **kwargs):
+        scalers.append(kwargs.get("feature_scaler"))
+        features = original(*args, **kwargs)
+        # Simulate the globals changing after the request has captured the forest.
+        monkeypatch.setattr(main, "rf_model", object())
+        monkeypatch.setattr(main, "scaler", object())
+        monkeypatch.setattr(main, "champion", None)
+        return features
+
+    monkeypatch.setattr(main, "make_features", change_model_after_features)
+    response = client.post("/api/v1/predict/uncertainty", json=PROJECT)
+    assert response.status_code == 200, response.text
+    assert scalers == [captured.scaler]
+    votes = response.json()
+    assert votes["model_identity"] == assessed["model_identity"]
+    assert votes["probability"] == assessed["success_probability"]
+    assert votes["tree_distribution"] == payload["tree_distribution"]
 
 
 def test_prediction_block(payload):

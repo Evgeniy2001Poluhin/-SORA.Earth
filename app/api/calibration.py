@@ -160,10 +160,8 @@ def reliability_diagram():
 def predict_with_uncertainty(project: dict):
     """RF tree-variance uncertainty for one prediction.
 
-    Contract declared under docs/API_CONTRACT_ROADMAP.md §4, P1 -- see
-    app/schemas.py:UncertaintyOk for why the shape below is what it is. No
-    behaviour here changed; this docstring and the `response_model` above are
-    the entire diff to this function.
+    Capture one loaded model and its scaler for the prediction, tree votes
+    and reported identity.
     """
     # Validate social_impact is on API scale (0-10) and convert string to float
     si = _validate_social_impact_api_scale(project)
@@ -187,11 +185,14 @@ def predict_with_uncertainty(project: dict):
         raise RequestValidationError(
             exc.errors(include_input=False, include_url=False, include_context=False)) from None
 
-    feats = m.make_features(legacy)
-    base_proba = float(m.rf_model.predict_proba(feats)[0][1])
+    current = m.champion
+    model = current.model
+    feats = m.make_features(legacy, feature_scaler=current.scaler)
+    base_proba = float(model.predict_proba(feats)[0][1])
 
-    tree_preds = np.array([t.predict_proba(feats.values if hasattr(feats, "values") else feats)[0][1]
-                           for t in m.rf_model.estimators_])
+    values = feats.values if hasattr(feats, "values") else feats
+    tree_preds = np.array([tree.predict_proba(values)[0][1] for tree in model.estimators_])
+    n_trees = len(tree_preds)
 
     median = float(np.median(tree_preds))
     lo = float(np.percentile(tree_preds, 5))
@@ -201,6 +202,7 @@ def predict_with_uncertainty(project: dict):
     votes_for = int(np.sum(tree_preds >= 0.5))
 
     return {
+        "model_identity": m.model_identity(model, current),
         "probability": round(base_proba * 100, 2),
         "prediction": {
             "mean": float(np.mean(tree_preds)),
@@ -210,7 +212,7 @@ def predict_with_uncertainty(project: dict):
         },
         "tree_distribution": {
             "std": std,
-            "n_trees": int(len(m.rf_model.estimators_)),
+            "n_trees": n_trees,
             "min": float(np.min(tree_preds)),
             "max": float(np.max(tree_preds)),
             "p5": lo,
@@ -223,7 +225,7 @@ def predict_with_uncertainty(project: dict):
             "mean": round(float(np.mean(tree_preds)) * 100, 2),
             "std": round(std * 100, 2),
             "ci_90": [round(lo * 100, 2), round(hi * 100, 2)],
-            "n_trees": len(m.rf_model.estimators_),
+            "n_trees": n_trees,
         },
         "reliability": confidence,
     }

@@ -1,4 +1,4 @@
-import { calculationModelText, CALCULATION_MODEL_NOTE } from "./calculationModel";
+import { calculationModelText, compareModelPrediction, CALCULATION_MODEL_NOTE } from "./calculationModel";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { reportApi } from "../../api/endpoints/report";
 import Combobox from "../../components/Combobox";
@@ -168,14 +168,8 @@ export function EvaluatePage() {
       Number.isFinite(f.value) && Number.isFinite(f.shap_value) &&
       (f.direction === "positive" || f.direction === "negative"))
     ? rawExplain : undefined;
-  const evaluationModel = result?.model_identity;
-  const explanationModel = explain?.model_identity;
-  const isFormulaEstimate = evaluationModel === "formula:macro";
-  const canCompareModels = [evaluationModel, explanationModel].every(
-    identity => typeof identity === "string" && identity.trim() !== "" && identity !== "unknown"
-  );
-  const modelMismatch = canCompareModels && evaluationModel !== explanationModel;
-  const predictionMismatch = explain && result && explain.probability !== result.success_probability;
+  const isFormulaEstimate = result?.model_identity === "formula:macro";
+  const explanationMatch = compareModelPrediction(result, explain);
   const score = useCountUp(result?.total_score ?? 0);
   const prob  = useCountUp(result?.success_probability ?? 0);
   // The hero's Models and Status are the service's own answer, not constants.
@@ -401,7 +395,7 @@ export function EvaluatePage() {
               ) : activeTab === "whatif" ? (
                 <>
                   <WhatIf key={run.revision} form={run.inputs} lastRun={{ ...run.inputs, total_score: result.total_score }}/>
-                  <UncertaintyCard payload={run.inputs}/>
+                  <UncertaintyCard payload={run.inputs} evaluation={result} revision={run.revision}/>
                 </>
               ) : activeTab === "ranking" ? (
                 <CountryRanking
@@ -469,14 +463,14 @@ export function EvaluatePage() {
                   <p className="muted">SHAP is unavailable for formula-based probability.</p>
                 ) : explainMut.isPending || explainMut.isIdle ? (
                   <p className="muted" role="status">Loading SHAP explanation…</p>
-                ) : modelMismatch || predictionMismatch ? (
+                ) : explanationMatch === "model_mismatch" || explanationMatch === "prediction_mismatch" ? (
                   <p className="muted" role="alert">
-                    {modelMismatch ? "SHAP used a different model from this evaluation." : "The SHAP prediction differs from this evaluation."} Run a new evaluation to see its explanation.
+                    {explanationMatch === "model_mismatch" ? "SHAP used a different model from this evaluation." : "The SHAP prediction differs from this evaluation."} Run a new evaluation to see its explanation.
                   </p>
                 ) : explain ? (
                   <>
-                    <p className="muted">{canCompareModels
-                      ? "Model used for this explanation: " + calculationModelText(explanationModel)
+                    <p className="muted">{explanationMatch === "match"
+                      ? "Model used for this explanation: " + calculationModelText(explain.model_identity)
                       : "Model match to this evaluation could not be verified."}</p>
                     <ShapWaterfall data={explain}/>
                   </>

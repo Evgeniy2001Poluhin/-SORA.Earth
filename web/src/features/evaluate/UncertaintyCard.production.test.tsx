@@ -136,6 +136,56 @@ describe("UncertaintyCard on the production path", () => {
     expect(requests[1].body).toEqual(requests[0].body);
   });
 
+  it.each([
+    { identity: "active:other", probability: 60, message: "Tree vote used a different model from this evaluation." },
+    { identity: "seed:assessment", probability: 78, message: "The forest probability differs from this evaluation." },
+  ])("holds back the votes when the model or the forest probability differs", async ({ identity, probability, message }) => {
+    stubJson({ ...SERVER_UNCERTAINTY, model_identity: identity, probability });
+    renderWithQuery(
+      <UncertaintyCard payload={PAYLOAD} evaluation={{ model_identity: "seed:assessment", success_probability: 60 }} />,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.queryByText("Mean probability across trees")).not.toBeInTheDocument();
+  });
+
+  it("shows a verified model and keeps the tree mean separate from the compared prediction", async () => {
+    const identity = "seed:assessment";
+    stubJson({ ...SERVER_UNCERTAINTY, model_identity: identity, prediction: { ...SERVER_UNCERTAINTY.prediction, mean: 0.62 } });
+    renderWithQuery(
+      <UncertaintyCard payload={PAYLOAD} evaluation={{ model_identity: identity, success_probability: 60 }} />,
+    );
+
+    expect(await screen.findByText("Model used for this tree vote: Bundled seed model: seed:assessment")).toBeInTheDocument();
+    expect(screen.getByText("62.0%")).toBeInTheDocument();
+  });
+
+  it("requests fresh votes for an identical input after a new evaluation", async () => {
+    const identity = "seed:assessment";
+    let attempts = 0;
+    const fetchStub = routeFetch([
+      ["POST", "/api/v1/predict/uncertainty", () => jsonResponse({
+        ...SERVER_UNCERTAINTY, model_identity: ++attempts === 1 ? "active:other" : identity,
+      })],
+    ]);
+    const evaluation = { model_identity: identity, success_probability: 60 };
+    const { rerender } = renderWithQuery(<UncertaintyCard payload={PAYLOAD} evaluation={evaluation} revision={1} />);
+    await waitFor(() => expect(callsOf(fetchStub)).toHaveLength(1));
+
+    rerender(<UncertaintyCard payload={PAYLOAD} evaluation={evaluation} revision={2} />);
+    await waitFor(() => expect(callsOf(fetchStub)).toHaveLength(2));
+    expect(callsOf(fetchStub)[1].body).toEqual(callsOf(fetchStub)[0].body);
+  });
+
+  it("does not request tree votes for a formula-based estimate", () => {
+    const fetchStub = stubJson(SERVER_UNCERTAINTY);
+    renderWithQuery(
+      <UncertaintyCard payload={PAYLOAD} evaluation={{ model_identity: "formula:macro", success_probability: 60 }} />,
+    );
+    expect(screen.getByText("Tree vote is unavailable for formula-based probability.")).toBeInTheDocument();
+    expect(callsOf(fetchStub)).toHaveLength(0);
+  });
+
   it("does not render the old UI elements (5-95%, median, bar)", async () => {
     stubJson(SERVER_UNCERTAINTY);
 

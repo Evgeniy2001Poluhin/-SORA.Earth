@@ -130,6 +130,7 @@ export interface DiscrepancyResponse {
 }
 
 export interface UncertaintyResponse {
+  model_identity?: string | null;
   probability: number;
   prediction: { mean: number; median: number; lower_90: number; upper_90: number };
   tree_distribution: { std: number; n_trees: number; min: number; max: number; p5: number; p95: number; votes_for: number };
