@@ -39,6 +39,32 @@ describe("linked variants",()=>{
   expect(posts[0].body).toMatchObject({category:"Wind Energy",country:"Germany",budget_usd:250000});
   expect(posts[0].body).not.toHaveProperty("variant_of");
  });
+ it("loads the fictional solar example without sending or linking an evaluation", async () => {
+  const stub = serve();
+  render();
+  await link();
+
+  await userEvent.click(screen.getByRole("button", { name: "Pilot solar example" }));
+  expect(screen.queryByRole("region", { name: "Variant source" })).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Project name")).toHaveValue("Пилот — солнечная станция");
+  expect(screen.getByLabelText("Budget (USD)")).toHaveValue(100000);
+  expect(callsOf(stub).filter(call => call.method === "POST")).toHaveLength(0);
+
+  await userEvent.click(screen.getByRole("button", { name: "Calculate and save" }));
+  await screen.findByText(/Saved as evaluation #8/);
+  const saves = callsOf(stub).filter(call => call.method === "POST" && call.url.includes("save=true"));
+  expect(saves).toHaveLength(1);
+  expect(saves[0].url).toBe("/api/v1/evaluate?save=true");
+  expect(saves[0].body).toMatchObject({
+    project_name: "Пилот — солнечная станция",
+    country: "Germany",
+    category: "Solar Energy",
+    budget_usd: 100000,
+    co2_reduction_tons_per_year: 150,
+    social_impact_score: 7,
+    project_duration_months: 24,
+  });
+ });
  it("saves from the keyboard after selecting an original",async()=>{
   const stub=serve();render();await link();const button=screen.getByRole("button",{name:"Calculate and save"});button.focus();
   await userEvent.keyboard("{Enter}");await screen.findByText(/Saved as evaluation #8/);

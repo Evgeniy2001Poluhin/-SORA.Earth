@@ -33,6 +33,19 @@ const PRESETS: { id:string; label:string; body:EvaluateRequest }[] = [
   { id:"water",  label:"Water Treatment",  body:{ project_name:"Urban Water Grid",     country:"Spain",   budget_usd:120000, co2_reduction_tons_per_year:180, social_impact_score:9, project_duration_months:20 } },
   { id:"ev",     label:"EV Infrastructure",body:{ project_name:"Fast-Charge Network",  country:"France",  budget_usd:450000, co2_reduction_tons_per_year:780, social_impact_score:7, project_duration_months:28 } },
   { id:"waste",  label:"Waste Recycling",  body:{ project_name:"Circular Materials",   country:"Italy",   budget_usd:95000,  co2_reduction_tons_per_year:240, social_impact_score:8, project_duration_months:16 } },
+  {
+    id: "pilot-solar",
+    label: "Pilot solar example",
+    body: {
+      project_name: "Пилот — солнечная станция",
+      country: "Germany",
+      category: "Solar Energy",
+      budget_usd: 100000,
+      co2_reduction_tons_per_year: 150,
+      social_impact_score: 7,
+      project_duration_months: 24,
+    },
+  },
 ];
 const riskTone: Record<RiskLevel,string> = { Low:"low", Medium:"med", High:"high" };
 
