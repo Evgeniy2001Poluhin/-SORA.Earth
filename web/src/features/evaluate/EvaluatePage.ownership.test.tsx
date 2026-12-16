@@ -155,14 +155,14 @@ describe("country ranking failures", () => {
     await user.click(screen.getByRole("button", { name: "Wind Farm" }));
     await user.click(screen.getByRole("button", { name: "Country Ranking" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Country ranking is unavailable.");
+    expect(await screen.findByText("Country ranking is unavailable.")).toHaveAttribute("role", "alert");
     await user.click(screen.getByRole("button", { name: "Retry country ranking" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("No country scores were returned.");
+    expect(await screen.findByText("No country scores were returned. 0 of 2 countries scored.")).toHaveAttribute("role", "alert");
     expect(screen.queryByRole("button", { name: /France/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Retry country ranking" }));
     expect(await screen.findByRole("button", { name: /Sweden/ })).toHaveTextContent("0.0");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^No country scores were returned\./)).not.toBeInTheDocument();
 
     const calls = callsOf(stub);
     const rankings = calls.filter(call => call.url === rankingUrl);
@@ -170,6 +170,52 @@ describe("country ranking failures", () => {
     expect(rankings[0].body).toMatchObject({ project_name: "Solar Farm", budget_usd: 150000, country: "Sweden" });
     expect(rankings[1].body).toEqual(rankings[0].body);
     expect(rankings[2].body).toEqual(rankings[0].body);
+    expect(calls.filter(call => call.url === CALC_URL)).toHaveLength(1);
+    expect(saves(stub)).toHaveLength(0);
+  });
+});
+
+describe("SHAP explanation failures", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("keeps the result and retries its explanation after a failure or a malformed answer", async () => {
+    const explainUrl = "/api/v1/predict/explain";
+    const response = {
+      probability: 60, base_value: 0.6,
+      explanation: [{ feature: "budget", value: 0, shap_value: 0, direction: "negative" }],
+    };
+    let attempts = 0;
+    const stub = serve(() => jsonResponse({}), [
+      ["POST", explainUrl, () => {
+        attempts += 1;
+        if (attempts === 1) return jsonResponse({}, 503);
+        if (attempts === 2) return jsonResponse({ ...response, explanation: [null] });
+        return jsonResponse(response);
+      }],
+    ]);
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Category"));
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+    await screen.findByText("Medium risk");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("SHAP explanation is unavailable.");
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    await user.click(screen.getByRole("button", { name: "Retry SHAP explanation" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("No usable SHAP contributions were returned.");
+    expect(screen.getByText("Medium risk")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry SHAP explanation" }));
+    expect(await screen.findByText("f(x) = 60.0%")).toBeInTheDocument();
+    expect(screen.getByText("0.0 pp")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    const calls = callsOf(stub);
+    const explanations = calls.filter(call => call.url === explainUrl);
+    expect(explanations).toHaveLength(3);
+    expect(explanations[0].body).toMatchObject({ project_name: "Solar Farm", budget_usd: 150000, category: null });
+    expect(explanations[1].body).toEqual(explanations[0].body);
+    expect(explanations[2].body).toEqual(explanations[0].body);
     expect(calls.filter(call => call.url === CALC_URL)).toHaveLength(1);
     expect(saves(stub)).toHaveLength(0);
   });

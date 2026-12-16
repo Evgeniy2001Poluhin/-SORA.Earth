@@ -13,10 +13,10 @@ router = APIRouter(tags=["explainability"])
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 def _to_legacy(p):
+    # The RandomForest feature builder needs only the numeric inputs.
     return LegacyProjectInput(
         budget=p.budget, co2_reduction=p.co2_reduction,
         social_impact=p.social_impact, duration_months=p.duration_months,
-        category=getattr(p, "category", "Solar Energy"),
     )
 
 @router.post("/predict/explain")

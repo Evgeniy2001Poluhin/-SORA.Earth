@@ -157,14 +157,17 @@ export function EvaluatePage() {
   const rawResult: EvaluateResponse|undefined = run?.result;
   const result: EvaluateResponse|undefined =
     rawResult && rawResult.total_score != null ? rawResult : undefined;
-  // Same rule as `result` above, and the same measured crash: `{}` is
-  // truthy, so `{explain && <ShapWaterfall/>}` used to hand the panel an
-  // object with no `explanation`, and `[...data.explanation]` threw
-  // "not iterable" — blanking the page a second way after the first was
-  // fixed. An explanation without contributions is not an explanation.
-  const rawExplain: ExplainResponse|undefined = explainMut.data;
-  const explain: ExplainResponse|undefined =
-    rawExplain && Array.isArray(rawExplain.explanation) ? rawExplain : undefined;
+  const rawExplain = explainMut.data;
+  // Dropping an invalid contribution would make the displayed SHAP sum misleading.
+  const explain = rawExplain && Number.isFinite(rawExplain.probability) &&
+    rawExplain.probability >= 0 && rawExplain.probability <= 100 &&
+    Number.isFinite(rawExplain.base_value) && rawExplain.base_value >= 0 && rawExplain.base_value <= 1 &&
+    Array.isArray(rawExplain.explanation) && rawExplain.explanation.length > 0 &&
+    rawExplain.explanation.every(f =>
+      typeof f?.feature === "string" && f.feature.trim() !== "" &&
+      Number.isFinite(f.value) && Number.isFinite(f.shap_value) &&
+      (f.direction === "positive" || f.direction === "negative"))
+    ? rawExplain : undefined;
   const score = useCountUp(result?.total_score ?? 0);
   const prob  = useCountUp(result?.success_probability ?? 0);
   // The hero's Models and Status are the service's own answer, not constants.
@@ -211,7 +214,7 @@ export function EvaluatePage() {
       // and does not withdraw a result or a save that already succeeded.
       explainMut.reset();
       rankMut.reset();
-      explainMut.mutate(payload, { onError: (e) => { if (!isSessionEnded(e)) toast.error("SHAP explanation unavailable: " + errorMessage(e)); } });
+      explainMut.mutate(payload);
       rankMut.mutate(payload);
     } catch (e: unknown) {
       if (isSessionEnded(e) || !mounted.current) return;
@@ -445,15 +448,30 @@ export function EvaluatePage() {
         </section>
 
         <AnimatePresence>
-          {result && explain && (
-            <motion.section className="card ev-shap"
+          {result && run && (
+            <motion.section className="card ev-shap" aria-labelledby="ev-shap-title"
               initial={{opacity:0,y:16}} animate={{opacity:1,y:0}} exit={{opacity:0}}
               transition={{duration:.4,ease:[.16,1,.3,1]}}>
               <div className="card-head">
-                <h3>SHAP · Feature contributions</h3>
-                <span className="ev-badge low">Explainable</span>
+                <h3 id="ev-shap-title">SHAP · Feature contributions</h3>
+                <span className="eyebrow">RandomForest</span>
               </div>
-              <div className="card-body"><ShapWaterfall data={explain}/></div>
+              <div className="card-body">
+                {explainMut.isPending || explainMut.isIdle ? (
+                  <p className="muted" role="status">Loading SHAP explanation…</p>
+                ) : explain ? (
+                  <ShapWaterfall data={explain}/>
+                ) : (
+                  <>
+                    <p className="muted" role="alert">
+                      {explainMut.isError ? "SHAP explanation is unavailable." : "No usable SHAP contributions were returned."}
+                    </p>
+                    <button type="button" className="ev-tab" onClick={() => explainMut.mutate(run.inputs)}>
+                      Retry SHAP explanation
+                    </button>
+                  </>
+                )}
+              </div>
             </motion.section>
           )}
         </AnimatePresence>

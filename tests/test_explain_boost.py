@@ -20,6 +20,12 @@ def test_predict_explain():
     assert r.status_code == 200, r.text
     assert isinstance(r.json(), dict)
 
+@pytest.mark.parametrize("path", ["/api/v1/predict/explain", "/api/v1/predict/explain/waterfall"])
+def test_shap_does_not_require_a_category(path):
+    r = client.post(path, json={**PROJECT, "category": None})
+    assert r.status_code == 200, r.text
+
+
 def test_explain_waterfall():
     r = client.post("/api/v1/predict/explain/waterfall", json=PROJECT)
     assert r.status_code == 200, r.text
