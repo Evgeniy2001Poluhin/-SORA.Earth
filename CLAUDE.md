@@ -17,7 +17,7 @@ MLflow tracking, scheduled retraining.
 
 ```
 Product      SORA.Earth ESG platform -- this file and README.md.
-             In production, 168 published endpoints: 168 (path, method) pairs under /api/,
+             In production, 171 published endpoints: 171 (path, method) pairs under /api/,
              HEAD and OPTIONS excluded. Remaining work is a punch-list.
 
 Experiment   Environmental crisis analytics -- ROADMAP_ENV_CRISIS_2026.md. Phase 1

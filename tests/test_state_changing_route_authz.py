@@ -4,7 +4,7 @@ administrative ones refuse an anonymous or non-admin caller (Security C).
 This is the route-policy registry the advisory asks for. It is built from the
 running application's `app.routes`, not from a static scan, so a router included
 dynamically is still seen. Each route that changes or removes state must be
-classified `public`, `admin`, `api_key`, or `gap` — a route in none of them
+classified `public`, `admin`, `api_key`, `owner_scoped`, or `gap`. A route in none of them
 fails the registry, so a new endpoint cannot be added without a decision.
 
 `gap` names a route left unguarded on purpose in this pass, each with a reason:
@@ -80,6 +80,12 @@ ADMIN = {
     "/api/v1/webhooks/{sub_id}",
 }
 
+# Writes to the caller's own records. The saved variant tests verify that
+# both assessments belong to the caller before a conclusion can be changed.
+OWNER_SCOPED = {
+    "/api/v1/history/{eval_id}/comparison-note",
+}
+
 # Guarded already, by a different dependency, and left as they are.
 API_KEY = {
     "/api/v1/data/refresh",
@@ -128,14 +134,21 @@ def _state_changing_routes(client):
 
 
 def test_every_state_changing_route_has_an_explicit_policy(client):
-    classified = PUBLIC | ADMIN | API_KEY | set(GAP)
+    classified = PUBLIC | ADMIN | API_KEY | OWNER_SCOPED | set(GAP)
     unclassified = sorted(
         r.path for r in _state_changing_routes(client) if r.path not in classified
     )
     assert not unclassified, (
         "state-changing routes with no access decision: %s. Add each to PUBLIC, "
-        "ADMIN, API_KEY or GAP in this file." % unclassified
+        "ADMIN, API_KEY, OWNER_SCOPED or GAP in this file." % unclassified
     )
+
+
+def test_owner_scoped_routes_require_authentication(client):
+    by_path = {r.path: r for r in _state_changing_routes(client)}
+    for path in OWNER_SCOPED:
+        assert path in by_path
+        assert "require_auth" in _auth_names(by_path[path].dependant), path
 
 
 def test_admin_routes_carry_the_admin_dependency(client):

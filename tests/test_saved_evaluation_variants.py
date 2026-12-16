@@ -434,8 +434,16 @@ def test_comparison_summary_and_conclusion_are_private_and_reopen_unchanged(clie
     assert audit_read.status_code == 200 and audit_read.json()["note"] == note
     assert audit_read.json()["can_edit_note"] is False
     with database.SessionLocal() as db:
-        events = db.query(database.ProjectAccessEvent).filter_by(action="detail").all()
-        assert len(events) == 2  # both records were audited before disclosure
+        events = db.query(database.ProjectAccessEvent).filter_by(
+            actor_user_id=admin.id, action="detail", route_template="/api/v1/history/{eval_id}/comparison"
+        ).all()
+        assert len(events) == 2
+        targets = db.query(database.ProjectAccessTarget).filter(
+            database.ProjectAccessTarget.event_id.in_([event.id for event in events])
+        ).all()
+        assert {(target.resource_id, target.effect) for target in targets} == {
+            (source, "returned"), (child, "returned"),
+        }
     assert detail(client, owner, child) == before
     assert all("comparison_note" not in row for row in client.get("/api/v1/history", headers=header).json()["items"])
 
