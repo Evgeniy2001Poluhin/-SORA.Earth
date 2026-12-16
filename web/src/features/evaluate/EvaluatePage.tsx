@@ -54,6 +54,7 @@ const PRESETS: { id:string; label:string; body:EvaluateRequest & { category: str
   },
 ];
 const riskTone: Record<RiskLevel,string> = { Low:"low", Medium:"med", High:"high" };
+const MISSING_TOTAL_SCORE = "The response did not include a usable ESG score.";
 
 function useCountUp(target:number, duration=900) {
   const [v, setV] = useState(0);
@@ -102,7 +103,7 @@ export function EvaluatePage() {
   const [run, setRun] = useState<Run | null>(null);
   const runRevision = useRef(0);
   const [busy, setBusy] = useState<null | "calculate" | "save">(null);
-  const [saveProblem, setSaveProblem] = useState<string | null>(null);
+  const [submitProblem, setSubmitProblem] = useState<string | null>(null);
   const [pdfPreviewBlocked, setPdfPreviewBlocked] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("project");
   const [searchParams, setSearchParams] = useSearchParams();
@@ -210,7 +211,7 @@ export function EvaluatePage() {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(mode);
-    setSaveProblem(null);
+    setSubmitProblem(null);
     const payload = { ...form, region: form.country };
     try {
       let save: SaveState = { kind: "none" };
@@ -225,6 +226,11 @@ export function EvaluatePage() {
         answer = await evalMut.mutateAsync(payload);
       }
       if (!mounted.current) return;
+      const hasScore = Number.isFinite(answer?.total_score);
+      if (!hasScore && save.kind === "none") {
+        setSubmitProblem(result ? MISSING_TOTAL_SCORE + " Showing the previous assessment." : MISSING_TOTAL_SCORE);
+        return;
+      }
       // A late simulation from the previous evaluation must not populate this one.
       mcMut.reset();
       setPdfPreviewBlocked(false);
@@ -232,19 +238,20 @@ export function EvaluatePage() {
       if (save.kind === "saved") {
         void qc.invalidateQueries({ queryKey: ["history"] });
         toast.success("Saved as evaluation #" + save.id);
+        if (!hasScore) setSubmitProblem(MISSING_TOTAL_SCORE + " Open the saved evaluation from History.");
       } else {
         toast.success("Evaluation complete");
       }
       explainMut.reset();
       resetRanking();
-      if (!isFormulaProbability(answer.model_identity)) explainMut.mutate(payload);
+      if (hasScore && !isFormulaProbability(answer.model_identity)) explainMut.mutate(payload);
     } catch (e: unknown) {
       if (isSessionEnded(e) || !mounted.current) return;
       if (mode === "save") {
         // Nothing on screen may look saved: the previous result was for other
         // inputs, and an id is shown only from a confirmed answer.
         setRun(null);
-        setSaveProblem(saveFailureText(e));
+        setSubmitProblem(saveFailureText(e));
       } else {
         toast.error(errorMessage(e));
       }
@@ -391,7 +398,7 @@ export function EvaluatePage() {
             {canSave === "forbidden" && (
               <p className="ev-save-note">Saving is not available for the {user?.role} role. Calculating saves nothing.</p>
             )}
-            {saveProblem && <p className="ev-save-problem" role="alert">{saveProblem}</p>}
+            {submitProblem && <p className="ev-save-problem" role="alert">{submitProblem}</p>}
             {run?.save.kind === "saved" && (
               <p className="ev-save-ok" role="status">
                 Saved as evaluation #{run.save.id}. <Link to="/history">View history</Link>

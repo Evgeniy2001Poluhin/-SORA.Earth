@@ -428,6 +428,49 @@ describe("a confirmed save", () => {
   });
 });
 
+describe("an assessment response without a usable total", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("keeps the previous assessment after an incomplete recalculation", async () => {
+    let calls = 0;
+    const stub = routeFetch([
+      ["POST", CALC_URL, () => jsonResponse(++calls === 1 ? SCORED : {})],
+    ], () => jsonResponse({}));
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+    expect(await screen.findByRole("heading", { name: "Solar Farm" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+
+    expect(await screen.findByText("The response did not include a usable ESG score. Showing the previous assessment.")).toHaveAttribute("role", "alert");
+    expect(screen.getByRole("heading", { name: "Solar Farm" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Offshore Wind" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download PDF" })).toBeEnabled();
+    expect(callsOf(stub).filter(call => call.url === "/api/v1/predict/explain")).toHaveLength(1);
+    expect(saves(stub)).toHaveLength(0);
+  });
+
+  it("keeps a confirmed save distinct from an unavailable score preview", async () => {
+    const stub = serve(() => jsonResponse({ saved: true, evaluation_id: 42, total_score: "unknown" }, 201));
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+    await screen.findByRole("heading", { name: "Solar Farm" });
+
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    await user.click(saveButton());
+
+    expect(await screen.findByText(/Saved as evaluation #42/)).toBeVisible();
+    expect(screen.getByText("The response did not include a usable ESG score. Open the saved evaluation from History.")).toHaveAttribute("role", "alert");
+    expect(screen.queryByRole("button", { name: "Download PDF" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Save not confirmed/)).not.toBeInTheDocument();
+    expect(callsOf(stub).filter(call => call.url === "/api/v1/predict/explain")).toHaveLength(1);
+    expect(saves(stub)).toHaveLength(1);
+  });
+});
+
 describe("a save that is not confirmed is not shown as one", () => {
   beforeEach(() => vi.restoreAllMocks());
 
