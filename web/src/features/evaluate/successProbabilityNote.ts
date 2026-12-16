@@ -5,6 +5,11 @@
 // model trained on real outcomes replaces it, each display of the number says
 // so. Import these constants rather than copying the text.
 
+export const FORMULA_PROBABILITY_LABEL = "Formula-based success probability · unvalidated";
+export const FORMULA_PROBABILITY_NOTE =
+  "An unvalidated estimate computed from the formula inputs. Treat it as indicative.";
+export const UNRECORDED_PROBABILITY_LABEL = "Success probability · unvalidated";
+
 export const SUCCESS_PROBABILITY_LABEL = "ML success probability · unvalidated";
 
 export const SUCCESS_PROBABILITY_NOTE =

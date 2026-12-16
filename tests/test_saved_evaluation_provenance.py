@@ -263,6 +263,9 @@ def test_saved_pdf_names_its_own_probability_model(status, identity, expected):
     pdf = render_saved_evaluation(row)
     text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(pdf)).pages)
     assert "Model used for probability: " + expected in text
+    if status == "not_applicable":
+        assert "Formula-based success probability (%)" in text
+        assert "unvalidated estimate" in " ".join(text.split())
     assert "independently of the current model registry" in text
     assert "does not validate predictive accuracy" in " ".join(text.split())
 

@@ -97,6 +97,7 @@ describe("the record as stored", () => {
 
     expect(await within(card()).findByText("Peat restoration")).toBeInTheDocument();
     expect(card().textContent).toContain("64.2");
+    expect(within(card()).getByText("Success probability · unvalidated", { exact: true })).toBeVisible();
     expect(card().textContent).toContain("Europe");
     const get = callsOf(stub).find((c) => c.url === "/api/v1/history/7")!;
     expect(get.headers["Authorization"]).toBe("Bearer tok-a");
@@ -190,18 +191,19 @@ describe("a late answer for a previous account", () => {
 
 describe("the probability model belongs to the saved calculation", () => {
   it.each([
-    [{status:"confirmed", identity:"seed:historic-11"}, "Bundled seed model: seed:historic-11"],
-    [{status:"confirmed", identity:"active:historic-run"}, "Activated model: active:historic-run"],
-    [{status:"not_applicable", identity:null}, "Not used (formula-based probability)"],
-    [{status:"unknown", identity:null}, "Not recorded for this calculation"],
-    [{status:"confirmed", identity:42}, "Not recorded for this calculation"],
-    [{status:"confirmed", identity:{legacy:"object"}}, "Not recorded for this calculation"],
-  ])("describes %j without borrowing current registry identity", async (model, expected) => {
+    [{status:"confirmed", identity:"seed:historic-11"}, "Bundled seed model: seed:historic-11", "ML success probability · unvalidated"],
+    [{status:"confirmed", identity:"active:historic-run"}, "Activated model: active:historic-run", "ML success probability · unvalidated"],
+    [{status:"not_applicable", identity:null}, "Not used (formula-based probability)", "Formula-based success probability · unvalidated"],
+    [{status:"unknown", identity:null}, "Not recorded for this calculation", "Success probability · unvalidated"],
+    [{status:"confirmed", identity:42}, "Not recorded for this calculation", "Success probability · unvalidated"],
+    [{status:"confirmed", identity:{legacy:"object"}}, "Not recorded for this calculation", "Success probability · unvalidated"],
+  ])("describes %j without borrowing current registry identity", async (model, expected, label) => {
     routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: {...PROVENANCE, model} })]], () => jsonResponse({name:"wrong-current-registry",alias:"champion",version:"new-version"}));
     renderAt("/evaluate?snapshot=7");
     const evidence = await screen.findByRole("region", {name:"Calculation provenance"});
     expect(evidence).toHaveTextContent("Model used for probability");
     expect(evidence).toHaveTextContent(expected);
+    expect(within(card()).getByText(label, { exact: true })).toBeVisible();
     expect(evidence).toHaveTextContent("model identity does not validate predictive accuracy");
     expect(evidence).not.toHaveTextContent("wrong-current-registry");
   });

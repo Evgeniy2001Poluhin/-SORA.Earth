@@ -476,6 +476,22 @@ async function printedReportWith(
   return mockWindow.document.write.mock.calls[0][0] as string;
 }
 
+describe("the formula-based probability", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("uses formula attribution on the assessment and in its printed report", async () => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined, { ...SCORED, model_identity: "formula:macro" },
+    );
+
+    expect(screen.getByText("Formula-based success probability · unvalidated")).toBeVisible();
+    expect(screen.queryByText(SUCCESS_PROBABILITY_LABEL)).not.toBeInTheDocument();
+    expect(html).toContain("66.5% success probability (unvalidated formula estimate)");
+    expect(html).not.toContain("experimental ML estimate");
+    expect(html).toContain("Not used (formula-based probability)");
+  });
+});
+
 describe("a report with no captured model identity", () => {
   beforeEach(() => {
     vi.restoreAllMocks();

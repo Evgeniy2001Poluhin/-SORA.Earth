@@ -1,4 +1,7 @@
-import { calculationModelText, compareModelPrediction, CALCULATION_MODEL_NOTE } from "./calculationModel";
+import {
+  calculationModelText, compareModelPrediction, isFormulaProbability, isRecordedModelIdentity,
+  CALCULATION_MODEL_NOTE,
+} from "./calculationModel";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { reportApi } from "../../api/endpoints/report";
 import Combobox from "../../components/Combobox";
@@ -18,7 +21,10 @@ import { useAuth } from "@/store/auth";
 import { saveAccess } from "@/app/access";
 import { isSessionEnded, session } from "@/lib/session";
 import { UncertaintyCard } from "./UncertaintyCard";
-import { SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE } from "./successProbabilityNote";
+import {
+  FORMULA_PROBABILITY_LABEL, FORMULA_PROBABILITY_NOTE, SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE,
+  UNRECORDED_PROBABILITY_LABEL,
+} from "./successProbabilityNote";
 import { useServiceSnapshot } from "./useServiceHealth";
 import { HealthPill } from "./HealthPill";
 import { fmtNum, fmtMoney, clamp } from "@/lib/format";
@@ -175,7 +181,9 @@ export function EvaluatePage() {
       Number.isFinite(f.value) && Number.isFinite(f.shap_value) &&
       (f.direction === "positive" || f.direction === "negative"))
     ? rawExplain : undefined;
-  const isFormulaEstimate = result?.model_identity === "formula:macro";
+  const isFormulaEstimate = isFormulaProbability(result?.model_identity);
+  const probabilityLabel = isFormulaEstimate ? FORMULA_PROBABILITY_LABEL : SUCCESS_PROBABILITY_LABEL;
+  const probabilityNote = isFormulaEstimate ? FORMULA_PROBABILITY_NOTE : SUCCESS_PROBABILITY_NOTE;
   const explanationMatch = compareModelPrediction(result, explain);
   const score = useCountUp(result?.total_score ?? 0);
   const prob  = useCountUp(result?.success_probability ?? 0);
@@ -222,7 +230,7 @@ export function EvaluatePage() {
       }
       explainMut.reset();
       resetRanking();
-      if (answer.model_identity !== "formula:macro") explainMut.mutate(payload);
+      if (!isFormulaProbability(answer.model_identity)) explainMut.mutate(payload);
     } catch (e: unknown) {
       if (isSessionEnded(e) || !mounted.current) return;
       if (mode === "save") {
@@ -268,7 +276,7 @@ export function EvaluatePage() {
       <h1>${escapeHtml(inputs.project_name)}</h1>
       <span class="badge">${escapeHtml(result?.risk_level)} risk</span>
       <div class="score">${escapeHtml(result?.total_score?.toFixed(1))}</div>
-      <div class="muted">/ 100 · ESG Score · ${escapeHtml(result?.success_probability?.toFixed(1))}% success probability (unvalidated model estimate)</div>
+      <div class="muted">/ 100 · ESG Score · ${escapeHtml(result?.success_probability?.toFixed(1))}% success probability (unvalidated ${isFormulaEstimate ? "formula" : "model"} estimate)</div>
       <table>
         <tr><td class="k">Country</td><td>${escapeHtml(inputs.country)}</td></tr>
         ${inputs.category ? `<tr><td class="k">Category</td><td>${escapeHtml(inputs.category)}</td></tr>` : ""}
@@ -281,7 +289,7 @@ export function EvaluatePage() {
         <tr><td class="k">Economic</td><td>${escapeHtml(result?.economic_score?.toFixed(1))}</td></tr>
       </table>
       <h3>Recommendations</h3><ul>${rows}</ul>
-      <div class="muted" style="margin-top:40px;font-size:10px">Generated ${escapeHtml(new Date().toISOString())} · Formula score + experimental ML estimate · Model used for probability: ${escapeHtml(calculationModelText(result?.model_identity))}. ${escapeHtml(CALCULATION_MODEL_NOTE)}</div>
+      <div class="muted" style="margin-top:40px;font-size:10px">Generated ${escapeHtml(new Date().toISOString())} · ${isFormulaEstimate ? "Formula score + formula-based estimate" : "Formula score + experimental ML estimate"} · Model used for probability: ${escapeHtml(calculationModelText(result?.model_identity))}. ${escapeHtml(CALCULATION_MODEL_NOTE)}</div>
       </body></html>`);
     w.document.close(); setTimeout(()=>w.print(), 300);
   };
@@ -429,10 +437,10 @@ export function EvaluatePage() {
                     <div className="ev-score tabular">{fmtNum(score,1)}</div>
                     <div className="ev-score-sub">/ 100 · ESG SCORE</div>
                   </div>
-                  <div className="ev-prob" title={SUCCESS_PROBABILITY_NOTE}>
+                  <div className="ev-prob" title={probabilityNote}>
                     <div className="big tabular">{fmtNum(prob,1)}%</div>
-                    <div className="lbl">{SUCCESS_PROBABILITY_LABEL}</div>
-                    <div className="ev-prob-note muted">{SUCCESS_PROBABILITY_NOTE}</div>
+                    <div className="lbl">{probabilityLabel}</div>
+                    <div className="ev-prob-note muted">{probabilityNote}</div>
                   </div>
                   <button className="ev-pdf" onClick={downloadPDF} disabled={!result}>
                     <span className="dot"/>Download PDF
@@ -542,6 +550,12 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
     };
   }, []);
   const it = query.data;
+  const model = it?.calculation_provenance?.model;
+  const probabilityLabel = isFormulaProbability(model?.identity, model?.status)
+    ? FORMULA_PROBABILITY_LABEL
+    : model?.status === "confirmed" && isRecordedModelIdentity(model.identity)
+      ? SUCCESS_PROBABILITY_LABEL
+      : UNRECORDED_PROBABILITY_LABEL;
   const downloadSavedPdf = async () => {
     if (!it || !mounted.current || pdfRequest.current) return;
     const controller = new AbortController();
@@ -581,7 +595,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
         <Row k="Environment" v={shown(it.environment_score)}/>
         <Row k="Social" v={shown(it.social_score)}/>
         <Row k="Economic" v={shown(it.economic_score)}/>
-        <Row k={SUCCESS_PROBABILITY_LABEL} v={it.success_probability != null ? shown(it.success_probability) + "%" : "—"}/>
+        <Row k={probabilityLabel} v={it.success_probability != null ? shown(it.success_probability) + "%" : "—"}/>
         <Row k="Risk" v={it.risk_level ?? "—"}/>
         <Row k="Region" v={it.region ?? "—"}/>
         <Row k="Budget (USD)" v={it.budget != null ? fmtMoney(it.budget) : "—"}/>

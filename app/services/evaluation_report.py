@@ -23,6 +23,11 @@ def render_saved_evaluation(row):
         saved_at = f"{row.created_at} (timezone unknown)"
     else:
         saved_at = None
+    provenance = getattr(row, "calculation_provenance", None)
+    model = (provenance or {}).get("model") or {}
+    identity = model.get("identity")
+    formula_probability = model.get("status") == "not_applicable" or identity == "formula:macro"
+    probability_label = "Formula-based success probability (%)" if formula_probability else "Success probability (%)"
     fields = [
         ("Evaluation ID", row.id), ("Saved at", saved_at),
         ("Project", row.name), ("Budget (USD)", row.budget),
@@ -31,7 +36,7 @@ def render_saved_evaluation(row):
         ("Region", row.region), ("Total ESG score", row.total_score),
         ("Environment score", row.environment_score), ("Social score", row.social_score),
         ("Economic score", row.economic_score), ("Risk", row.risk_level),
-        ("Success probability (%)", row.success_probability),
+        (probability_label, row.success_probability),
         ("Recommendations", row.recommendation),
     ]
     variant = getattr(row, "variant_of_evaluation_id", None)
@@ -48,7 +53,6 @@ def render_saved_evaluation(row):
     pdf.set_x(pdf.l_margin)
     pdf.multi_cell(0, 8, "Calculation provenance", align="L")
     pdf.set_font("DejaVu", "", 10)
-    provenance = getattr(row, "calculation_provenance", None)
     if not provenance:
         pdf.set_x(pdf.l_margin)
         pdf.multi_cell(
@@ -59,9 +63,7 @@ def render_saved_evaluation(row):
     else:
         methodology = provenance.get("methodology") or {}
         location = provenance.get("location") or {}
-        model = provenance.get("model") or {}
-        identity = model.get("identity")
-        if model.get("status") == "not_applicable":
+        if formula_probability:
             model_text = "Not used (formula-based probability)"
         elif model.get("status") == "unknown" or not isinstance(identity, str) or not identity.strip() or identity == "unknown":
             model_text = "Not recorded for this calculation"
