@@ -19,6 +19,7 @@ const ROW = {id:7,name:"Peat restoration",budget:250000,co2_reduction:410,social
 function serve(row: unknown = ROW) {
  return routeFetch([["GET","/api/v1/history/7",()=>jsonResponse(row)],
  ["GET","/api/v1/countries",()=>jsonResponse({Germany:"Europe",Sweden:"Europe"})],
+ ["POST","/api/v1/evaluate",()=>jsonResponse({})],
  ["POST",/\/api\/v1\/evaluate\?save=true/,()=>jsonResponse({total_score:60,environment_score:55,social_score:65,economic_score:60,success_probability:60,risk_level:"Medium",recommendations:[],region:"Europe",saved:true,evaluation_id:8,variant_of_evaluation_id:7},201)]],()=>jsonResponse({}));
 }
 function render() { return renderWithQuery(<MemoryRouter initialEntries={["/evaluate?snapshot=7"]}><EvaluatePage/></MemoryRouter>); }
@@ -64,6 +65,35 @@ describe("linked variants",()=>{
     social_impact_score: 7,
     project_duration_months: 24,
   });
+ });
+ it.each([
+  ["Solar Energy", "Solar Energy"],
+  ["Wind Farm", "Wind Energy"],
+  ["Reforestation", "Reforestation"],
+  ["Water Treatment", "Water Treatment"],
+  ["EV Infrastructure", "EV Infrastructure"],
+  ["Waste Recycling", "Waste Recycling"],
+  ["Pilot solar example", "Solar Energy"],
+ ])("uses the category of %s on calculate and save", async (example, category) => {
+  const stub = serve();
+  renderWithQuery(<MemoryRouter><EvaluatePage /></MemoryRouter>);
+
+  await userEvent.click(screen.getByRole("button", { name: example }));
+  expect(callsOf(stub).filter(call => call.method === "POST")).toHaveLength(0);
+
+  await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+  const calculation = callsOf(stub).find(call => call.method === "POST" && call.url === "/api/v1/evaluate");
+  expect(calculation?.body).toMatchObject({ category });
+  expect(screen.getByLabelText("Category")).toHaveValue(category);
+  expect(callsOf(stub).some(call => call.url.includes("save=true"))).toBe(false);
+
+  const saveButton = screen.getByRole("button", { name: "Calculate and save" });
+  await waitFor(() => expect(saveButton).toBeEnabled());
+  await userEvent.click(saveButton);
+  await screen.findByText(/Saved as evaluation #8/);
+  const saves = callsOf(stub).filter(call => call.method === "POST" && call.url === "/api/v1/evaluate?save=true");
+  expect(saves).toHaveLength(1);
+  expect(saves[0].body).toMatchObject({ category });
  });
  it("saves from the keyboard after selecting an original",async()=>{
   const stub=serve();render();await link();const button=screen.getByRole("button",{name:"Calculate and save"});button.focus();

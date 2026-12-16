@@ -84,6 +84,25 @@ describe("WhatIf on the production path", () => {
     expect(call.method).toBe("POST");
   });
 
+  it.each(["Wind Energy", null])("uses the last calculated category %s in the tornado and every sweep point", async (category) => {
+    const fetchStub = stubJson({ ...SERVER_WHATIF, total_score: 50 });
+    renderWithQuery(<WhatIf form={{ ...FORM, category: "Solar Energy" }} lastRun={{ ...FORM, category }} />);
+
+    await waitFor(() => {
+      const request = callsOf(fetchStub).find(call => call.url === "/api/v1/what-if");
+      expect(request?.body).toMatchObject({ category });
+    }, { timeout: 3000 });
+
+    await userEvent.click(screen.getByRole("button", { name: /run sweep/i }));
+    await waitFor(() => {
+      const points = callsOf(fetchStub).filter(call => call.url === "/api/v1/evaluate");
+      expect(points).toHaveLength(12);
+      for (const point of points) {
+        expect(point.body).toMatchObject({ category });
+      }
+    });
+  });
+
   it("returns the server's variations, unaltered", async () => {
     stubJson(SERVER_WHATIF);
 

@@ -55,6 +55,7 @@ export function WhatIf({ form, lastRun }: Props) {
   const social = base?.social_impact_score ?? form.social_impact_score;
   const duration = base?.project_duration_months ?? form.project_duration_months;
   const country = base?.country ?? form.country;
+  const category = base.category;
   useEffect(()=>{
     if (!country) return;
     // Rejects undefined, null, NaN and +/-Infinity without coercing.
@@ -65,6 +66,7 @@ export function WhatIf({ form, lastRun }: Props) {
       // are frontend-only and would be ignored by the Pydantic model.
       wi.mutate({
         region: country,
+        ...(category === undefined ? {} : { category }),
         budget: budget as number,
         co2_reduction: co2 as number,
         social_impact: social as number,
@@ -73,7 +75,7 @@ export function WhatIf({ form, lastRun }: Props) {
     }, 400);
     return () => clearTimeout(id);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[budget, co2, social, duration, country]);
+  },[budget, co2, social, duration, country, category]);
 
   // Sweep: 12 points across the param range. The same 12 values are the X-axis
   // ticks, and the axis is numeric: recharts places a ReferenceDot only at a
@@ -105,6 +107,7 @@ export function WhatIf({ form, lastRun }: Props) {
       project_name: base?.project_name ?? "Project",
       country,
       region: country,
+      ...(category === undefined ? {} : { category }),
       budget_usd: budget as number,
       co2_reduction_tons_per_year: co2 as number,
       social_impact_score: social as number,
