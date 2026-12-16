@@ -135,6 +135,28 @@ describe("the record as stored", () => {
     expect(provenance).toHaveTextContent("were not used to reconstruct it");
   });
 
+  it("reuses the captured country for an independent calculation", async () => {
+    const savePath = "/api/v1/evaluate?save=true";
+    const stub = routeFetch([
+      ["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: PROVENANCE })],
+      ["POST", savePath, () => jsonResponse({ ...ROW, saved: true, evaluation_id: 8 }, 201)],
+    ], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const user = userEvent.setup();
+    await user.click(await within(card()).findByRole("button", { name: "Use these inputs in the form" }));
+
+    expect(screen.getByRole("button", { name: "Country Germany" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Variant source" })).not.toBeInTheDocument();
+    expect(callsOf(stub).filter(call => call.method === "POST")).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Calculate and save" }));
+
+    await screen.findByText(/Saved as evaluation #8/);
+    const saves = callsOf(stub).filter(call => call.url.includes("?save=true"));
+    expect(saves).toHaveLength(1);
+    expect(saves[0].url).toBe(savePath);
+    expect(saves[0].body).toMatchObject({ country: "Germany", region: "Germany", budget_usd: 250000 });
+  });
+
   it("reuses the inputs, but not the region as the country", async () => {
     routeFetch([["GET", "/api/v1/history/7", () => jsonResponse(ROW)]], () => jsonResponse({}));
     renderAt("/evaluate?snapshot=7");

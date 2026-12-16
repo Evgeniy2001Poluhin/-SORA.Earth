@@ -129,14 +129,13 @@ export function EvaluatePage() {
   const closeSnapshot = () => setSearchParams({}, { replace: true });
   const applySnapshotInputs = (it: HistoryItem, linked = false) => {
     if (it.budget == null || it.co2_reduction == null || it.social_impact == null || it.duration_months == null) return;
-    // A region alone cannot recover the country. Linked variants may reuse
-    // a country explicitly captured in the saved provenance.
+    // Reuse a captured country. Legacy records can have only the region.
     const country = it.calculation_provenance?.location.country;
     const category = it.calculation_provenance?.inputs.find((x) => x.name === "category");
     setVariantOf(linked ? it.id : null);
     setForm({
       project_name: it.name ?? "",
-      country: linked && typeof country === "string" ? country : "",
+      country: typeof country === "string" && country.trim() ? country : "",
       ...(category && (typeof category.value === "string" || category.value === null) ? { category: category.value } : {}),
       budget_usd: it.budget,
       co2_reduction_tons_per_year: it.co2_reduction,
