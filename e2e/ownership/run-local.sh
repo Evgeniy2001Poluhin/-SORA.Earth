@@ -15,6 +15,7 @@ set -euo pipefail
 #                   (default: /Users/evgenijpoluhin/sora_earth_ai_platform/.venv311)
 #   E2E_PG_PORT     host port for PostgreSQL (default 15433)
 #   E2E_CONTAINER   container name (default sora-e2e-integration)
+#   E2E_CLOSED_PILOT  1 to build and test the closed-pilot banner (default 0)
 #   E2E_READY_SECONDS  backend readiness bound (default 240; importing app.main
 #                   loads torch, SHAP and the models)
 
@@ -27,13 +28,14 @@ PG_PORT="${E2E_PG_PORT:-15433}"
 BACKEND_PORT="${E2E_BACKEND_PORT:-18765}"  # never 8000: the development stack owns that
 PG_MODE="${E2E_PG_MODE:-docker}"
 SERVE_ONLY="${E2E_SERVE_ONLY:-0}"
+CLOSED_PILOT="${E2E_CLOSED_PILOT:-0}"
 SKIP_BROWSER_INSTALL="${E2E_SKIP_BROWSER_INSTALL:-0}"
 PG_PASSWORD="test2026"
 DATABASE_URL="postgresql://sora:${PG_PASSWORD}@127.0.0.1:${PG_PORT}/sora_earth"
 READY_SECONDS="${E2E_READY_SECONDS:-240}"
 # Validate before making resources. Native mode never opens a PostgreSQL TCP port.
 case "$PG_MODE" in docker|native) ;; *) echo "ERROR: E2E_PG_MODE must be docker or native" >&2; exit 2 ;; esac
-for flag in "$SERVE_ONLY" "$SKIP_BROWSER_INSTALL"; do
+for flag in "$SERVE_ONLY" "$SKIP_BROWSER_INSTALL" "$CLOSED_PILOT"; do
   case "$flag" in 0|1) ;; *) echo "ERROR: flags must be 0 or 1" >&2; exit 2 ;; esac
 done
 for port in "$PG_PORT" "$BACKEND_PORT"; do
@@ -148,7 +150,7 @@ cd "$PROJECT_ROOT"
 echo "=== Production SPA build (VITE_API_BASE=/api/v1, mocks off) ==="
 cd "$PROJECT_ROOT/web"
 [ -d node_modules ] || "${SAFE_ENV[@]}" npm ci --no-audit --no-fund --engine-strict=false
-"${SAFE_ENV[@]}" VITE_API_BASE=/api/v1 npm run build > "$LOG_DIR/spa-build.log" 2>&1 \
+"${SAFE_ENV[@]}" VITE_API_BASE=/api/v1 VITE_CLOSED_PILOT="$CLOSED_PILOT" npm run build > "$LOG_DIR/spa-build.log" 2>&1 \
   || { tail -30 "$LOG_DIR/spa-build.log"; exit 1; }
 if grep -rqF --include='*.js' 'mockEvaluate' "$PROJECT_ROOT/app/static/spa/assets/"; then
   echo "ERROR: the SPA bundle is a mock build"; exit 1
@@ -196,6 +198,6 @@ fi
 echo "=== Tests ==="
 cd "$SCRIPT_DIR"
 status=0
-"${SAFE_ENV[@]}" BASE_URL="$BASE" E2E_PYTHON="$PY" npx playwright test || status=$?
+"${SAFE_ENV[@]}" BASE_URL="$BASE" E2E_PYTHON="$PY" E2E_CLOSED_PILOT="$CLOSED_PILOT" npx playwright test || status=$?
 node --experimental-strip-types generate-report.ts
 exit "$status"

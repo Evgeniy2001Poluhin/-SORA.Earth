@@ -8,8 +8,19 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
  const owner=uniqueName('variant_a'),other=uniqueName('variant_b');
  await createSpecialist(baseURL!,admin,owner);await createSpecialist(baseURL!,admin,other);
  await signInUI(page,owner,SPECIALIST_PASSWORD,'/history');
+ const banner=page.getByRole('complementary',{name:'Условия закрытого пилота'});
+ const checkPilotBanner=async()=>{
+  if(process.env.E2E_CLOSED_PILOT==='1'){
+   await expect(banner).toBeVisible();
+   await expect(banner).toContainText('Вводите вымышленные данные. Модельная вероятность экспериментальная.');
+  }else{
+   await expect(banner).toHaveCount(0);
+  }
+ };
+ await checkPilotBanner();
  const token=(await sessionToken(page))!;
  const source=await saveThroughUI(page,'Оригинал — solar');
+ await checkPilotBanner();
  const before=await getRecord(baseURL!,token,source);expect(before.status).toBe(200);
  // Use SPA navigation: repeated full reloads also charge all static assets
  // to the real 100/minute request budget; the limiter remains unchanged.
