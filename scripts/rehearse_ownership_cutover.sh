@@ -554,18 +554,18 @@ echo "  deploy lock $DEPLOY_LOCK: $DEPLOY_LOCK_STATE; host load $LOAD_BEFORE of 
 inventory "$WORK/inventory-before.txt" || die "the docker inventory could not be taken; nothing has been started"
 
 step "the image is the release"
-# Every Python file under alembic/, app/ and scripts/ that git tracks at the
-# release, plus alembic.ini and entrypoint.sh, must be in the image with the
-# same content -- and the image may hold no migration git does not. A tag can
-# name anything; this is what makes the release SHA in the report true.
-git -C "$REPO" ls-files -z -- alembic.ini entrypoint.sh 'alembic/*.py' 'app/*.py' 'scripts/*.py' \
+# Verify the tracked migration and service Python files and the inputs
+# copied separately into the runtime image. The image may hold no other Alembic
+# migration. Both sides use the same list of separately copied inputs.
+RELEASE_RUNTIME_FILES=(alembic.ini entrypoint.sh gunicorn_conf.py run_scheduler.py web/src/data/russia_regions.ts)
+git -C "$REPO" ls-files -z -- "${RELEASE_RUNTIME_FILES[@]}" 'alembic/*.py' 'app/*.py' 'scripts/*.py' \
     | while IFS= read -r -d '' _f; do
         printf '%s  %s\n' "$(have_sha "$REPO/$_f")" "$_f"
     done | sort -k2 > "$WORK/release-files.txt"
 [ -s "$WORK/release-files.txt" ] || die "could not hash the release's files"
 ! grep -q '^  ' "$WORK/release-files.txt" || die "a release file could not be hashed"
 bounded 120 docker run --rm --network none --label "sora.rehearsal.nonce=$NONCE" --entrypoint sh "$APP_IMAGE_ID" -c \
-    'cd /app && { find alembic app scripts -type f -name "*.py"; echo alembic.ini; echo entrypoint.sh; } | sort | xargs sha256sum' \
+    'cd /app && { find alembic app scripts -type f -name "*.py"; printf "%s\n" "$@"; } | sort | xargs sha256sum' sh "${RELEASE_RUNTIME_FILES[@]}" \
     2>/dev/null | awk '{print $1"  "$2}' | sort -k2 > "$WORK/image-files.txt" \
     || die "could not read the image's files"
 python3 -I - "$WORK/release-files.txt" "$WORK/image-files.txt" <<'PY' || die "the image $APP_IMAGE is not the release $RELEASE_SHA (see above)"

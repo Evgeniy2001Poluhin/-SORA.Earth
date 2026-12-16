@@ -78,6 +78,9 @@ fi
 if [ -f "\$F/fail_sampler" ] && [ "\${1-}" = exec ] && [[ " \$* " == *"-sampler "* ]]; then
     echo "injected: the sampler cannot connect" >&2; exit 1
 fi
+if [ -f "\$F/no_gunicorn_manifest_entry" ] && [ "\${1-}" = run ] && [[ " \$* " == *"xargs sha256sum"* ]]; then
+    "\$REAL" "\$@" | awk '\$2 != "gunicorn_conf.py"'; exit "\${PIPESTATUS[0]}"
+fi
 exec "\$REAL" "\$@"
 STUB
 chmod +x "$T/bin/docker"
@@ -262,6 +265,14 @@ rehearse --release-sha 0000000000000000000000000000000000000000
 check "a release SHA that is not this checkout: refused" "$RC" "2"
 has "  for that reason" "not the release"
 after_each "wrong release sha"
+
+: > "$T/fault/no_gunicorn_manifest_entry"
+EXTRA_ENV=(PATH="$T/bin:$PATH")
+rehearse
+EXTRA_ENV=(PATH="$PATH")
+check "missing Gunicorn config in image manifest: refused" "$RC" "2"
+has "  for that reason" "differs or missing in the image: gunicorn_conf.py"
+after_each "missing Gunicorn manifest entry"
 
 if docker image inspect "$PG15" >/dev/null 2>&1; then
     rehearse --pg-image "$PG15"
