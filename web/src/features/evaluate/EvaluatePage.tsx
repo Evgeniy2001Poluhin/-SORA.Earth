@@ -212,7 +212,7 @@ export function EvaluatePage() {
       explainMut.reset();
       rankMut.reset();
       explainMut.mutate(payload, { onError: (e) => { if (!isSessionEnded(e)) toast.error("SHAP explanation unavailable: " + errorMessage(e)); } });
-      rankMut.mutate(payload, { onError: (e) => { if (!isSessionEnded(e)) toast.error("Country ranking unavailable: " + errorMessage(e)); } });
+      rankMut.mutate(payload);
     } catch (e: unknown) {
       if (isSessionEnded(e) || !mounted.current) return;
       if (mode === "save") {
@@ -395,7 +395,8 @@ export function EvaluatePage() {
               ) : activeTab === "ranking" ? (
                 <CountryRanking
                   data={rankMut.data}
-                  loading={rankMut.isPending}
+                  status={rankMut.status}
+                  onRetry={() => rankMut.mutate(run.inputs)}
                   currentCountry={run.inputs.country}
                   onPickCountry={(c)=>setField("country", c)}
                 />

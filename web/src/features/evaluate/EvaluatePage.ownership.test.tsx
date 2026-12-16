@@ -134,6 +134,47 @@ describe("analysis uses the submitted evaluation", () => {
   });
 });
 
+describe("country ranking failures", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("retries the same submitted country ranking without repeating or saving the evaluation", async () => {
+    const rankingUrl = "/api/v1/evaluate/ranking";
+    let attempts = 0;
+    const stub = serve(() => jsonResponse({}), [
+      ["POST", rankingUrl, () => {
+        attempts += 1;
+        if (attempts === 1) return jsonResponse({}, 503);
+        if (attempts === 2) return jsonResponse({ ranking: [{ country: "France", error: "No score" }, null] });
+        return jsonResponse({ ranking: [{ country: "Sweden", total_score: 0, risk_level: "Low" }] });
+      }],
+    ]);
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+    await screen.findByText("Medium risk");
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    await user.click(screen.getByRole("button", { name: "Country Ranking" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Country ranking is unavailable.");
+    await user.click(screen.getByRole("button", { name: "Retry country ranking" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("No country scores were returned.");
+    expect(screen.queryByRole("button", { name: /France/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry country ranking" }));
+    expect(await screen.findByRole("button", { name: /Sweden/ })).toHaveTextContent("0.0");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    const calls = callsOf(stub);
+    const rankings = calls.filter(call => call.url === rankingUrl);
+    expect(rankings).toHaveLength(3);
+    expect(rankings[0].body).toMatchObject({ project_name: "Solar Farm", budget_usd: 150000, country: "Sweden" });
+    expect(rankings[1].body).toEqual(rankings[0].body);
+    expect(rankings[2].body).toEqual(rankings[0].body);
+    expect(calls.filter(call => call.url === CALC_URL)).toHaveLength(1);
+    expect(saves(stub)).toHaveLength(0);
+  });
+});
+
 describe("keyboard evaluation controls", () => {
   beforeEach(() => vi.restoreAllMocks());
 

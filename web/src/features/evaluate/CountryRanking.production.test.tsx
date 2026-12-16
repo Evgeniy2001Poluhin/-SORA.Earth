@@ -83,7 +83,7 @@ describe("CountryRanking on the production path", () => {
     const data = await evaluateApi.ranking(REQUEST);
 
     renderWithQuery(
-      <CountryRanking data={data} loading={false} currentCountry="Narnia" onPickCountry={vi.fn()} />,
+      <CountryRanking data={data} status="success" currentCountry="Narnia" onPickCountry={vi.fn()} />,
     );
 
     expect(screen.getByText("Narnia")).toBeInTheDocument();
@@ -122,9 +122,10 @@ describe("CountryRanking on the production path", () => {
     // The component's own half of the contract: absent data must render as
     // an empty state, never as a number that looks measured.
     renderWithQuery(
-      <CountryRanking data={undefined} loading={false} currentCountry="Germany" onPickCountry={vi.fn()} />,
+      <CountryRanking data={undefined} status="error" currentCountry="Germany" onPickCountry={vi.fn()} />,
     );
 
+    expect(screen.getByRole("alert")).toHaveTextContent("Country ranking is unavailable.");
     expect(screen.queryByText("Narnia")).not.toBeInTheDocument();
     expect(document.body.textContent ?? "").not.toMatch(/\d+\.\d/);
   });
@@ -136,7 +137,7 @@ describe("CountryRanking's loading state on the production path", () => {
     // string, not one the server had sent. Nothing about the count is known
     // until the response arrives, so the loading text carries no digits.
     const { container } = renderWithQuery(
-      <CountryRanking data={undefined} loading={true} currentCountry="Germany" onPickCountry={vi.fn()} />,
+      <CountryRanking data={undefined} status="pending" currentCountry="Germany" onPickCountry={vi.fn()} />,
     );
 
     expect(screen.getByText("Scoring countries...")).toBeInTheDocument();
@@ -148,7 +149,7 @@ describe("CountryRanking's loading state on the production path", () => {
     const data = await evaluateApi.ranking(REQUEST);
 
     renderWithQuery(
-      <CountryRanking data={data} loading={false} currentCountry="Narnia" onPickCountry={vi.fn()} />,
+      <CountryRanking data={data} status="success" currentCountry="Narnia" onPickCountry={vi.fn()} />,
     );
 
     expect(screen.queryByText("Scoring countries...")).not.toBeInTheDocument();
