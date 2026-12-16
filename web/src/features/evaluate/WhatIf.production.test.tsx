@@ -271,6 +271,30 @@ describe("the baseline dot on the production path", () => {
     });
   }
 
+  it("shows coverage and breaks the curve at unavailable sweep points", async () => {
+    let point = 0;
+    const fetchStub = routeFetch([
+      ["POST", "/api/v1/what-if", () => jsonResponse(SERVER_WHATIF)],
+      ["POST", "/api/v1/evaluate", () => {
+        point += 1;
+        if (point === 5) return jsonResponse({}, 503);
+        if (point === 6) return jsonResponse({});
+        return jsonResponse({ total_score: point === 1 ? 0 : 50 + point });
+      }],
+    ]);
+
+    const { container } = renderWithQuery(<WhatIf form={FORM} lastRun={FORM} />);
+    await runSweep(container);
+
+    await waitFor(() => {
+      const curve = container.querySelector(".recharts-line-curve")?.getAttribute("d");
+      expect(curve?.match(/M/g)).toHaveLength(2);
+      expect(container.querySelectorAll(".recharts-line-dot")).toHaveLength(10);
+    }, { timeout: 3000 });
+    expect(screen.getByText("10 of 12 points scored. Gaps mark unavailable scores.")).toBeInTheDocument();
+    expect(callsOf(fetchStub).filter(call => call.url === "/api/v1/evaluate")).toHaveLength(12);
+  });
+
   it("draws no baseline dot when no run has been scored, rather than one at 50", async () => {
     // The old fallback was `base?.total_score ?? 50`: a dot at 50 presented as
     // the baseline score, with no evaluation behind it.

@@ -11,6 +11,8 @@ type EvalInput = Partial<EvaluateRequest> & { total_score?: number };
 type Props = { form: EvalInput; lastRun: EvalInput | null };
 
 /** Sweepable numeric fields of the evaluate request. */
+type SweepPoint = { x: number; total: number | null };
+
 type SweepKey = "budget_usd" | "co2_reduction_tons_per_year" | "social_impact_score";
 
 const PARAMS: Array<{ key: SweepKey; label: string; min: number; max: number; step: number; fmt: (v: number) => string }> = [
@@ -39,7 +41,7 @@ export function WhatIf({ form, lastRun }: Props) {
   const wi = useMutation({ mutationFn: evaluateApi.whatIf });
   const base = lastRun || form;
   const [paramKey, setParamKey] = useState<SweepKey>("budget_usd");
-  const [sweepData, setSweepData] = useState<Array<{x:number; total:number}>>([]);
+  const [sweepData, setSweepData] = useState<SweepPoint[]>([]);
   const [sweepLoading, setSweepLoading] = useState(false);
   const [sweepError, setSweepError] = useState<string | null>(null);
   const sweepAbort = useRef<AbortController | null>(null);
@@ -106,7 +108,7 @@ export function WhatIf({ form, lastRun }: Props) {
     setSweepError(null);
     setSweepData([]);
     setSweepLoading(true);
-    const points: Array<{x:number; total:number}> = [];
+    const points: SweepPoint[] = [];
     const xs = sweepXs;
     if (!country || ![budget, co2, social, duration].every(Number.isFinite)) {
       setSweepLoading(false);
@@ -137,15 +139,17 @@ export function WhatIf({ form, lastRun }: Props) {
           setSweepError(e.status === 401 ? "Sweep stopped: sign in again." : "Sweep stopped: not available for your role.");
           return stop();
         }
-        // Any other failure loses this point only, as before.
+        // Other failures leave this input without a score.
       }
       if (!live()) return stop();
-      if (isNum(score)) points.push({ x, total: score });
+      points.push({ x, total: isNum(score) ? score : null });
     }
     setSweepData(points);
-    if (points.length === 0) setSweepError("No valid scores were returned for this sweep.");
+    if (points.every(point => point.total === null)) setSweepError("No valid scores were returned for this sweep.");
     setSweepLoading(false);
   };
+
+  const sweepScoredCount = sweepData.filter(point => point.total !== null).length;
 
   const tornado = useMemo(()=>{
     const v = wi.data?.variations; if(!v) return [];
@@ -236,7 +240,12 @@ export function WhatIf({ form, lastRun }: Props) {
         </button>
       </div>
       {sweepError && <div role="alert" style={{color:"#EF4444",fontSize:13,marginBottom:8}}>{sweepError}</div>}
-      {sweepData.length>0 && (
+      {sweepScoredCount > 0 && sweepScoredCount < sweepData.length && (
+        <div role="status" style={{ fontSize: 13, marginBottom: 8 }}>
+          {sweepScoredCount} of {sweepData.length} points scored. Gaps mark unavailable scores.
+        </div>
+      )}
+      {sweepScoredCount > 0 && (
         <div style={{height:260,marginTop:8}}>
           <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
             <LineChart data={sweepData} margin={{top:8,right:16,left:0,bottom:8}}>
@@ -247,7 +256,7 @@ export function WhatIf({ form, lastRun }: Props) {
                 contentStyle={{background:"var(--bg-1)",border:"1px solid var(--line-2)",borderRadius:8,fontSize:12}}
                 formatter={(v: unknown)=>[`${Number(v).toFixed(1)}`,"Total"]}
                 labelFormatter={(v: unknown)=>`${param.label}: ${param.fmt(Number(v))}`}/>
-              <Line type="monotone" dataKey="total" stroke="#2FE0A6" strokeWidth={2} dot={{r:3,fill:"#2FE0A6"}} animationDuration={400}/>
+              <Line type="monotone" dataKey="total" connectNulls={false} stroke="#2FE0A6" strokeWidth={2} dot={{r:3,fill:"#2FE0A6"}} animationDuration={400}/>
               {isNum(baseX) && isNum(baseScore) && (
                 <ReferenceDot x={baseX} y={baseScore} r={6} fill="#fff" stroke="#2FE0A6" strokeWidth={2}/>
               )}
