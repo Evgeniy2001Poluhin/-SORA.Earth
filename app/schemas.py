@@ -4,7 +4,8 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from typing import Annotated, Optional, List, Tuple, Dict, Any, Literal, Union
 
 PROJECT_BUDGET_MAX = 100_000_000_000
-PROJECT_CO2_MAX = 10000
+PROJECT_CO2_MAX = 10_000
+PROJECT_DURATION_MAX = 120
 
 
 class ProjectInput(BaseModel):
@@ -35,7 +36,7 @@ class ProjectInput(BaseModel):
     duration_months: int = Field(
         default=12,
         ge=1,
-        le=120,
+        le=PROJECT_DURATION_MAX,
         alias="project_duration_months",
         description="Duration in months (1-120 range from training data)"
     )

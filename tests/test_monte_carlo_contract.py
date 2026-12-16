@@ -255,6 +255,30 @@ def test_out_of_range_input_is_clamped_rather_than_raising():
     assert fields["project_duration_months"] == 1, "a negative duration is floored"
 
 
+def test_valid_project_at_input_ceilings_completes_every_sample(client, monkeypatch):
+    projects = []
+
+    def score(req, region, jitter):
+        fields = evaluate_module._clamped_sample(req, jitter)
+        projects.append(evaluate_module.Project(**fields))
+        return 61.5
+
+    monkeypatch.setattr(evaluate_module, "_simulate_once", score)
+
+    response = post(
+        client, budget_usd=100_000_000_000, co2_reduction_tons_per_year=10_000,
+        project_duration_months=120, social_impact_score=10,
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert (result["requested"], result["n"], result["failed"]) == (60, 60, 0)
+    assert sum(result["histogram"]["counts"]) == 60
+    assert min(p.budget for p in projects) < max(p.budget for p in projects) == 100_000_000_000
+    assert min(p.co2_reduction for p in projects) < max(p.co2_reduction for p in projects) == 10_000
+    assert min(p.duration_months for p in projects) < max(p.duration_months for p in projects) == 120
+
+
 def test_the_clamps_leave_a_valid_sample_alone():
     """A negative control: clamping that changed everything would pass the
     test above while destroying the simulation."""

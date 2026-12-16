@@ -26,6 +26,7 @@ from app.schemas import (
     ProjectInput as Project,
     PROJECT_BUDGET_MAX,
     PROJECT_CO2_MAX,
+    PROJECT_DURATION_MAX,
     GHGInput,
     MonteCarloHistogram,
     MonteCarloOk,
@@ -956,16 +957,16 @@ def _clamped_sample(req: "_MCRequest", jitter) -> dict:
     a social score of 400 is clamped rather than rejected, so it never becomes
     one exception per sample.
 
-    Unchanged from the original handler; only moved.
+    Use the assessment ceilings when jitter would exceed them.
     """
     return {
         "project_name": req.project_name,
         "category": req.category,
         "region": req.region,
-        "budget_usd": max(1000.0, jitter(req.budget_usd)),
-        "co2_reduction_tons_per_year": max(1.0, jitter(req.co2_reduction_tons_per_year)),
+        "budget_usd": min(PROJECT_BUDGET_MAX, max(1000.0, jitter(req.budget_usd))),
+        "co2_reduction_tons_per_year": min(PROJECT_CO2_MAX, max(1.0, jitter(req.co2_reduction_tons_per_year))),
         "social_impact_score": max(1.0, min(10.0, jitter(req.social_impact_score))),
-        "project_duration_months": max(1, int(round(jitter(req.project_duration_months)))),
+        "project_duration_months": min(PROJECT_DURATION_MAX, max(1, round(jitter(req.project_duration_months)))),
     }
 
 
@@ -995,7 +996,7 @@ async def evaluate_monte_carlo(req: _MCRequest,
 
     Two things this contract fixes (docs/API_CONTRACT_ROADMAP.md). "Every
     simulation raised" used to be a 200 carrying `{"error": ...}`, so a caller
-    reading `mean` got `undefined`; it is now a 500. And `n` counted successful
+    reading `mean` got `undefined`; it is now a 503. And `n` counted successful
     runs while reading as the number requested -- `requested` is stated beside
     it, so a distribution built from a fraction of the sample says so.
     """
