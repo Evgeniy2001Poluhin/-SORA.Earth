@@ -56,26 +56,24 @@ export function WhatIf({ form, lastRun }: Props) {
   const duration = base?.project_duration_months ?? form.project_duration_months;
   const country = base?.country ?? form.country;
   const category = base.category;
-  useEffect(()=>{
-    if (!country) return;
-    // Rejects undefined, null, NaN and +/-Infinity without coercing.
-    if (![budget, co2, social].every(Number.isFinite)) return;
-    const id = setTimeout(() => {
-      wi.reset();
-      // Send only the backend Project fields; the *_usd / *_score form names
-      // are frontend-only and would be ignored by the Pydantic model.
-      wi.mutate({
-        region: country,
-        ...(category === undefined ? {} : { category }),
-        budget: budget as number,
-        co2_reduction: co2 as number,
-        social_impact: social as number,
-        ...(Number.isFinite(duration) ? { duration_months: duration as number } : {}),
-      });
-    }, 400);
+  const tornadoRequest = useMemo(() => {
+    if (!country || !isNum(budget) || !isNum(co2) || !isNum(social)) return null;
+    return {
+      region: country,
+      ...(category === undefined ? {} : { category }),
+      budget,
+      co2_reduction: co2,
+      social_impact: social,
+      ...(isNum(duration) ? { duration_months: duration } : {}),
+    };
+  }, [budget, co2, social, duration, country, category]);
+  const { mutate: requestTornado, reset: resetTornado } = wi;
+  useEffect(() => {
+    resetTornado();
+    if (!tornadoRequest) return;
+    const id = setTimeout(() => requestTornado(tornadoRequest), 400);
     return () => clearTimeout(id);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[budget, co2, social, duration, country, category]);
+  }, [tornadoRequest, requestTornado, resetTornado]);
 
   // Sweep: 12 points across the param range. The same 12 values are the X-axis
   // ticks, and the axis is numeric: recharts places a ReferenceDot only at a
@@ -172,8 +170,7 @@ export function WhatIf({ form, lastRun }: Props) {
     // "Every parameter changes the score by exactly zero" is a claim, not an
     // empty state (#236). `{variations:{}}` from the server used to draw all
     // three bars reading +0.00 — a sensitivity result nobody computed. Rows
-    // the server did not answer for are dropped, and if none survive the
-    // caller shows "Run an evaluation first" instead.
+    // the server did not answer for are dropped.
     const answered = rows.filter(r => isNum(r.delta));
     return answered
       .map(r => ({ ...r, delta: r.delta as number }))
@@ -195,8 +192,20 @@ export function WhatIf({ form, lastRun }: Props) {
 
       {/* Tornado */}
       <div className="eyebrow" style={{marginBottom:12}}>Sensitivity Tornado</div>
-      {wi.isPending && <div style={{color:"var(--faint)",fontSize:13}}>Computing…</div>}
-      {!wi.isPending && tornado.length===0 && <div style={{color:"var(--faint)",fontSize:13}}>Run an evaluation first</div>}
+      {!tornadoRequest && (
+        <p className="muted">Enter a country, budget, CO₂ reduction and social impact to calculate sensitivity.</p>
+      )}
+      {tornadoRequest && (wi.isIdle || wi.isPending) && (
+        <p className="muted" role="status">Calculating sensitivity…</p>
+      )}
+      {tornadoRequest && (wi.isError || (wi.isSuccess && tornado.length === 0)) && (
+        <>
+          <p className="muted" role="alert">
+            {wi.isError ? "Sensitivity calculation failed." : "No sensitivity results were returned."}
+          </p>
+          <button type="button" className="ev-tab" onClick={() => requestTornado(tornadoRequest)}>Retry sensitivity</button>
+        </>
+      )}
       <div className="wi-tornado">
         {tornado.map(t => (
           <div key={t.key} className="wi-row">

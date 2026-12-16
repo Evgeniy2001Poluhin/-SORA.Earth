@@ -23,7 +23,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 import { WhatIf } from "./WhatIf";
 import { evaluateApi } from "@/api/endpoints/evaluate";
 import { isMock } from "@/api/mock";
-import { renderWithQuery, stubChartLayout } from "@/test/utils";
+import { jsonResponse, renderWithQuery, routeFetch, stubChartLayout } from "@/test/utils";
 import { callsOf, scoreLikeNumbersIn, stubJson, stubStatus, stubTransportError } from "@/test/http";
 
 const FORM = {
@@ -189,10 +189,7 @@ describe("WhatIf on the production path", () => {
 
     const { container } = renderWithQuery(<WhatIf form={FORM} lastRun={FORM} />);
 
-    await waitFor(
-      () => expect(screen.getByText("Run an evaluation first")).toBeInTheDocument(),
-      { timeout: 3000 },
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("No sensitivity results were returned.");
     expect(container.querySelectorAll(".wi-row")).toHaveLength(0);
     expect(container.textContent ?? "").not.toContain("+0.00");
   });
@@ -219,18 +216,34 @@ describe("WhatIf on the production path", () => {
     expect(labels).toEqual(["CO2 +20 t/yr", "Budget +$30,000"]);
   });
 
-  it("draws no tornado at all when the request fails", async () => {
-    // Not "draws zeros": `tornado` is [] without data, so the empty state
-    // shows instead of three bars that would read as a measured "no effect".
-    stubStatus(500);
-
-    const { container } = renderWithQuery(<WhatIf form={FORM} lastRun={FORM} />);
-
-    await waitFor(
-      () => expect(screen.getByText("Run an evaluation first")).toBeInTheDocument(),
-      { timeout: 3000 },
+  it("identifies a failed sensitivity request and retries the same submitted inputs", async () => {
+    let calls = 0;
+    const fetchStub = routeFetch([
+      ["POST", "/api/v1/what-if", () => ++calls === 1 ? jsonResponse({}, 503) : jsonResponse(SERVER_WHATIF)],
+    ]);
+    const { container } = renderWithQuery(
+      <WhatIf form={{ ...FORM, budget_usd: 250000 }} lastRun={FORM} />,
     );
+
+    expect(screen.getByRole("status")).toHaveTextContent("Calculating sensitivity");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sensitivity calculation failed.");
     expect(container.querySelectorAll(".wi-row")).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "Retry sensitivity" }));
+
+    expect(await screen.findByText("CO2 +20 t/yr")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const requests = callsOf(fetchStub);
+    expect(requests.map(call => call.url)).toEqual(["/api/v1/what-if", "/api/v1/what-if"]);
+    expect(requests[0].body).toMatchObject({ budget: 150000 });
+    expect(requests[1].body).toEqual(requests[0].body);
+  });
+
+  it("asks for the missing inputs before making a sensitivity request", () => {
+    const fetchStub = stubJson({});
+    renderWithQuery(<WhatIf form={{ ...FORM, country: "" }} lastRun={null} />);
+    expect(screen.getByText("Enter a country, budget, CO₂ reduction and social impact to calculate sensitivity.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry sensitivity" })).not.toBeInTheDocument();
+    expect(callsOf(fetchStub)).toHaveLength(0);
   });
 });
 
