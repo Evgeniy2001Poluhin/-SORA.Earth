@@ -45,6 +45,11 @@ class _StubRandomForest:
         return [[0.5, 0.5]]
 
 
+def _stub_make_features(_project, *, feature_scaler=None):
+    # The stub estimator ignores its inputs.
+    return None
+
+
 @pytest.fixture(scope="module")
 def stub_model_for_grid():
     """Monkeypatch rf_model, make_features and ensemble_model_v2 for grid tests only.
@@ -60,7 +65,7 @@ def stub_model_for_grid():
     original_ensemble = app.main.ensemble_model_v2
 
     app.main.rf_model = _StubRandomForest()
-    app.main.make_features = lambda p: None  # Not called when rf_model is stub
+    app.main.make_features = _stub_make_features
     app.main.ensemble_model_v2 = None  # Not used for numeric advice
 
     yield {
@@ -94,7 +99,7 @@ def real_model(stub_model_for_grid):
 
     # Restore stub
     app.main.rf_model = _StubRandomForest()
-    app.main.make_features = lambda p: None
+    app.main.make_features = _stub_make_features
     app.main.ensemble_model_v2 = None
 
 

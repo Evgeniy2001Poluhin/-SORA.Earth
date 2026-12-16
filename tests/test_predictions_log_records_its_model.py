@@ -6,12 +6,12 @@ pin what the writer records now, and that it records the model that actually
 computed the number -- taken with the model, not re-read once a reload may have
 replaced it.
 """
-from types import SimpleNamespace
 import itertools
 
 import numpy as np
 import pytest
 
+from app.model_loader import Champion
 from app.model_source import ModelSource
 
 
@@ -59,8 +59,14 @@ class _Model:
         return np.array([[1 - self.p, self.p]])
 
 
+class _IdentityScaler:
+    def transform(self, features):
+        return features.to_numpy()
+
+
 def _champion(model, source):
-    return SimpleNamespace(model=model, source=source)
+    return Champion(model=model, scaler=_IdentityScaler(), best_threshold=0.5,
+                    meta={}, metrics={}, source=source)
 
 
 class _Saver:
