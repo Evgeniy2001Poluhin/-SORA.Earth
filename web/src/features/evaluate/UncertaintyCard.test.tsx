@@ -46,8 +46,8 @@ describe("UncertaintyCard in mock mode", () => {
   it("marks the probability as unvalidated, with the note on the number", async () => {
     renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
 
-    await waitFor(() => expect(screen.getByText(/Tree vote \(RandomForest\) · unvalidated/)).toBeInTheDocument(), { timeout: 3000 });
-    expect(screen.getByText(/72\.3%/)).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
+    expect(await screen.findByText(/72\.3%/)).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
+    expect(screen.getByText(/Tree vote \(RandomForest\) · unvalidated/)).toBeInTheDocument();
   });
 
   it("labels the badge as tree agreement, not a confidence level", async () => {

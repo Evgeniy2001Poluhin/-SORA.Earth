@@ -8,6 +8,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/mock")>();
@@ -17,7 +18,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 import { UncertaintyCard } from "./UncertaintyCard";
 import { calibrationApi } from "@/api/endpoints/calibration";
 import { isMock } from "@/api/mock";
-import { renderWithQuery } from "@/test/utils";
+import { jsonResponse, renderWithQuery, routeFetch } from "@/test/utils";
 import { callsOf, scoreLikeNumbersIn, stubJson, stubStatus, stubTransportError } from "@/test/http";
 
 const PAYLOAD = {
@@ -100,51 +101,39 @@ describe("UncertaintyCard on the production path", () => {
     expect(scoreLikeNumbersIn({ ...(error as Error) })).toEqual([]);
   });
 
-  it("an empty 200 draws nothing rather than rendering 0.0%", async () => {
-    // #236. This test was written first to pin the defect: `if (!q.data)`
-    // guarded `undefined` while `{}` is truthy, and every read below was
-    // `?? 0`, so a 200 carrying nothing painted a complete confidence
-    // interval reading 0.0% — the #216 failure family, a page that looks
-    // normal showing numbers the model never produced. The guard now asks
-    // for the fields it renders, and this asserts the fix.
-    stubJson({});
-
+  it.each([
+    {},
+    { prediction: { mean: 0.6 }, tree_distribution: { n_trees: 33 } },
+    { prediction: { mean: 0.6 }, tree_distribution: { n_trees: 33, votes_for: 34 } },
+  ])("labels unusable votes in a successful response %j", async (payload) => {
+    stubJson(payload);
     const { container } = renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
 
-    // Give the query time to resolve, so this cannot pass merely by being
-    // asserted before the empty answer arrived.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-
-    expect(container.querySelector(".uncertainty-card")).toBeNull();
-    expect(container.textContent ?? "").not.toContain("0.0%");
+    expect(await screen.findByRole("alert")).toHaveTextContent("No usable tree votes were returned.");
+    expect(screen.getByRole("button", { name: "Retry tree vote" })).toBeVisible();
+    expect(container.textContent ?? "").not.toMatch(/\d+\.\d%|trees vote for success/);
   });
 
-  it("a partial 200 missing votes_for still draws nothing", async () => {
-    // Half an answer is not an answer: the card reads prediction.mean,
-    // tree_distribution.n_trees, and tree_distribution.votes_for, so any
-    // being absent has to mean the same thing as none arriving.
-    stubJson({
-      prediction: { mean: 0.6, median: 0.6, lower_90: 0.5, upper_90: 0.7 },
-      tree_distribution: { std: 0.02, n_trees: 33, min: 0.45, max: 0.75, p5: 0.5, p95: 0.7 }
-    });
+  it("labels a failed request and retries the same model inputs", async () => {
+    let calls = 0;
+    const fetchStub = routeFetch([
+      ["POST", "/api/v1/predict/uncertainty", () => ++calls === 1 ? jsonResponse({}, 503) : jsonResponse(SERVER_UNCERTAINTY)],
+    ]);
+    renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
 
-    const { container } = renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.getByRole("status")).toHaveTextContent("Loading tree vote");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Tree vote is unavailable.");
+    expect(screen.queryByText("60.0%")).not.toBeInTheDocument();
 
-    expect(container.querySelector(".uncertainty-card")).toBeNull();
-  });
+    await userEvent.click(screen.getByRole("button", { name: "Retry tree vote" }));
+    expect(await screen.findByText("20 of 33 trees vote for success")).toBeInTheDocument();
+    expect(screen.getByText("Mean probability across trees")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-  it("renders no interval at all when the request fails", async () => {
-    // The component's half: `if (!q.data) return null`. A failed request must
-    // leave nothing on screen that reads as a measured confidence interval.
-    stubStatus(500);
-
-    const { container } = renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
-
-    await waitFor(() => expect(container.querySelector(".uncertainty-card")).toBeNull(), {
-      timeout: 3000,
-    });
-    expect(container.textContent ?? "").not.toMatch(/%/);
+    const requests = callsOf(fetchStub);
+    expect(requests).toHaveLength(2);
+    expect(requests[0].body).toMatchObject({ budget: 150000, duration_months: 24 });
+    expect(requests[1].body).toEqual(requests[0].body);
   });
 
   it("does not render the old UI elements (5-95%, median, bar)", async () => {
