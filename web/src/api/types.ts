@@ -1,3 +1,5 @@
+import type { CalculationProvenance } from "./endpoints/history";
+
 export type RiskLevel = "Low" | "Medium" | "High";
 export interface EvaluateRequest {
   project_name: string; country: string; budget_usd: number;
@@ -7,6 +9,7 @@ export interface EvaluateRequest {
 export interface EvaluateResponse {
   /** Identity captured by this calculation; unrelated to the v2 registry. */
   model_identity?: string | null;
+  calculation_provenance?: CalculationProvenance;
   total_score: number; environment_score: number; social_score: number; economic_score: number;
   success_probability: number; success_probability_v2: number;
   recommendations: string[]; risk_level: RiskLevel;

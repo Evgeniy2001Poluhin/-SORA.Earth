@@ -19,7 +19,8 @@ import type { EvaluateRequest, EvaluateResponse, ExplainResponse, RiskLevel } fr
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/store/auth";
 import { saveAccess } from "@/app/access";
-import { isSessionEnded, session } from "@/lib/session";
+import { isSessionEnded } from "@/lib/session";
+import { usePdfDownload } from "@/lib/usePdfDownload";
 import { UncertaintyCard } from "./UncertaintyCard";
 import {
   FORMULA_PROBABILITY_LABEL, FORMULA_PROBABILITY_NOTE, SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE,
@@ -473,6 +474,9 @@ export function EvaluatePage() {
                   <Bar kind="soc" k="Social"      v={result.social_score}/>
                   <Bar kind="eco" k="Economic"    v={result.economic_score}/>
                 </div>
+                {result.calculation_provenance && (
+                  <CalculationProvenancePanel provenance={result.calculation_provenance} stored={run.save.kind === "saved"} />
+                )}
                 {recommendations.length > 0 && (
                   <div className="ev-recs">
                     <div className="eyebrow" style={{marginBottom:10}}>Recommendations</div>
@@ -553,18 +557,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
   onCreateVariant: (it: HistoryItem) => void;
 }) {
   const actor = useAuth((s) => s.user);
-  const [pdfPending, setPdfPending] = useState(false);
-  const [pdfError, setPdfError] = useState("");
-  const pdfRequest = useRef<AbortController | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      pdfRequest.current?.abort();
-      pdfRequest.current = null;
-    };
-  }, []);
+  const { download, pending: pdfPending, error: pdfError } = usePdfDownload();
   const it = query.data;
   const model = it?.calculation_provenance?.model;
   const probabilityLabel = isFormulaProbability(model?.identity, model?.status)
@@ -572,32 +565,6 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
     : model?.status === "confirmed" && isRecordedModelIdentity(model.identity)
       ? SUCCESS_PROBABILITY_LABEL
       : UNRECORDED_PROBABILITY_LABEL;
-  const downloadSavedPdf = async () => {
-    if (!it || !mounted.current || pdfRequest.current) return;
-    const controller = new AbortController();
-    pdfRequest.current = controller;
-    const epoch = session.epoch();
-    setPdfPending(true); setPdfError("");
-    try {
-      const blob = await reportApi.savedPdf(it.id, { signal: controller.signal });
-      // A transport may finish despite abort. A closed/replaced card no longer
-      // owns the download, even if its account is still signed in.
-      if (!mounted.current || controller.signal.aborted || !session.isCurrent(epoch)) return;
-      const url = URL.createObjectURL(blob);
-      try {
-        const link = document.createElement("a");
-        link.href = url; link.download = `SORA_Evaluation_${it.id}.pdf`;
-        document.body.appendChild(link); link.click(); link.remove();
-      } finally { URL.revokeObjectURL(url); }
-    } catch (error) {
-      if (mounted.current && session.isCurrent(epoch) && !controller.signal.aborted && !isSessionEnded(error)) {
-        setPdfError("Could not download the saved report. Please try again.");
-      }
-    } finally {
-      if (pdfRequest.current === controller) pdfRequest.current = null;
-      if (mounted.current && session.isCurrent(epoch)) setPdfPending(false);
-    }
-  };
   const complete = !!it && it.budget != null && it.co2_reduction != null && it.social_impact != null && it.duration_months != null;
   let body: React.ReactNode;
   if (invalid) body = <p role="alert" className="ev-snapshot-error">Evaluation not found or not available.</p>;
@@ -632,8 +599,9 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
       {linkedOriginalId(it) !== null && (
         <p className="ev-save-note"><Link to={"/compare/saved/" + it.id}>Compare with original</Link></p>
       )}
-      <SavedProvenance provenance={it.calculation_provenance}/>
-      <button type="button" className="ev-btn" disabled={pdfPending} onClick={downloadSavedPdf}>
+      <CalculationProvenancePanel provenance={it.calculation_provenance} />
+      <button type="button" className="ev-btn" disabled={pdfPending}
+        onClick={() => void download(signal => reportApi.savedPdf(it.id, { signal }), "SORA_Evaluation_" + it.id + ".pdf")}>
         {pdfPending ? "Preparing report…" : "Download saved PDF"}
       </button>
       {pdfError && <p role="alert">{pdfError}</p>}
@@ -662,7 +630,10 @@ function provenanceValue(value: unknown) {
   return String(value);
 }
 
-function SavedProvenance({provenance}:{provenance:HistoryItem["calculation_provenance"]}) {
+function CalculationProvenancePanel({ provenance, stored = true }: {
+  provenance: HistoryItem["calculation_provenance"];
+  stored?: boolean;
+}) {
   if (!provenance) return (
     <section className="ev-provenance" aria-label="Calculation provenance">
       <h4>Calculation provenance</h4>
@@ -683,7 +654,7 @@ function SavedProvenance({provenance}:{provenance:HistoryItem["calculation_prove
         <div><dt>Model used for probability</dt><dd>{model}</dd></div>
       </dl>
       <p>{CALCULATION_MODEL_NOTE}</p>
-      <h5>Stored inputs</h5>
+      <h5>{stored ? "Stored inputs" : "Submitted inputs"}</h5>
       <ul>
         {provenance.inputs.map((item) => <li key={item.name}>
           <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
@@ -711,7 +682,8 @@ function SavedProvenance({provenance}:{provenance:HistoryItem["calculation_prove
           </li>;
         })}
       </ul>
-      {provenance.response_context && <p>Additional response context was stored separately and was not used in the score.</p>}
+      {provenance.response_context && <p>Additional response context was not used in the score.</p>}
+      {!stored && <p>Calculate and save runs a new calculation and records its values.</p>}
     </section>
   );
 }

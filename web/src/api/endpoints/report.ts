@@ -16,11 +16,14 @@ async function pdfBlob(path: string, init: ApiInit): Promise<Blob> {
   if (signature !== "%PDF-") throw new Error("The server did not return a PDF report");
   return blob;
 }
+async function storedPdf(id: number, filename: string, signal?: AbortSignal): Promise<Blob> {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Invalid evaluation ID");
+  return pdfBlob("/history/" + id + "/" + filename, { method: "GET", cache: "no-store", signal });
+}
+
 export const reportApi={
-  savedPdf:async(id:number,opts:{signal?:AbortSignal}={}):Promise<Blob>=>{
-    if(!Number.isSafeInteger(id)||id<=0) throw new Error("Invalid evaluation ID");
-    return pdfBlob(`/history/${id}/report.pdf`,{method:"GET",cache:"no-store",signal:opts.signal});
-  },
+  savedPdf: (id: number, opts: { signal?: AbortSignal } = {}) => storedPdf(id, "report.pdf", opts.signal),
+  comparisonPdf: (id: number, opts: { signal?: AbortSignal } = {}) => storedPdf(id, "comparison.pdf", opts.signal),
   pdf:async(body:ReportRequest):Promise<Blob>=>{
     if(isMock){const txt=`SORA.earth ESG Report (mock)\nProject: ${body.project_name||"-"}\nScore: 72.3 / 100\nGenerated: ${new Date().toISOString()}`;return new Blob([txt],{type:"application/pdf"});}
     // The shared transport: Bearer, session abort, typed errors. The route itself

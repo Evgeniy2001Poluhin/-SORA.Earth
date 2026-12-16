@@ -77,3 +77,5 @@
 .cmp-saved-table thead th{color:var(--muted);font-weight:500;}
 .cmp-saved-table td{font-variant-numeric:tabular-nums;}
 @media (max-width:600px){.cmp-saved-table{padding:12px;}.cmp-saved-table th,.cmp-saved-table td{font-size:13px;}}
+.cmp-report-actions{margin-bottom:20px;}
+.cmp-report-actions p{margin:8px 0 0;color:var(--text);font-size:13px;}

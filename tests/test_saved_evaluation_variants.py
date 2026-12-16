@@ -34,6 +34,7 @@ def test_new_variant_keeps_original_and_appears_in_history(client, make_account)
     stored = detail(client, owner, eid)
     assert stored["source_evaluation_id"] == source
     assert stored["variant_of_evaluation_id"] == source
+    assert child.json()["calculation_provenance"] == stored["calculation_provenance"]
     assert stored["calculation_provenance"]["variant_of"] == {"evaluation_id": source}
     assert stored["budget"] == 350000
     assert detail(client, owner, source) == before
@@ -323,3 +324,67 @@ def test_variant_pdf_does_not_infer_deleted_source_from_a_missing_navigation_poi
     assert f"Variant of evaluation: {source}" in text
     assert "Original link: Unavailable" in text
     assert "No longer available" not in text
+
+
+def test_comparison_pdf_uses_saved_records_and_requires_access_to_both(client, make_account, monkeypatch):
+    import app.main as main
+
+    owner = make_account(prefix="brief-owner")
+    other = make_account(prefix="brief-other")
+    headers = bearer(owner.username)
+    source = save(client, owner, payload={**PROJECT, "name": "Оригинал — solar"}).json()["evaluation_id"]
+    child = save(client, owner, source=source, payload={
+        **PROJECT, "name": "Вариант — higher budget", "budget": 350000
+    }).json()["evaluation_id"]
+    before, after = detail(client, owner, source), detail(client, owner, child)
+    path = f"/api/v1/history/{child}/comparison.pdf"
+
+    def no_calculation(*args, **kwargs):
+        pytest.fail("A saved comparison must use recorded values")
+    monkeypatch.setattr(main, "calculate_esg", no_calculation)
+    monkeypatch.setattr(external_data, "get_country_context", no_calculation)
+
+    response = client.get(path, headers=headers)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["content-disposition"] == f'attachment; filename="SORA_Comparison_{child}.pdf"'
+    pages = PdfReader(BytesIO(response.content)).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    for expected in (f"Original #{source}", f"Variant #{child}", before["name"], after["name"],
+                     "250,000 USD", "350,000 USD", "Probability estimates are unvalidated",
+                     "sora-esg-project-v1"):
+        assert expected in text
+    a, b = before["total_score"], after["total_score"]
+    change = "0.00" if abs(b - a) < 0.005 else f"{b - a:+.2f}"
+    assert f"Total ESG index {a:.2f} {b:.2f} {change}" in text
+    assert detail(client, owner, source) == before
+    assert detail(client, owner, child) == after
+    assert client.get(path).status_code == 401
+    missing = client.get(f"/api/v1/history/{source}/comparison.pdf", headers=headers)
+    assert missing.status_code == 404
+    other_response = client.get(path, headers=bearer(other.username))
+    assert other_response.status_code == 404 and other_response.json() == missing.json()
+
+    # With a stale relation to another owner's current record the original
+    # lookup must apply its own access check and disclose no project data.
+    with database.SessionLocal.begin() as db:
+        row = db.get(Evaluation, source)
+        row.owner_user_id = other.id
+    denied = client.get(path, headers=headers)
+    assert denied.status_code == 404 and denied.json() == missing.json()
+
+
+def test_comparison_pdf_explains_differing_methods_and_defaulted_input(client, make_account):
+    owner = make_account(prefix="brief-methods")
+    source = save(client, owner).json()["evaluation_id"]
+    child = save(client, owner, source=source, payload={**PROJECT, "co2_per_capita": 0}).json()["evaluation_id"]
+    response = client.get(f"/api/v1/history/{child}/comparison.pdf", headers=bearer(owner.username))
+    assert response.status_code == 200
+    pages = PdfReader(BytesIO(response.content)).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert "Score changes are withheld because the recorded methods or weights are missing or differ." in text
+    assert "CO₂ per capita: 7.5" in text
+    assert "Formula-based estimate" in text

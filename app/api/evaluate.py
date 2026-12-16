@@ -260,21 +260,24 @@ async def evaluate_project(
     lat = cdata["lat"] + offset
     lon = cdata["lon"] + offset
 
+    from app.services.evaluation_provenance import build_snapshot
+
+    # Capture these from the completed calculation. Previewing a result does
+    # not persist this snapshot or reread today's inputs from another service.
+    snapshot = build_snapshot(
+        project=project,
+        region_name=region_name,
+        model_identity=model_version,
+        calculation=calculation_context[0],
+        response_context=result.get("external_context"),
+    ) if calculation_context else None
+
     evaluation_id = None
     if save:
-        # The predictions_log row is part of the save, not telemetry beside it:
-        # app/services/evaluation_store.py writes both in one transaction. It
-        # used to be `app.main.log_prediction`, a separate commit that
-        # swallowed its own failure.
+        if snapshot is None:
+            raise HTTPException(status_code=503, detail="Calculation provenance could not be recorded", headers=NO_STORE)
+        # The evaluation and its prediction log are committed together.
         from app.main import best_threshold
-        from app.services.evaluation_provenance import build_snapshot
-        snapshot = build_snapshot(
-            project=project,
-            region_name=region_name,
-            model_identity=model_version,
-            calculation=calculation_context[0],
-            response_context=result.get("external_context"),
-        )
         try:
             evaluation_id = save_evaluation(
                 owner_user_id=uuid.UUID(caller.user_id),
@@ -316,6 +319,10 @@ async def evaluate_project(
 
     # Identity captured by this computation, not a later registry/status read.
     result["model_identity"] = model_version
+    if snapshot is not None:
+        if variant_of is not None:
+            snapshot = {**snapshot, "variant_of": {"evaluation_id": variant_of}}
+        result["calculation_provenance"] = snapshot
     result["saved"] = evaluation_id is not None
     result["evaluation_id"] = evaluation_id
     if save:
@@ -508,6 +515,24 @@ def saved_evaluation_pdf(eval_id: int, request: Request, response: Response,
     return Response(render_saved_evaluation(row), media_type="application/pdf",
                     headers={**NO_STORE,
                              "Content-Disposition": f'attachment; filename="SORA_Evaluation_{eval_id}.pdf"'})
+
+
+@router.get("/history/{eval_id}/comparison.pdf", response_class=Response,
+            responses={200: {"content": {"application/pdf": {}}}})
+def saved_comparison_pdf(eval_id: int, request: Request, response: Response,
+                         actor: UserInfo = Depends(require_auth)):
+    # Read the live link only from an authorized variant. Apply the same
+    # access and audit rules to its original before rendering either record.
+    variant = get_evaluation_by_id(eval_id, request, response, actor)
+    original_id = variant.source_evaluation_id
+    if (original_id is None or original_id <= 0 or original_id == eval_id
+            or original_id != variant.variant_of_evaluation_id):
+        raise HTTPException(status_code=404, detail="Evaluation not found", headers=NO_STORE)
+    original = get_evaluation_by_id(original_id, request, response, actor)
+    from app.services.evaluation_report import render_saved_comparison
+    return Response(render_saved_comparison(original, variant), media_type="application/pdf",
+                    headers={**NO_STORE,
+                             "Content-Disposition": f'attachment; filename="SORA_Comparison_{eval_id}.pdf"'})
 
 
 @router.delete("/history/{eval_id}", response_model=HistoryDeleted)

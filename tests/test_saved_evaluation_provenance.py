@@ -295,8 +295,40 @@ def test_unsaved_calculation_returns_its_captured_identity_not_registry(client, 
     monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
     response = client.post("/api/v1/evaluate", json=PROJECT)
     assert response.status_code == 200
-    assert response.json()["model_identity"] == "seed:captured-by-calculation"
-    assert response.json()["saved"] is False
+    body = response.json()
+    assert body["model_identity"] == "seed:captured-by-calculation"
+    assert body["saved"] is False
+    snapshot = body["calculation_provenance"]
+    assert snapshot["model"]["identity"] == body["model_identity"]
+    benchmark = next(item for item in snapshot["calculation_values"] if item["name"] == "co2_per_capita")
+    assert (benchmark["source"], benchmark["period"], benchmark["retrieved_at"]) == ("World Bank", 2024, "2026-09-29")
+
+
+def test_preview_shows_requested_zero_and_effective_default_without_writing(client, make_account, monkeypatch):
+    owner = make_account(prefix="prov-preview-zero")
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+    payload = {**PROJECT, "co2_per_capita": 0}
+    headers = bearer(owner.username)
+    with database.SessionLocal() as db:
+        counts = db.query(Evaluation).count(), db.query(PredictionLog).count()
+    preview = client.post("/api/v1/evaluate", json=payload, headers=headers)
+    assert preview.status_code == 200
+    assert preview.headers["cache-control"] == "private, no-store"
+    body = preview.json()
+    assert body["saved"] is False and body["evaluation_id"] is None
+    snapshot = body["calculation_provenance"]
+    assert snapshot["model"]["status"] == "not_applicable"
+    assert next(item["value"] for item in snapshot["inputs"] if item["name"] == "co2_per_capita") == 0
+    effective = next(item for item in snapshot["calculation_values"] if item["name"] == "co2_per_capita")
+    assert effective["value"] == 7.5
+    assert effective["source"] == "SORA.Earth methodology default"
+    with database.SessionLocal() as db:
+        assert (db.query(Evaluation).count(), db.query(PredictionLog).count()) == counts
+
+    saved = client.post("/api/v1/evaluate?save=true", json=payload, headers=headers)
+    assert saved.status_code == 201
+    assert saved.json()["calculation_provenance"] == snapshot
+    assert _detail(client, owner, saved.json()["evaluation_id"])["calculation_provenance"] == snapshot
 
 
 def test_macro_response_does_not_claim_a_model(client, monkeypatch):

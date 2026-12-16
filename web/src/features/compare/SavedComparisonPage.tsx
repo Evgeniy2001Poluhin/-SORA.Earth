@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "@/api/client";
+import { reportApi } from "@/api/endpoints/report";
+import { usePdfDownload } from "@/lib/usePdfDownload";
 import { historyApi, linkedOriginalId, type HistoryItem } from "@/api/endpoints/history";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { useAuth } from "@/store/auth";
@@ -122,6 +124,7 @@ function RecordCard({ label, row }: { label: string; row: HistoryItem }) {
 }
 
 function Comparison({ original, variant }: { original: HistoryItem; variant: HistoryItem }) {
+  const { download, pending, error } = usePdfDownload();
   const baseInputs = recordedInputs(original);
   const variantInputs = recordedInputs(variant);
   const fields = [...new Set([...baseInputs.keys(), ...variantInputs.keys()])].filter(name => {
@@ -145,6 +148,14 @@ function Comparison({ original, variant }: { original: HistoryItem; variant: His
 
   return (
     <>
+      <div className="cmp-report-actions">
+        <button type="button" className="btn-primary" disabled={pending}
+          onClick={() => void download(signal => reportApi.comparisonPdf(variant.id, { signal }),
+            "SORA_Comparison_" + variant.id + ".pdf")}>
+          {pending ? "Preparing report…" : "Download comparison PDF"}
+        </button>
+        {error && <p role="alert">{error}</p>}
+      </div>
       <div className="cmp-grid">
         <RecordCard label="Original" row={original} />
         <RecordCard label="Variant" row={variant} />
@@ -217,7 +228,7 @@ export function SavedComparisonPage() {
         : denied || (!query.isError && !query.data) ? <p role="alert">{UNAVAILABLE}</p>
         : query.isError ? <><p role="alert">Could not load the saved comparison.</p>
           <button type="button" className="btn-primary" onClick={() => void query.refetch()}>Retry</button></>
-        : query.data && <Comparison {...query.data} />}
+        : query.data && <Comparison key={user.user_id + ":" + epoch + ":" + id} {...query.data} />}
     </div>
   );
 }

@@ -38,6 +38,9 @@ test('anonymous: calculate shows a result, writes nothing, save requires sign-in
 
   await expect(page.locator('.ev-score-sub')).toHaveText('/ 100 · ESG SCORE');
   await expect(page.locator('.ev-result h2')).toHaveText('Anonymous Test Project');
+  const provenance = page.getByRole('region', {name: 'Calculation provenance'});
+  await expect(provenance.getByRole('heading', {name: 'Submitted inputs'})).toBeVisible();
+  await expect(provenance.getByText('World Bank', {exact: false}).first()).toBeVisible();
   await expect(page.locator('.ev-save-ok')).toHaveCount(0);
 
   // Nothing was written: the same evaluation ids and the same log size.

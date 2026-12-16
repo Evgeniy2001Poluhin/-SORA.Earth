@@ -17,7 +17,7 @@
  * calling it with nothing.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { QueryClient } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -96,6 +96,34 @@ describe("EvaluatePage when the API answers with nothing", () => {
     expect(container.querySelector(".ev-bar.eco .v")).toHaveTextContent("—");
     expect(screen.getByText("Risk not returned")).toBeVisible();
     expect(screen.getByRole("button", { name: "Download PDF" })).toBeEnabled();
+  });
+
+  it("shows which submitted value was defaulted in an unsaved assessment", async () => {
+    const fetch = stubJson({
+      total_score: 61.5, model_identity: "formula:macro", saved: false,
+      calculation_provenance: {
+        schema_version: 1,
+        methodology: {id: "sora-esg-macro-v1", calculation_kind: "macro", weights: {}},
+        location: {country: "Germany"},
+        inputs: [{name: "co2_per_capita", value: 0, unit: "tCO2e/person/year"}],
+        calculation_values: [{
+          name: "co2_per_capita", value: 7.5, unit: "tCO2e/person/year", source: "SORA.Earth methodology default",
+        }],
+        model: {status: "not_applicable", identity: null},
+      },
+    });
+    renderPage();
+    await runEvaluation();
+
+    const provenance = within(await screen.findByRole("region", {name: "Calculation provenance"}));
+    expect(provenance.getByRole("heading", {name: "Submitted inputs"})).toBeVisible();
+    const [submitted, used] = provenance.getAllByRole("listitem");
+    expect(submitted).toHaveTextContent("co2_per_capita: 0 tCO2e/person/year");
+    expect(used).toHaveTextContent("co2_per_capita: 7.5 tCO2e/person/year; SORA.Earth methodology default");
+    expect(used).toHaveTextContent("Default applied (submitted: 0 tCO2e/person/year)");
+    expect(callsOf(fetch).filter(call => call.url.startsWith("/api/v1/evaluate"))).toEqual([
+      expect.objectContaining({url: "/api/v1/evaluate"}),
+    ]);
   });
 
   it("renders the score when the server actually sends one", async () => {

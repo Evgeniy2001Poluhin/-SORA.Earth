@@ -91,7 +91,7 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
  expect(await getHistoryIds(baseURL!,token),'PDF download must not create another saved evaluation').toEqual([child,source]);
  expect(await getRecord(baseURL!,token,source)).toEqual(before);
  expect(await getRecord(baseURL!,token,child)).toEqual(stored);
- const seeStoredComparison = async () => {
+ const seeStoredComparison = async (downloadBrief = false) => {
   await page.getByRole('link',{name:'Compare with original',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Saved comparison'})).toBeVisible();
   const inputs = page.getByRole('table',{name:'Changed inputs'});
@@ -108,9 +108,27 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
    Math.abs(change) < 0.005 ? '0.00' : (change > 0 ? '+' : '') + change.toFixed(2),
   ]);
   expect(await inputs.evaluate(table => table.scrollWidth <= table.clientWidth)).toBe(true);
+  if (downloadBrief) {
+   const briefResponse = page.waitForResponse(r => new URL(r.url()).pathname === API + '/history/' + child + '/comparison.pdf');
+   const briefDownload = page.waitForEvent('download');
+   await page.getByRole('button', {name: 'Download comparison PDF', exact: true}).click();
+   expect((await briefResponse).status()).toBe(200);
+   const brief = await briefDownload;
+   expect(await brief.failure()).toBeNull();
+   expect(brief.suggestedFilename()).toBe('SORA_Comparison_' + child + '.pdf');
+   const briefStream = await brief.createReadStream();
+   expect(briefStream).not.toBeNull();
+   const briefChunks: Buffer[] = [];
+   for await (const chunk of briefStream!) briefChunks.push(Buffer.from(chunk));
+   const briefText = pdfText(Buffer.concat(briefChunks));
+   expect(briefText).toContain(before.body.name);
+   expect(briefText).toContain(stored.body.name);
+   expect(briefText).toContain(Number(before.body.budget).toLocaleString('en-US') + ' USD');
+   expect(briefText).toContain(Number(stored.body.budget).toLocaleString('en-US') + ' USD');
+  }
   await page.getByRole('link',{name:'Вариант — larger budget',exact:true}).click();
  };
- await seeStoredComparison();
+ await seeStoredComparison(true);
  await seeStoredComparison();
  expect(calculations, 'Opening the comparison and reopening it must not calculate or save').toEqual([]);
  expect(await getHistoryIds(baseURL!,token)).toEqual([child,source]);
