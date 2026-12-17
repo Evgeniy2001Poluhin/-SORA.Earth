@@ -326,15 +326,24 @@ def test_variant_pdf_does_not_infer_deleted_source_from_a_missing_navigation_poi
     assert "No longer available" not in text
 
 
-def test_comparison_pdf_uses_saved_records_and_requires_access_to_both(client, make_account, monkeypatch):
+@pytest.mark.parametrize("original_name, variant_name", [
+    ("Оригинал — solar", "Вариант — higher budget"),
+    ("Солнечная электростанция промышленной площадки, очередь А-117",
+     "Солнечная электростанция промышленной площадки, очередь Б-218"),
+    ("Модернизация объектов теплоснабжения северного района промышленной зоны — этап А-117 с заменой насосных станций",
+     "Модернизация объектов теплоснабжения северного района промышленной зоны — этап Б-218 с заменой насосных станций"),
+], ids=["short", "shared-prefix", "two-lines"])
+def test_comparison_pdf_uses_saved_records_and_requires_access_to_both(
+    client, make_account, monkeypatch, original_name, variant_name
+):
     import app.main as main
 
     owner = make_account(prefix="brief-owner")
     other = make_account(prefix="brief-other")
     headers = bearer(owner.username)
-    source = save(client, owner, payload={**PROJECT, "name": "Оригинал — solar"}).json()["evaluation_id"]
+    source = save(client, owner, payload={**PROJECT, "name": original_name}).json()["evaluation_id"]
     child = save(client, owner, source=source, payload={
-        **PROJECT, "name": "Вариант — higher budget", "budget": 350000
+        **PROJECT, "name": variant_name, "budget": 350000
     }).json()["evaluation_id"]
     before, after = detail(client, owner, source), detail(client, owner, child)
     path = f"/api/v1/history/{child}/comparison.pdf"

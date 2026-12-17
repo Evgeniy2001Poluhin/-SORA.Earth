@@ -47,6 +47,10 @@ records again. A missing original link or a failed read leaves the pair unavaila
 Opening the comparison never recalculates or saves an evaluation. **Save conclusion**
 writes a separate note on the variant.
 
+In the downloaded brief, match each project name to the saved ID beside it.
+Long names wrap to two lines. An ellipsis indicates omitted text. Open the
+corresponding saved record to check the full name.
+
 The page shows changed project inputs, stored component scores and the origins
 of both probabilities. Score changes require matching methodology and weights.
 If two complete snapshots have different component weights, **Checks before

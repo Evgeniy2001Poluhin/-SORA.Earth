@@ -9,10 +9,12 @@ test('country references match both saved snapshots on desktop, mobile and in th
   await signInUI(page, owner, SPECIALIST_PASSWORD, '/history');
   const token = (await sessionToken(page))!;
 
-  const save = async (region: string, original?: number) => {
+  const originalName = 'Солнечная электростанция промышленной площадки, очередь А-117';
+  const variantName = 'Солнечная электростанция промышленной площадки, очередь Б-218';
+  const save = async (name: string, region: string, original?: number) => {
     const response = await page.request.post(API + '/evaluate?save=true' + (original ? '&variant_of=' + original : ''), {
       headers: apiHeaders(token, true),
-      data: {name: 'Benchmark check', region, budget: 250000, co2_reduction: 210,
+      data: {name, region, budget: 250000, co2_reduction: 210,
         social_impact: 8, duration_months: 24, category: 'Solar Energy'},
     });
     expect(response.status()).toBe(201);
@@ -25,8 +27,8 @@ test('country references match both saved snapshots on desktop, mobile and in th
     expect(saved.calculation_provenance.location.benchmark_country).toBe(region);
     return {id: saved.evaluation_id, co2: [item.value, item.unit].join(' ')};
   };
-  const original = await save('Germany');
-  const variant = await save('France', original.id);
+  const original = await save(originalName, 'Germany');
+  const variant = await save(variantName, 'France', original.id);
   expect(variant.co2).not.toBe(original.co2);
   await page.goto('/compare/saved/' + variant.id);
   const link = page.getByRole('link', {name: 'Review reference changes'});
@@ -34,6 +36,11 @@ test('country references match both saved snapshots on desktop, mobile and in th
   const row = table.getByRole('row', {name: /CO₂ per capita · Value/});
   for (const viewport of [{width: 1280, height: 900}, {width: 390, height: 844}]) {
     await page.setViewportSize(viewport);
+    for (const [name, id] of [[originalName, original.id], [variantName, variant.id]] as const) {
+      const record = page.getByRole('link', {name, exact: true});
+      await expect(record).toBeVisible();
+      await expect(record).toHaveAttribute('href', '/evaluate?snapshot=' + id);
+    }
     await link.click();
     await expect(row).toBeInViewport();
     await expect(table.getByRole('row', {name: /Benchmark country/}).getByRole('cell')).toHaveText(['Germany', 'France']);
@@ -47,6 +54,8 @@ test('country references match both saved snapshots on desktop, mobile and in th
   const chunks: Buffer[] = [];
   for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
   const text = pdfText(Buffer.concat(chunks)).replace(/\s+/gu, ' ');
+  expect(text).toContain(originalName);
+  expect(text).toContain(variantName);
   expect(text).toContain('Benchmark country Germany France');
   expect(text).toContain(['CO₂ per capita · Value', original.co2, variant.co2].join(' '));
   expect(text).toContain('These differences alone do not establish why a score changed.');

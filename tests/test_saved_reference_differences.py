@@ -112,6 +112,8 @@ def test_equivalent_metadata_and_non_reference_values_do_not_create_differences(
 
 def test_one_page_brief_discloses_overflow_without_losing_conclusion_or_warning():
     a, b = _assessment(), _assessment()
+    a.id, b.id = 123456, 654321
+    a.name, b.name = "Ш" * 250 + "А-117", "Ш" * 250 + "Б-218"
     for change, row in enumerate([a, b]):
         snapshot = row.calculation_provenance
         snapshot["inputs"] = [dict(name=f"entry_{i}", value=i + change) for i in range(10)]
@@ -124,6 +126,7 @@ def test_one_page_brief_discloses_overflow_without_losing_conclusion_or_warning(
     pages = PdfReader(BytesIO(render_saved_comparison(a, b, note))).pages
     assert len(pages) == 1
     text = " ".join(pages[0].extract_text().split())
+    assert text.index("Original #123456") < text.index("А-117") < text.index("Variant #654321") < text.index("Б-218")
     assert "Reference changes" in text and "CODE.0" in text and "CODE.1" in text
     assert "See saved comparison for all reference changes" in text
     assert "Specialist conclusion" in text and "END" in text
@@ -245,3 +248,13 @@ def test_other_method_differences_are_reported_without_claiming_component_change
     assert evidence.method_status == "different"
     assert evidence.review_points == [message]
     assert all(score.change is None for score in evidence.scores)
+
+
+def test_long_project_names_with_the_difference_in_the_middle():
+    a, b = _assessment(), _assessment()
+    a.name = "Общий префикс " * 7 + "А-117" + " однотипное описание" * 6
+    b.name = a.name.replace("А-117", "Б-218")
+    page = PdfReader(BytesIO(render_saved_comparison(a, b))).pages[0]
+    text = " ".join(page.extract_text().split())
+    assert "А-117" in text and "Б-218" in text
+    assert "…" in text

@@ -180,6 +180,38 @@ def _brief_row(pdf, cells, widths, *, header=False):
     pdf.ln(6)
 
 
+def _brief_project_names(pdf, original, variant):
+    """Keep the saved ID beside its own title, with at most two lines per title."""
+    label_width = 43
+    width = pdf.epw - label_width
+    names = [" ".join((row.name or "").split()) or "Unnamed evaluation" for row in (original, variant)]
+    pdf.set_font("DejaVu", "", 9)
+    # When names need more than two lines, retain the first difference
+    # (often a phase number) and the site code at the end.
+    difference = next((i for i, (a, b) in enumerate(zip(*names)) if a != b), None)
+    for name, role, row in zip(names, ("Original", "Variant"), (original, variant)):
+        lines = pdf.multi_cell(width, 5, name, align="L", dry_run=True, output="LINES")
+        if len(lines) > 2:
+            start = len(lines[0])
+            if difference is not None:
+                start = max(start, difference - 8)
+            rest = name[start:].strip()
+            last = "…" + rest
+            keep = len(rest) // 2
+            while keep and pdf.get_string_width(last) > width - 2 * pdf.c_margin:
+                last = "…" + rest[:keep].rstrip() + "…" + rest[-keep:].lstrip()
+                keep -= 1
+            lines = [lines[0], last]
+        top = pdf.get_y()
+        height = 5 * len(lines) + 1
+        pdf.set_font("DejaVu", "B", 9)
+        pdf.cell(label_width, height, f"{role} #{row.id}", fill=True)
+        pdf.set_font("DejaVu", "", 9)
+        pdf.multi_cell(width, 5, "\n".join(lines), align="L")
+        pdf.set_xy(pdf.l_margin, top + height)
+        pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
+
+
 def _brief_section(pdf, title):
     pdf.ln(2)
     pdf.set_font("DejaVu", "B", 11)
@@ -234,8 +266,7 @@ def render_saved_comparison(original, variant, note=None):
     pdf.set_text_color(28, 36, 31)
 
     pair_widths = (50, 70, 70)
-    _brief_row(pdf, ("Saved assessment", f"Original #{original.id}", f"Variant #{variant.id}"), pair_widths, header=True)
-    _brief_row(pdf, ("Project", original.name or "Unnamed evaluation", variant.name or "Unnamed evaluation"), pair_widths)
+    _brief_project_names(pdf, original, variant)
 
     evidence = comparison_evidence(original, variant)
     total = evidence.scores[0]
