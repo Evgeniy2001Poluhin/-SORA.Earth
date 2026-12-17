@@ -27,6 +27,18 @@ def _new_pdf():
     return pdf
 
 
+class UnsupportedPdfCharacters(ValueError):
+    """The embedded fonts cannot represent some of the recorded text."""
+
+
+def _complete_pdf(pdf):
+    # fpdf2 tracks missing glyphs during layout. Calling output() would only
+    # log them and return a document with gaps, even for negations or units.
+    if any(font.missing_glyphs for font in pdf.fonts.values()):
+        raise UnsupportedPdfCharacters()
+    return bytes(pdf.output())
+
+
 def render_saved_evaluation(row):
     pdf = _new_pdf()
     pdf.set_font("DejaVu", "B", 18)
@@ -142,8 +154,7 @@ def render_saved_evaluation(row):
                 if reference:
                     line += "\n" + " · ".join(reference)
                 block.multi_cell(0, 6, line, align="L")
-    result = pdf.output(dest="S")
-    return result.encode("latin-1") if isinstance(result, str) else bytes(result)
+    return _complete_pdf(pdf)
 
 
 def _probability_source(row):
@@ -347,5 +358,4 @@ def render_saved_comparison(original, variant, note=None):
     pdf.ln(3)
     pdf.set_font("DejaVu", "", 9)
     pdf.multi_cell(0, 5, "Probability estimates are unvalidated. Both scores are shown as saved.", align="L")
-    result = pdf.output(dest="S")
-    return result.encode("latin-1") if isinstance(result, str) else bytes(result)
+    return _complete_pdf(pdf)

@@ -134,4 +134,27 @@ test('country references match both saved snapshots on desktop, mobile and in th
       await other.close();
     }
   });
+
+  await test.step('a missing negation must never become an affirmative decision in a PDF', async () => {
+    const editor = page.getByLabel('Specialist conclusion', {exact: true});
+    const saveButton = page.getByRole('button', {name: 'Save conclusion', exact: true});
+    const unsafe = '❌ Согласовать проект';
+    await editor.fill(unsafe);
+    await saveButton.click();
+    await expect(page.getByText('Conclusion saved.', {exact: true})).toBeVisible();
+    const blocked = page.waitForResponse(r => new URL(r.url()).pathname === path + '.pdf');
+    await download.click();
+    expect((await blocked).status()).toBe(422);
+    await expect(page.getByRole('alert')).toContainText('font cannot display');
+    await expect(editor).toHaveValue(unsafe);
+    expect(downloads).toBe(2);
+
+    const words = 'Не согласовывать. Проверить CO₂ ≥ 5 т/год.';
+    await editor.fill(words);
+    await saveButton.click();
+    await expect(page.getByText('Conclusion saved.', {exact: true})).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(await readBrief()).toContain(words);
+    expect(downloads).toBe(3);
+  });
 });

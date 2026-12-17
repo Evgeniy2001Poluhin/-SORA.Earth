@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ApiError } from "@/api/client";
 import { isSessionEnded, session } from "./session";
 
 export function usePdfDownload() {
@@ -40,12 +41,18 @@ export function usePdfDownload() {
         URL.revokeObjectURL(url);
       }
     } catch (reason) {
-      if (isCurrent() && !isSessionEnded(reason)) setError("Could not download the saved report. Please try again.");
+      if (isCurrent() && !isSessionEnded(reason)) {
+        const unsupported = reason instanceof ApiError && reason.status === 422 &&
+          reason.reasonCode === "unsupported_pdf_characters";
+        setError(unsupported
+          ? "PDF export stopped because the font cannot display some characters. Review the saved text on screen."
+          : "Could not download the saved report. Please try again.");
+      }
     } finally {
       if (request.current === controller) request.current = null;
       if (isCurrent()) setPending(false);
     }
   };
 
-  return { download, pending, error };
+  return { download, pending, error, clearError: () => setError("") };
 }

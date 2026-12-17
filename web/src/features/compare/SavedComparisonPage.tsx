@@ -106,7 +106,7 @@ function ConclusionConflict({ originalId, variantId, resolve, reload }: {
 
 function Comparison({ comparison, reload }: { comparison: SavedComparison; reload: () => void }) {
   const { original, variant, evidence, can_edit_note: canEdit } = comparison;
-  const { download, pending, error } = usePdfDownload();
+  const { download, pending, error, clearError } = usePdfDownload();
   const [storedNote, setStoredNote] = useState(comparison.note);
   const [reloadRequired, setReloadRequired] = useState(false);
   async function loadBrief(signal: AbortSignal) {
@@ -126,6 +126,7 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
     gcTime: 0,
     mutationFn: (note: string | null) => historyApi.saveComparisonNote(variant.id, note, storedNote),
     onSuccess: ({ note }) => {
+      clearError();
       setStoredNote(note);
       setDraft(note ?? "");
       setUpdated(true);
@@ -207,6 +208,7 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
           {updated && !reloadRequired && <p role="status">{storedNote ? "Conclusion saved." : "Conclusion removed."}</p>}
           {conflict ? <ConclusionConflict originalId={original.id} variantId={variant.id} reload={reload}
             resolve={(note, choice) => {
+              clearError();
               setStoredNote(note);
               if (choice === "saved") setDraft(note ?? "");
               setUpdated(false);

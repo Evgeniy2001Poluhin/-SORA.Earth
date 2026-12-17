@@ -445,6 +445,54 @@ def test_comparison_pdf_refuses_a_stale_conclusion_before_rendering(client, make
     assert client.get(pdf, headers={**headers, field: revision(None)}).status_code == 200
 
 
+def test_pdf_refuses_to_drop_symbols_from_a_saved_conclusion(client, make_account):
+    from hashlib import sha256
+
+    owner = make_account(prefix="glyph-owner")
+    other = make_account(prefix="glyph-other")
+    headers = bearer(owner.username)
+    source = save(client, owner).json()["evaluation_id"]
+    variant = save(client, owner, source=source).json()["evaluation_id"]
+    base = f"/api/v1/history/{variant}/comparison"
+    field = "X-Sora-Comparison-Revision"
+    note = "❌ Согласовать проект, участок 100 ㎡"
+    assert client.put(base + "-note", headers=headers, json={"note": note, "previous_note": None}).status_code == 200
+    revision = sha256(f"{source}:{variant}:{note}".encode()).hexdigest()
+    pdf = base + ".pdf"
+    assert client.get(pdf, headers={field: revision}).status_code == 401
+    assert client.get(pdf, headers={**bearer(other.username), field: revision}).status_code == 404
+    assert client.get(pdf, headers={**headers, field: "stale"}).status_code == 409
+    for request_headers in (headers, {**headers, field: revision}):
+        rejected = client.get(pdf, headers=request_headers)
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["reason_code"] == "unsupported_pdf_characters"
+        assert rejected.headers["cache-control"] == "private, no-store"
+        assert "content-disposition" not in rejected.headers and field not in rejected.headers
+        assert "Согласовать" not in rejected.text and "❌" not in rejected.text
+    assert client.get(base, headers=headers).json()["note"] == note
+    replacement = "Не согласовывать. Проверить CO₂ ≥ 5 т/год, участок 100 м²."
+    assert client.put(base + "-note", headers=headers, json={"note": replacement, "previous_note": note}).status_code == 200
+    assert client.get(pdf, headers={**headers, field: revision}).status_code == 409
+    exported = client.get(pdf, headers=headers)
+    assert exported.status_code == 200
+    assert replacement in PdfReader(BytesIO(exported.content)).pages[0].extract_text()
+
+
+def test_pdf_refuses_to_drop_units_from_a_saved_project_name(client, make_account):
+    owner = make_account(prefix="units-owner")
+    headers = bearer(owner.username)
+    payload = {**PROJECT, "name": "Участок 100 ㎡"}
+    source = save(client, owner, payload=payload).json()["evaluation_id"]
+    variant = save(client, owner, source=source).json()["evaluation_id"]
+    for path in (f"{source}/report.pdf", f"{variant}/comparison.pdf"):
+        rejected = client.get("/api/v1/history/" + path, headers=headers)
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["reason_code"] == "unsupported_pdf_characters"
+        assert rejected.headers["cache-control"] == "private, no-store"
+        assert "content-disposition" not in rejected.headers and "Участок" not in rejected.text
+    assert detail(client, owner, source)["name"] == payload["name"]
+
+
 def test_comparison_summary_and_conclusion_are_private_and_reopen_unchanged(client, make_account):
     owner = make_account(prefix="conclusion-owner")
     specialist = make_account(prefix="conclusion-other")

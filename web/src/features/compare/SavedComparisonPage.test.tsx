@@ -399,4 +399,29 @@ describe("saved comparison", () => {
     expect(screen.queryByText("Other private note")).not.toBeInTheDocument();
     expect(callsOf(fetches)).toHaveLength(4);
   });
+
+  it("explains a refused incomplete PDF and clears the warning after saving corrected text", async () => {
+    const user = userEvent.setup();
+    const note = "❌ Согласовать проект";
+    routeFetch([
+      ["GET", PATH, () => jsonResponse({ ...PAIR, note })],
+      ["GET", PATH + ".pdf", () => jsonResponse({
+        detail: { reason_code: "unsupported_pdf_characters", message: "Internal server message" },
+      }, 422)],
+      ["PUT", NOTE_PATH, () => jsonResponse({ note: "Не согласовывать" })],
+    ]);
+    openComparison();
+    const editor = await screen.findByDisplayValue(note);
+    await user.click(screen.getByRole("button", { name: "Download comparison PDF" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/font cannot display/);
+    expect(alert).not.toHaveTextContent("Internal server message");
+    expect(editor).toHaveValue(note);
+    expect(editor).toBeEnabled();
+    await user.clear(editor);
+    await user.type(editor, "Не согласовывать");
+    await user.click(screen.getByRole("button", { name: "Save conclusion" }));
+    expect(await screen.findByText("Conclusion saved.")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });
