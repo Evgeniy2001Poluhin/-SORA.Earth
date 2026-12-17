@@ -27,6 +27,7 @@ function RecordCard({ label, row }: { label: string; row: HistoryItem }) {
   return (
     <section className="card cmp-col cmp-saved-card">
       <h2>{label}</h2>
+      <small>Evaluation #{row.id}</small>
       <Link to={"/evaluate?snapshot=" + row.id}>{row.name ?? "Unnamed evaluation"}</Link>
       <dl>
         <div><dt>Saved</dt><dd>{formatSavedAt(row)}</dd></div>

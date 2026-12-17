@@ -1,7 +1,7 @@
 import {
   test, expect, apiHeaders,
   getAdminToken, createSpecialist, uniqueName, SPECIALIST_PASSWORD, signInUI, signOutUI,
-  fillEvaluationForm, saveButton, isSaveRequest, getHistory, getHistoryIds, getRecord, sessionToken,
+  fillEvaluationForm, saveButton, isSaveRequest, getHistory, getHistoryIds, getRecord, sessionToken, pdfText,
 } from './helpers';
 
 /**
@@ -36,6 +36,34 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   expect(Number.isSafeInteger(evalId) && evalId > 0).toBe(true);
   await expect(page.locator('.ev-save-ok')).toContainText(`Saved as evaluation #${evalId}.`);
 
+  await expect(page.getByRole('link', { name: 'Open saved evaluation', exact: true }))
+    .toHaveAttribute('href', `/evaluate?snapshot=${evalId}`);
+
+  await test.step('the printed summary identifies this exact saved calculation', async () => {
+    const opened = page.context().waitForEvent('page');
+    await page.getByRole('button', { name: 'Print summary', exact: true }).click();
+    const preview = await opened;
+    try {
+      await expect(preview.locator('h1')).toHaveText(projectName);
+      await expect(preview.locator('.record')).toContainText(`Saved evaluation #${evalId}`);
+      const bytes = await preview.pdf({
+        path: test.info().outputPath('saved-summary.pdf'),
+        format: 'A4', printBackground: true,
+        margin: { top: '12mm', bottom: '12mm', left: '12mm', right: '12mm' },
+      });
+      const printed = pdfText(bytes).replace(/\s+/gu, ' ');
+      expect(printed).toContain(`Saved evaluation #${evalId}`);
+      expect(printed).toContain('Download saved PDF');
+      expect(printed).not.toContain('Unsaved calculation');
+      expect(printed).toContain(projectName);
+      expect(printed).toContain(body.total_score.toFixed(1));
+      expect(printed).toContain(body.calculation_provenance.methodology.id);
+      expect(printed).toContain(body.calculation_provenance.location.benchmark_country);
+    } finally {
+      await preview.close();
+    }
+  });
+
   // Give a second request every chance to appear, then count.
   await page.waitForTimeout(1500);
   expect(saveRequests).toHaveLength(1);
@@ -56,9 +84,11 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
 
   // The single row opens the saved record by its id.
   await expect(page.locator('.hist-item')).toHaveCount(1);
+  await expect(page.locator('.hist-item')).toContainText(`Evaluation #${evalId}`);
   await page.locator('.hist-item').click();
   await page.waitForURL((u) => u.pathname === '/evaluate' && u.searchParams.get('snapshot') === String(evalId));
   const card = page.getByRole('region', { name: 'Saved evaluation' });
+  await expect(card.getByRole('heading', { level: 3, name: `Saved evaluation #${evalId}`, exact: true })).toBeVisible();
   await expect(card.getByRole('heading', { level: 2 })).toHaveText(projectName);
   await expect(card.getByRole('alert')).toHaveCount(0);
 

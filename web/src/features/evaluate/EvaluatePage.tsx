@@ -105,7 +105,7 @@ export function EvaluatePage() {
   const runRevision = useRef(0);
   const [busy, setBusy] = useState<null | "calculate" | "save">(null);
   const [submitProblem, setSubmitProblem] = useState<string | null>(null);
-  const [pdfPreviewBlocked, setPdfPreviewBlocked] = useState(false);
+  const [printBlocked, setPrintBlocked] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("project");
   const [searchParams, setSearchParams] = useSearchParams();
   // A second click before React re-renders the disabled button must not send a
@@ -241,7 +241,7 @@ export function EvaluatePage() {
       }
       // A late simulation from the previous evaluation must not populate this one.
       mcMut.reset();
-      setPdfPreviewBlocked(false);
+      setPrintBlocked(false);
       setRun({ revision: ++runRevision.current, inputs: payload, result: answer, save });
       if (save.kind === "saved") {
         void qc.invalidateQueries({ queryKey: ["history"] });
@@ -269,10 +269,14 @@ export function EvaluatePage() {
     }
   };
 
-  const downloadPDF = () => {
+  const printSummary = () => {
     // The inputs this result was computed from, not whatever the form holds now.
-    const inputs = run?.inputs;
-    if (!inputs) return;
+    if (!run || !result || inFlight.current) return;
+    const { inputs, save } = run;
+    const record = save.kind === "saved" ? `Saved evaluation #${save.id}` : "Unsaved calculation";
+    const guidance = save.kind === "saved"
+      ? "For the full report, open this number in History and select Download saved PDF."
+      : "This calculation has no entry in History. Calculate and save runs a new calculation.";
     const escapeHtml = (s: string | number | undefined | null): string => {
       const str = String(s ?? "");
       return str
@@ -283,26 +287,33 @@ export function EvaluatePage() {
         .replace(/'/g, "&#x27;");
     };
     const w = window.open("", "_blank", "width=900,height=1200");
-    setPdfPreviewBlocked(!w);
+    setPrintBlocked(!w);
     if (!w) return;
     w.opener = null;
+    const provenance = result.calculation_provenance;
     const rows = recommendations.map(r=>`<li>${escapeHtml(r)}</li>`).join("");
     const printedProbability = probability === undefined ? probabilityUnavailable
       : `${probability.toFixed(1)}% success probability (unvalidated ${isFormulaEstimate ? "formula" : "model"} estimate)`;
-    w.document.write(`<html><head><title>${escapeHtml(inputs.project_name)} · ESG Report</title>
-      <style>body{font:14px/1.5 -apple-system,sans-serif;padding:40px;color:#111}
+    w.document.write(`<!doctype html><html lang="en"><head><title>${escapeHtml(record)} · ${escapeHtml(inputs.project_name)}</title>
+      <style>body{font:14px/1.5 -apple-system,sans-serif;padding:32px;color:#111;max-width:760px;margin:auto;overflow-wrap:anywhere}
+      .record{margin:16px 0;padding:12px 16px;border-left:3px solid #0a8a5e;break-inside:avoid}
+      .record strong{display:block;font-size:16px} tr,li{break-inside:avoid}
       h1{font-size:28px;margin:0 0 6px}.muted{color:#666;font-size:12px;letter-spacing:.18em;text-transform:uppercase}
       .score{font:600 64px/1 ui-monospace,monospace;color:#0a8a5e;margin:24px 0 4px}
       table{width:100%;border-collapse:collapse;margin:18px 0}td{padding:10px 0;border-bottom:1px solid #eee}
       .k{color:#666;width:40%}.badge{display:inline-block;padding:4px 10px;border-radius:999px;background:#e8f7ef;color:#0a8a5e;font-size:11px;letter-spacing:.18em;text-transform:uppercase}
+      @media print{body{padding:0;font-size:11pt}td{padding:6px 0}}
       </style></head><body>
-      <div class="muted">SORA.Earth · ESG Evaluation Report</div>
+      <div class="muted">SORA.Earth · ESG evaluation summary</div>
       <h1>${escapeHtml(inputs.project_name)}</h1>
+      <div class="record"><strong>${escapeHtml(record)}</strong>${escapeHtml(guidance)}</div>
       <span class="badge">${escapeHtml(riskLabel)}</span>
       <div class="score">${escapeHtml(result?.total_score?.toFixed(1))}</div>
       <div class="muted">/ 100 · ESG Score · ${escapeHtml(printedProbability)}</div>
       <table>
         <tr><td class="k">Country</td><td>${escapeHtml(inputs.country)}</td></tr>
+        <tr><td class="k">Benchmark country</td><td>${escapeHtml(recordedText(provenance?.location?.benchmark_country))}</td></tr>
+        <tr><td class="k">Methodology</td><td>${escapeHtml(recordedText(provenance?.methodology?.id))}</td></tr>
         ${inputs.category ? `<tr><td class="k">Category</td><td>${escapeHtml(inputs.category)}</td></tr>` : ""}
         <tr><td class="k">Budget (USD)</td><td>${escapeHtml(inputs.budget_usd.toLocaleString())}</td></tr>
         <tr><td class="k">CO₂ Reduction</td><td>${escapeHtml(inputs.co2_reduction_tons_per_year)} t/yr</td></tr>
@@ -315,7 +326,8 @@ export function EvaluatePage() {
       <h3>Recommendations</h3><ul>${rows}</ul>
       <div class="muted" style="margin-top:40px;font-size:10px">Generated ${escapeHtml(new Date().toISOString())} · ${isFormulaEstimate ? "Formula score + formula-based estimate" : "Formula score + experimental ML estimate"} · Model used for probability: ${escapeHtml(calculationModelText(result?.model_identity))}. ${escapeHtml(CALCULATION_MODEL_NOTE)}</div>
       </body></html>`);
-    w.document.close(); setTimeout(()=>w.print(), 300);
+    w.document.close();
+    setTimeout(() => { if (!w.closed) w.print(); }, 300);
   };
 
   return (
@@ -409,7 +421,8 @@ export function EvaluatePage() {
             {submitProblem && <p className="ev-save-problem" role="alert">{submitProblem}</p>}
             {run?.save.kind === "saved" && (
               <p className="ev-save-ok" role="status">
-                Saved as evaluation #{run.save.id}. <Link to="/history">View history</Link>
+                Saved as evaluation #{run.save.id}. <Link to={"/evaluate?snapshot=" + run.save.id}>Open saved evaluation</Link>
+                {" · "}<Link to="/history">View history</Link>
               </p>
             )}
           </div>
@@ -466,13 +479,13 @@ export function EvaluatePage() {
                     <div className="lbl">{probabilityLabel}</div>
                     <div className="ev-prob-note muted">{probability === undefined ? probabilityUnavailable : probabilityNote}</div>
                   </div>
-                  <button className="ev-pdf" onClick={downloadPDF} disabled={!result}>
-                    <span className="dot"/>Download PDF
+                  <button className="ev-pdf" onClick={printSummary} disabled={busy !== null}>
+                    <span className="dot"/>Print summary
                   </button>
                 </div>
-                {pdfPreviewBlocked && (
+                {printBlocked && (
                   <p role="alert" style={{ fontSize: 13, color: "var(--muted)" }}>
-                    The browser blocked the PDF preview. Allow pop-ups and try again.
+                    The browser blocked the print preview. Allow pop-ups and try again.
                   </p>
                 )}
                 <p className="muted" aria-label="Calculation model">Model used for probability: {calculationModelText(result.model_identity)}. {CALCULATION_MODEL_NOTE}</p>
@@ -624,7 +637,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
   return (
     <section className="card ev-snapshot" aria-label="Saved evaluation" style={{marginBottom:22}}>
       <div className="card-head">
-        <h3>Saved evaluation</h3>
+        <h3>Saved evaluation{!invalid && !query.error && it ? " #" + it.id : ""}</h3>
         <button type="button" className="ev-tab" onClick={onClose}>Close</button>
       </div>
       <div className="card-body">{body}</div>
@@ -640,6 +653,10 @@ function recordedCountry(it: HistoryItem) {
 // Older snapshots may contain only part of the current provenance schema.
 function recordedItems(items?: ProvenanceValue[] | null): ProvenanceValue[] {
   return Array.isArray(items) ? items.filter(item => typeof item?.name === "string" && item.name.trim()) : [];
+}
+
+function recordedText(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : "Not recorded";
 }
 
 function provenanceValue(value: unknown) {
@@ -668,10 +685,10 @@ function CalculationProvenancePanel({ provenance, stored = true }: {
     <section className="ev-provenance" aria-label="Calculation provenance">
       <h4>Calculation provenance</h4>
       <dl>
-        <div><dt>Methodology</dt><dd>{provenanceValue(provenance.methodology?.id)}</dd></div>
+        <div><dt>Methodology</dt><dd>{recordedText(provenance.methodology?.id)}</dd></div>
         <div><dt>Snapshot schema</dt><dd>{provenanceValue(provenance.schema_version)}</dd></div>
         <div><dt>Country</dt><dd>{provenanceValue(provenance.location?.country)}</dd></div>
-        <div><dt>Benchmark country</dt><dd>{provenanceValue(provenance.location?.benchmark_country)}</dd></div>
+        <div><dt>Benchmark country</dt><dd>{recordedText(provenance.location?.benchmark_country)}</dd></div>
         <div><dt>Region</dt><dd>{provenanceValue(provenance.location?.region)}</dd></div>
         <div><dt>Model used for probability</dt><dd>{model}</dd></div>
       </dl>

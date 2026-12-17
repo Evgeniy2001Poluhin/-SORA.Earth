@@ -74,6 +74,7 @@ describe("a failed load is said as a failure", () => {
     renderAt("/evaluate?snapshot=7");
     expect(await within(card()).findByRole("alert")).toHaveTextContent(/could not verify/i);
     expect(card()).not.toHaveTextContent("Unrelated assessment");
+    expect(card()).not.toHaveTextContent("Saved evaluation #");
     expect(within(card()).queryByRole("button", { name: /PDF|inputs|variant/i })).not.toBeInTheDocument();
     expect(callsOf(fetches).filter(call => call.url.includes("/history/"))).toHaveLength(1);
   });
@@ -114,6 +115,7 @@ describe("the record as stored", () => {
     renderAt("/evaluate?snapshot=7");
 
     expect(await within(card()).findByText("Peat restoration")).toBeInTheDocument();
+    expect(within(card()).getByText("Saved evaluation #7")).toBeVisible();
     expect(card().textContent).toContain("64.2");
     expect(within(card()).getByText("Success probability · unvalidated", { exact: true })).toBeVisible();
     expect(card().textContent).toContain("Europe");

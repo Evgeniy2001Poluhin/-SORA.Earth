@@ -95,7 +95,7 @@ describe("EvaluatePage when the API answers with nothing", () => {
     expect(container.querySelector(".ev-bar.soc .v")).toHaveTextContent("—");
     expect(container.querySelector(".ev-bar.eco .v")).toHaveTextContent("—");
     expect(screen.getByText("Risk not returned")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Download PDF" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Print summary" })).toBeEnabled();
   });
 
   it("shows a series only when the preview captured its identifier", async () => {
@@ -210,7 +210,7 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     vi.restoreAllMocks();
   });
 
-  it("explains a blocked PDF preview and retries the same completed assessment", async () => {
+  it("explains a blocked print preview and retries the same completed assessment", async () => {
     const preview = { document: { write: vi.fn(), close: vi.fn() }, print: vi.fn(), opener: null };
     const open = vi.spyOn(window, "open").mockReturnValueOnce(null)
       .mockReturnValue(preview as unknown as Window);
@@ -220,10 +220,10 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     });
     renderPage();
     await runEvaluation();
-    const download = await screen.findByRole("button", { name: "Download PDF" });
+    const download = await screen.findByRole("button", { name: "Print summary" });
     await userEvent.click(download);
 
-    const explanation = "The browser blocked the PDF preview. Allow pop-ups and try again.";
+    const explanation = "The browser blocked the print preview. Allow pop-ups and try again.";
     expect(await screen.findByText(explanation)).toHaveAttribute("role", "alert");
     expect(download).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: /^Wind Farm$/ }));
@@ -238,7 +238,7 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     expect(callsOf(fetch).filter(call => call.url === "/api/v1/evaluate")).toHaveLength(1);
   });
 
-  it("escapes recorded project fields in the PDF, including the category before a draft edit", async () => {
+  it("escapes recorded fields and provenance in the summary before a draft edit", async () => {
     interface MockWindow {
       document: {
         write: ReturnType<typeof vi.fn>;
@@ -267,6 +267,12 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
       success_probability: 80.0,
       recommendations: ["Install solar panels"],
       region: "Europe",
+      calculation_provenance: {
+        schema_version: 1,
+        methodology: { id: "ESG<v1>", calculation_kind: "project", weights: {} },
+        location: { country: "France", benchmark_country: "A & B" },
+        inputs: [], calculation_values: [], model: { status: "unknown" },
+      },
     });
 
     renderPage();
@@ -287,8 +293,8 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
 
     await user.click(screen.getByRole("button", { name: "Wind Farm" }));
 
-    // Click Download PDF
-    const pdfButton = screen.getByText(/Download PDF/i);
+    // Click Print summary
+    const pdfButton = screen.getByText(/Print summary/i);
     await user.click(pdfButton);
 
     // Check that window.open was called and document.write was called with escaped HTML
@@ -302,6 +308,8 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     expect(writtenHtml).toContain("&lt;em&gt;Research&lt;/em&gt;");
     expect(writtenHtml).not.toContain("<em>Research</em>");
     expect(writtenHtml).not.toContain("Wind Energy");
+    expect(writtenHtml).toContain('<td class="k">Methodology</td><td>ESG&lt;v1&gt;</td>');
+    expect(writtenHtml).toContain('<td class="k">Benchmark country</td><td>A &amp; B</td>');
 
     // And opener should be nulled
     expect(mockWindow.opener).toBeNull();
@@ -353,7 +361,7 @@ describe("the success probability is labelled as an unvalidated estimate", () =>
     await waitFor(() => expect(screen.getByText(SUCCESS_PROBABILITY_LABEL)).toBeInTheDocument(), {
       timeout: 3000,
     });
-    await userEvent.setup().click(screen.getByText(/Download PDF/i));
+    await userEvent.setup().click(screen.getByText(/Print summary/i));
 
     expect(openSpy).toHaveBeenCalled();
     const writtenHtml = mockWindow.document.write.mock.calls[0][0];
@@ -511,7 +519,7 @@ const SCORED = {
 };
 
 /**
- * Runs an evaluation with the given health answer, presses Download PDF, and
+ * Runs an evaluation with the given health answer, presses Print summary, and
  * returns the HTML the page wrote to the print window. Same mechanism as the PDF
  * escaping test above. `afterFirstAnswer`, when given, runs once the first health
  * answer has settled, to change what the service answers next.
@@ -536,7 +544,7 @@ async function printedReportWith(
   await waitFor(() => expect(screen.getByText("Medium risk")).toBeInTheDocument(), {
     timeout: 3000,
   });
-  await userEvent.setup().click(screen.getByText(/Download PDF/i));
+  await userEvent.setup().click(screen.getByText(/Print summary/i));
 
   expect(openSpy).toHaveBeenCalled();
   openSpy.mockRestore();
@@ -569,8 +577,11 @@ describe("a print preview when some assessment fields are unavailable", () => {
     );
     expect(html).toContain('<div class="score">61.5</div>');
     expect(html).toContain('<td class="k">Environment</td><td>0.0</td>');
+    expect(html).toContain('<td class="k">Methodology</td><td>Not recorded</td>');
+    expect(html).toContain('<td class="k">Benchmark country</td><td>Not recorded</td>');
     expect(html).toContain('<td class="k">Social</td><td>—</td>');
     expect(html).toContain("Success probability was not returned.");
+    expect(html).toContain("Unsaved calculation");
     expect(html).not.toContain("% success probability");
   });
 });

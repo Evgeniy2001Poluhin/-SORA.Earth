@@ -77,6 +77,8 @@ describe("saved comparison", () => {
     const fetches = serve();
     const first = openComparison();
     const summary = await screen.findByRole("region", { name: "Decision summary" });
+    expect(screen.getByText("Evaluation #7")).toBeVisible();
+    expect(screen.getByText("Evaluation #8")).toBeVisible();
     expect(summary).toHaveTextContent("Budget 100,000 USD → 175,000 USD");
     expect(summary).toHaveTextContent("Total ESG index 59.23 → 61.48 (+2.25 points)");
     expect(summary).toHaveTextContent("Economic+7.50");

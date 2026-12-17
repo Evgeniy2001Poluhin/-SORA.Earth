@@ -447,7 +447,7 @@ describe("an assessment response without a usable total", () => {
     expect(await screen.findByText("The response did not include a usable ESG score. Showing the previous assessment.")).toHaveAttribute("role", "alert");
     expect(screen.getByRole("heading", { name: "Solar Farm" })).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Offshore Wind" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Download PDF" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Print summary" })).toBeEnabled();
     expect(callsOf(stub).filter(call => call.url === "/api/v1/predict/explain")).toHaveLength(1);
     expect(saves(stub)).toHaveLength(0);
   });
@@ -464,7 +464,7 @@ describe("an assessment response without a usable total", () => {
 
     expect(await screen.findByText(/Saved as evaluation #42/)).toBeVisible();
     expect(screen.getByText("The response did not include a usable ESG score. Open the saved evaluation from History.")).toHaveAttribute("role", "alert");
-    expect(screen.queryByRole("button", { name: "Download PDF" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Print summary" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Save not confirmed/)).not.toBeInTheDocument();
     expect(callsOf(stub).filter(call => call.url === "/api/v1/predict/explain")).toHaveLength(1);
     expect(saves(stub)).toHaveLength(1);
@@ -511,6 +511,73 @@ describe("a save that is not confirmed is not shown as one", () => {
   });
 });
 
+
+describe("printing a completed assessment", () => {
+  const printedHtml = (mockWindow: { document: { write: ReturnType<typeof vi.fn> } }) =>
+    mockWindow.document.write.mock.calls[0][0] as string;
+  function printWindow() {
+    const mockWindow = { document: { write: vi.fn(), close: vi.fn() }, print: vi.fn(), opener: null };
+    const open = vi.spyOn(window, "open").mockReturnValue(mockWindow as unknown as Window);
+    return { mockWindow, open };
+  }
+
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("prints a confirmed saved assessment with its recorded identity", async () => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201));
+    const { mockWindow, open } = printWindow();
+    renderAs(SPECIALIST_A);
+    await userEvent.click(saveButton());
+    expect(await screen.findByText(/Saved as evaluation #42/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open saved evaluation" })).toHaveAttribute("href", "/evaluate?snapshot=42");
+    const name = screen.getByLabelText("Project name");
+    await userEvent.clear(name);
+    await userEvent.type(name, "Changed name");
+    await userEvent.click(screen.getByRole("button", { name: "Print summary" }));
+    const html = printedHtml(mockWindow);
+    expect(html).toContain("Saved evaluation #42");
+    expect(html).toContain("History");
+    expect(html).toContain("Download saved PDF");
+    expect(html).not.toContain("Unsaved calculation");
+    expect(html).toContain("Solar Farm");
+    expect(html).not.toContain("Changed name");
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(saves(stub)).toHaveLength(1);
+    expect(callsOf(stub).filter(c => /report[./]pdf/.test(c.url))).toHaveLength(0);
+  });
+
+  it("prints a later calculation as unsaved without the previous ID", async () => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201));
+    const { mockWindow } = printWindow();
+    renderAs(SPECIALIST_A);
+    await userEvent.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+    await waitFor(() => expect(screen.queryByText(/Saved as evaluation #42/)).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole("button", { name: "Print summary" }));
+    const html = printedHtml(mockWindow);
+    expect(html).toContain("Unsaved calculation");
+    expect(html).not.toContain("Download saved PDF");
+    expect(html).not.toContain("Saved evaluation #42");
+    expect(saves(stub)).toHaveLength(1);
+    expect(callsOf(stub).filter(c => c.url === CALC_URL)).toHaveLength(1);
+    expect(callsOf(stub).filter(c => /report[./]pdf/.test(c.url))).toHaveLength(0);
+  });
+
+  it("does not offer stale print identity after an unconfirmed repeat save", async () => {
+    let attempts = 0;
+    const stub = serve(() => ++attempts === 1 ? jsonResponse(SAVED(42), 201) : jsonResponse(SAVED(99), 200));
+    renderAs(SPECIALIST_A);
+    await userEvent.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await userEvent.click(saveButton());
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("button", { name: "Print summary" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Saved as evaluation #42|#99/)).not.toBeInTheDocument();
+    expect(saves(stub)).toHaveLength(2);
+    expect(callsOf(stub).filter(c => /report[./]pdf/.test(c.url))).toHaveLength(0);
+  });
+});
 
 describe("saved PDF download", () => {
   it("refuses a partial PDF, then downloads the saved ID on explicit retry without recalculating", async () => {

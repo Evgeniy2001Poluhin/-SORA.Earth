@@ -43,9 +43,16 @@ export default function HistoryPage() {
   // "No evaluations match the current filters." -- a count nobody took. So
   // `total` stays undefined until the server says it, and every figure below
   // is drawn only from an answer.
-  const data = { items: query.data?.items ?? [], total: query.data?.total };
+  // An ID is both a row's identity and its destination. Never let duplicate
+  // or malformed IDs make two different records open the same assessment.
+  const items = query.data?.items;
+  const invalidIds = query.isSuccess && (!Array.isArray(items) ||
+    items.some(item => !Number.isSafeInteger(item?.id) || item.id <= 0) ||
+    new Set(items.map(item => item.id)).size !== items.length);
+  const err = invalidIds ? "Could not verify the evaluation IDs. Reload history."
+    : query.error ? errorMessage(query.error) : null;
+  const data = err ? { items: [], total: undefined } : { items: items ?? [], total: query.data?.total };
   const loading = query.isPending;
-  const err = query.error ? errorMessage(query.error) : null;
   const status = query.error instanceof ApiError ? query.error.status : null;
 
   const page = Math.floor((params.offset || 0) / PAGE) + 1;
@@ -185,7 +192,7 @@ export default function HistoryPage() {
               <div className="tn">{formatSavedAt(it)}</div>
               <div className="hist-project">
                 <span>{it.name ?? "Unnamed evaluation"}</span>
-                <small>{it.region ?? "—"}{it.variant_of_evaluation_id != null && <> · Variant of #{it.variant_of_evaluation_id}</>}</small>
+                <small>Evaluation #{it.id} · {it.region ?? "—"}{it.variant_of_evaluation_id != null && <> · Variant of #{it.variant_of_evaluation_id}</>}</small>
               </div>
               <div className="tn">{it.total_score != null ? it.total_score.toFixed(1) : "—"}</div>
               <div className="tn">{it.success_probability != null ? `${it.success_probability.toFixed(0)}%` : "—"}</div>

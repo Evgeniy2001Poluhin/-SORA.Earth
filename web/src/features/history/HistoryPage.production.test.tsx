@@ -17,7 +17,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { waitFor, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -31,6 +31,11 @@ import { ADMIN, ANALYST, SPECIALIST_A, renderWithQuery, seedSession } from "@/te
 import { stubJson, stubStatus } from "@/test/http";
 
 const renderPage = () => renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
+
+const LocationProbe = () => {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}{location.search}</output>;
+};
 
 /** The header line: "N evaluations · page average score X · page P of Q". */
 const header = (c: HTMLElement) => c.querySelector(".ev-meta")?.textContent ?? "";
@@ -246,7 +251,37 @@ describe("History is the account's own, and says so", () => {
     stubJson({items:[{...row(9,70),name:"Вариант — wind",variant_of_evaluation_id:7}],total:1,limit:20,offset:0});
     const {container}=renderPage();
     await waitFor(()=>expect(container.querySelector(".hist-item")).not.toBeNull());
-    expect(container.querySelector(".hist-project")?.textContent).toBe("Вариант — windEurope · Variant of #7");
+    expect(container.querySelector(".hist-project")?.textContent).toBe("Вариант — windEvaluation #9 · Europe · Variant of #7");
+  });
+
+  it.each([null, "7", 0, -1, 7.5, 9, Number.MAX_SAFE_INTEGER + 1])(
+    "refuses an ambiguous or duplicate record ID (%j)", async id => {
+      stubJson({ items: [row(9, 70), { ...row(7, 70), id, name: "Unverified row" }], total: 2, limit: 20, offset: 0 });
+      const { container } = renderPage();
+      expect(await screen.findByText(/Could not verify the evaluation IDs/)).toBeVisible();
+      expect(container.querySelector(".hist-item")).toBeNull();
+      expect(screen.queryByText("Unverified row")).not.toBeInTheDocument();
+      expect(screen.queryByText(/No evaluations match/)).not.toBeInTheDocument();
+    },
+  );
+
+  it("distinguishes same-named evaluations by ID and opens the selected variant", async () => {
+    stubJson({ items: [
+      { ...row(7, 70), name: "Wind", region: "Europe" },
+      { ...row(9, 70), name: "Wind", region: "Europe", variant_of_evaluation_id: 7 },
+    ], total: 2, limit: 20, offset: 0 });
+    const user = userEvent.setup();
+    const { container } = renderWithQuery(
+      <MemoryRouter><HistoryPage /><LocationProbe /></MemoryRouter>,
+    );
+    await waitFor(() => expect(container.querySelectorAll(".hist-item")).toHaveLength(2));
+    const buttons = screen.getAllByRole("button", { name: /Wind/ });
+    expect(buttons[0].textContent).toContain("Evaluation #7");
+    expect(buttons[1].textContent).toContain("Evaluation #9");
+    expect(buttons[1].textContent).toContain("Variant of #7");
+
+    await user.click(buttons[1]);
+    expect(screen.getByTestId("location").textContent).toBe("/evaluate?snapshot=9");
   });
 
   it("renders a row whose nullable columns are all null", async () => {
@@ -260,6 +295,6 @@ describe("History is the account's own, and says so", () => {
     const { container } = renderPage();
     await waitFor(() => expect(container.querySelector(".hist-item")).not.toBeNull());
     const cells = Array.from(container.querySelector(".hist-item")!.children).map((c) => c.textContent);
-    expect(cells).toEqual(["—", "Unnamed evaluation—", "—", "—", "—", "—", "—"]);
+    expect(cells).toEqual(["—", "Unnamed evaluationEvaluation #9 · —", "—", "—", "—", "—", "—"]);
   });
 });
