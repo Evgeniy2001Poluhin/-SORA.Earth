@@ -113,6 +113,57 @@ describe("analysis uses the submitted evaluation", () => {
     expect(screen.getByText(/tree vote is unavailable/i)).toBeVisible();
   });
 
+  it.each([undefined, null, "40", -0.01, 100.01])("keeps the save but skips both explanations for probability %s", async success_probability => {
+    const stub = serve(() => jsonResponse({ ...SAVED(42), success_probability }, 201));
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    expect(await screen.findByText(/Saved as evaluation #42/)).toBeVisible();
+    expect(screen.getByText("Medium risk")).toBeVisible();
+    expect(screen.getByText(success_probability == null ? /probability was not returned/i : /invalid probability/i)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "What-If" }));
+    expect(callsOf(stub).filter(c => c.url === UNCERTAINTY_URL || c.url === "/api/v1/predict/explain")).toHaveLength(0);
+    expect(screen.getByText(/SHAP is unavailable/)).toBeVisible();
+    expect(screen.getByText(/tree vote is unavailable/i)).toBeVisible();
+    expect(saves(stub)).toHaveLength(1);
+  });
+
+  it.each([0, 100])("requests both explanations for %i%% and clears them for the next incomplete assessment", async success_probability => {
+    let attempts = 0;
+    const stub = serve(() => jsonResponse(++attempts === 1
+      ? { ...SAVED(42), success_probability }
+      : { ...SAVED(43), success_probability: undefined }, 201), [
+      ["POST", "/api/v1/predict/explain", () => jsonResponse({
+        probability: success_probability, model_identity: SCORED.model_identity, base_value: success_probability / 100,
+        explanation: [{ feature: "budget", value: 0, shap_value: 0, direction: "negative" }],
+      })],
+      ["POST", UNCERTAINTY_URL, () => jsonResponse({
+        probability: success_probability, model_identity: SCORED.model_identity,
+        prediction: { mean: success_probability / 100 },
+        tree_distribution: { n_trees: 10, votes_for: success_probability / 10 },
+      })],
+    ]);
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await user.click(screen.getByRole("button", { name: "What-If" }));
+    const explanations = () => callsOf(stub).filter(c => c.url === UNCERTAINTY_URL || c.url === "/api/v1/predict/explain");
+    await waitFor(() => expect(explanations().map(c => c.url)).toEqual(["/api/v1/predict/explain", UNCERTAINTY_URL]));
+    expect(await screen.findByText(/Model used for this explanation/)).toBeVisible();
+    expect(await screen.findByText(/of 10 trees vote/)).toBeVisible();
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #43/);
+    expect(screen.queryByText(/of 10 trees vote/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Model used for this explanation/)).not.toBeInTheDocument();
+    expect(explanations()).toHaveLength(2);
+    expect(screen.getByText(/SHAP is unavailable/)).toBeVisible();
+    expect(screen.getByText(/tree vote is unavailable/i)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Project" }));
+    expect(await screen.findByText(/probability was not returned/i)).toBeVisible();
+    expect(saves(stub)).toHaveLength(2);
+  });
+
   it("uses the last submitted values for Monte Carlo and the tree vote after a draft edit", async () => {
     const stub = serve(() => jsonResponse({}), [
       ["POST", SIM_URL, () => jsonResponse(SIMULATION)],
@@ -413,12 +464,11 @@ describe("a confirmed save", () => {
     renderAs(SPECIALIST_A);
     const user = userEvent.setup();
     await user.dblClick(saveButton());
-    await new Promise((r) => setTimeout(r, 20));
-    expect(saves(stub)).toHaveLength(1);
+    await waitFor(() => expect(saves(stub)).toHaveLength(1));
     expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Calculate" })).toBeDisabled();
 
-    answer.resolve(jsonResponse(SAVED(5), 201));
+    await act(async () => { answer.resolve(jsonResponse(SAVED(5), 201)); });
     expect(await screen.findByText(/Saved as evaluation #5/)).toBeInTheDocument();
     expect(saves(stub)).toHaveLength(1);
   });
@@ -434,24 +484,26 @@ describe("a confirmed save", () => {
       button.click();
       button.click();
     });
-    await new Promise((r) => setTimeout(r, 20));
-    expect(saves(stub)).toHaveLength(1);
+    await waitFor(() => expect(saves(stub)).toHaveLength(1));
 
-    answer.resolve(jsonResponse(SAVED(6), 201));
+    await act(async () => { answer.resolve(jsonResponse(SAVED(6), 201)); });
     expect(await screen.findByText(/Saved as evaluation #6/)).toBeInTheDocument();
     expect(saves(stub)).toHaveLength(1);
   });
 
   it("stays saved when the SHAP explanation fails afterwards", async () => {
-    serve(() => jsonResponse(SAVED(42), 201), [
-      ["POST", "/api/v1/predict/explain", () => new Response("shap down", { status: 503 })],
-      ["POST", "/api/v1/evaluate/ranking", () => new Response("ranking down", { status: 503 })],
+    const explanation = deferred<Response>();
+    const stub = serve(() => jsonResponse(SAVED(42), 201), [
+      ["POST", "/api/v1/predict/explain", () => explanation.promise],
     ]);
     renderAs(SPECIALIST_A);
     await userEvent.click(saveButton());
 
     expect(await screen.findByText(/Saved as evaluation #42/)).toBeInTheDocument();
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => expect(screen.getByText(/Loading SHAP explanation/)).toBeVisible());
+    await act(async () => { explanation.resolve(new Response("shap down", { status: 503 })); });
+    expect(await screen.findByText("SHAP explanation is unavailable.")).toBeVisible();
+    expect(saves(stub)).toHaveLength(1);
     expect(screen.getByText(/Saved as evaluation #42/)).toBeInTheDocument();
     expect(screen.getByText("Medium risk")).toBeInTheDocument();
     expect(screen.queryByText(/Save not confirmed/)).not.toBeInTheDocument();

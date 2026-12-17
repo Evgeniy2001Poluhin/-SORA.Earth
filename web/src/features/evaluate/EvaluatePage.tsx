@@ -259,7 +259,8 @@ export function EvaluatePage() {
       }
       explainMut.reset();
       resetRanking();
-      if (hasScore && probabilitySource(answer.calculation_provenance, answer.model_identity).identity) {
+      if (hasScore && isProbabilityPercent(answer.success_probability)
+          && probabilitySource(answer.calculation_provenance, answer.model_identity).identity) {
         explainMut.mutate(payload);
       }
     } catch (e: unknown) {
@@ -465,7 +466,9 @@ export function EvaluatePage() {
               ) : activeTab === "whatif" ? (
                 <>
                   <WhatIf key={run.revision} form={run.inputs} lastRun={{ ...run.inputs, total_score: result.total_score }}/>
-                  {formula || identity ? (
+                  {probability === undefined ? (
+                    <p className="muted">Tree vote is unavailable without a valid success probability.</p>
+                  ) : formula || identity ? (
                     <UncertaintyCard payload={run.inputs} revision={run.revision}
                       evaluation={{ model_identity: formula ? "formula:macro" : identity, success_probability: result.success_probability }}/>
                   ) : <p className="muted">Tree vote is unavailable because the probability source is unverified.</p>}
@@ -537,10 +540,12 @@ export function EvaluatePage() {
               transition={{duration:.4,ease:[.16,1,.3,1]}}>
               <div className="card-head">
                 <h3 id="ev-shap-title">SHAP · Feature contributions</h3>
-                {identity && <span className="eyebrow">RandomForest</span>}
+                {identity && probability !== undefined && <span className="eyebrow">RandomForest</span>}
               </div>
               <div className="card-body">
-                {formula ? (
+                {probability === undefined ? (
+                  <p className="muted">SHAP is unavailable without a valid success probability.</p>
+                ) : formula ? (
                   <p className="muted">SHAP is unavailable for formula-based probability.</p>
                 ) : !identity ? (
                   <p className="muted">SHAP is unavailable because the probability source is unverified.</p>
