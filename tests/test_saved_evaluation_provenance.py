@@ -99,6 +99,7 @@ def test_immutable_detail_and_pdf_do_not_read_changed_benchmarks(client, make_ac
     before = _detail(client, owner, evaluation_id)["calculation_provenance"]
     monkeypatch.setitem(country_benchmarks.BENCHMARKS["Germany"], "co2_per_capita", 999)
     monkeypatch.setitem(country_benchmarks.SOURCES["co2_per_capita"], "source", "Changed later")
+    monkeypatch.setitem(country_benchmarks.SOURCES["co2_per_capita"], "series", "OTHER.SERIES")
 
     after = _detail(client, owner, evaluation_id)["calculation_provenance"]
     assert after == before
@@ -109,6 +110,12 @@ def test_immutable_detail_and_pdf_do_not_read_changed_benchmarks(client, make_ac
     assert "Methodology: sora-esg-project-v1" in text
     assert "co2_per_capita: 6.9" in text
     assert "Retrieved 2026-09-29" in text
+    normalized = " ".join(text.split())
+    assert "Series EN.GHG.CO2.PC.CE.AR5" in normalized
+    assert "Series NY.GDP.PCAP.CD" in normalized
+    assert "Series HDI" in normalized
+    assert "Series EG.ELC.RNEW.ZS" in normalized
+    assert "OTHER.SERIES" not in normalized
     assert "Changed later" not in text
     assert "999" not in text
 
@@ -242,6 +249,7 @@ def test_saved_macro_keeps_the_requested_zero_separate_from_effective_default(cl
     assert "co2_per_capita: 7.5 tCO2e/person/year" in text
     assert "Default applied (submitted: 0 tCO2e/person/year)" in text
     assert "Default applied (input omitted)" in text
+    assert "Series " not in text
 
 
 def test_duration_adjustment_and_benchmark_location_are_part_of_saved_evidence(client, make_account, monkeypatch):

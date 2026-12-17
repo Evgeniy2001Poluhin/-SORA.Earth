@@ -98,6 +98,30 @@ describe("EvaluatePage when the API answers with nothing", () => {
     expect(screen.getByRole("button", { name: "Download PDF" })).toBeEnabled();
   });
 
+  it("shows a series only when the preview captured its identifier", async () => {
+    stubJson({
+      total_score: 61.5, saved: false,
+      calculation_provenance: {
+        schema_version: 1,
+        methodology: {id: "sora-esg-project-v1", calculation_kind: "project_formula_with_experimental_model", weights: {}},
+        location: {country: "Germany"}, inputs: [],
+        calculation_values: [
+          {name: "co2_per_capita", value: 6.9, source: "World Bank", series: "EN.GHG.CO2.PC.CE.AR5"},
+          {name: "regional_factors", value: 1, series: "   "},
+          {name: "duration_factor", value: 1, series: null},
+        ],
+        model: {status: "unknown", identity: null},
+      },
+    });
+    renderPage();
+    await runEvaluation();
+    const panel = await screen.findByRole("region", {name: "Calculation provenance"});
+    const [carbon, region, duration] = within(panel).getAllByRole("listitem");
+    expect(carbon).toHaveTextContent("Series EN.GHG.CO2.PC.CE.AR5");
+    expect(region).not.toHaveTextContent("Series");
+    expect(duration).not.toHaveTextContent("Series");
+  });
+
   it("shows which submitted value was defaulted in an unsaved assessment", async () => {
     const fetch = stubJson({
       total_score: 61.5, model_identity: "formula:macro", saved: false,

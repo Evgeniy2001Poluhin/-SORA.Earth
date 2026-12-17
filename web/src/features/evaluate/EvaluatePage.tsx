@@ -664,6 +664,7 @@ function CalculationProvenancePanel({ provenance, stored = true }: {
       <ul>
         {provenance.calculation_values.map((item) => {
           const submitted = submittedInputs.get(item.name);
+          const series = typeof item.series === "string" ? item.series.trim() : "";
           let defaultReason;
           if (item.source === "SORA.Earth methodology default") {
             if (!submitted) {
@@ -677,6 +678,7 @@ function CalculationProvenancePanel({ provenance, stored = true }: {
           return <li key={item.name}>
             <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
             {`; ${item.source ?? "source unknown"}; ${item.period ?? "period unknown"}`}
+            {series && `; Series ${series}`}
             {item.retrieved_at && `; Retrieved ${item.retrieved_at}`}
             {defaultReason && `; Default applied (${defaultReason})`}
           </li>;

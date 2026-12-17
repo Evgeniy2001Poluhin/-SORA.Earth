@@ -50,7 +50,7 @@ const PROVENANCE = {
     { name: "duration_months", value: 30, unit: "months" },
   ],
   calculation_values: [
-    { name: "co2_per_capita", value: 6.9, unit: "tCO2e/person/year", source: "World Bank", period: 2024, retrieved_at: "2026-09-29" },
+    { name: "co2_per_capita", value: 6.9, unit: "tCO2e/person/year", source: "World Bank", period: 2024, series: "EN.GHG.CO2.PC.CE.AR5", retrieved_at: "2026-09-29" },
   ],
   model: { status: "confirmed", identity: "seed:20261114", role: "experimental success probability" },
   response_context: { used_in_score: false as const, values: { indicators: { gdp_per_capita: 56000 } } },
@@ -102,7 +102,7 @@ describe("the record as stored", () => {
     const get = callsOf(stub).find((c) => c.url === "/api/v1/history/7")!;
     expect(get.headers["Authorization"]).toBe("Bearer tok-a");
     expect((stub.mock.calls.find(([u]) => String(u) === "/api/v1/history/7")![1] as RequestInit).cache).toBe("no-store");
-    await new Promise((r) => setTimeout(r, 30));
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(callsOf(stub).some((c) => c.method === "POST")).toBe(false);
   });
 
@@ -124,6 +124,7 @@ describe("the record as stored", () => {
     expect(provenance).toHaveTextContent("budget: 250000 USD");
     expect(provenance).toHaveTextContent("co2_per_capita: 6.9 tCO2e/person/year; World Bank; 2024");
     expect(provenance).toHaveTextContent("Retrieved 2026-09-29");
+    expect(provenance).toHaveTextContent("Series EN.GHG.CO2.PC.CE.AR5");
     expect(provenance).toHaveTextContent("was not used in the score");
   });
 
@@ -154,6 +155,7 @@ describe("the record as stored", () => {
     expect(rows[1]).toHaveTextContent("Default applied (input omitted)");
     expect(rows[2]).toHaveTextContent("Default applied (input empty)");
     expect(rows[3]).not.toHaveTextContent("Default applied");
+    expect(effectiveItems).not.toHaveTextContent("Series");
   });
 
   it("labels missing provenance as legacy instead of using current settings", async () => {

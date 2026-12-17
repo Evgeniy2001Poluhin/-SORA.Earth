@@ -110,28 +110,37 @@ def render_saved_evaluation(row):
         for item in inputs:
             pdf.set_x(pdf.l_margin)
             pdf.multi_cell(0, 6, f"{item.get('name')}: {_recorded_value(item)}")
-        pdf.set_font("DejaVu", "B", 11)
-        pdf.set_x(pdf.l_margin)
-        pdf.multi_cell(0, 7, "Values used in the calculation")
-        pdf.set_font("DejaVu", "", 10)
-        for item in provenance.get("calculation_values") or []:
-            name = item.get("name")
-            source = item.get("source") or "source unknown"
-            period = item.get("period")
-            parts = [f"{name}: {_recorded_value(item)}", source, str(period) if period is not None else "period unknown"]
-            if item.get("retrieved_at"):
-                parts.append(f"Retrieved {item['retrieved_at']}")
-            if source == "SORA.Earth methodology default":
-                submitted = submitted_inputs.get(name)
-                if submitted is None:
-                    reason = "input omitted"
-                elif submitted.get("value") is None or submitted["value"] == "":
-                    reason = "input empty"
-                else:
-                    reason = f"submitted: {_recorded_value(submitted)}"
-                parts.append(f"Default applied ({reason})")
-            pdf.set_x(pdf.l_margin)
-            pdf.multi_cell(0, 6, "; ".join(parts))
+        # Keep the short benchmark list with its heading and each series with its retrieval date.
+        with pdf.unbreakable() as block:
+            block.set_font("DejaVu", "B", 11)
+            block.set_x(block.l_margin)
+            block.multi_cell(0, 7, "Values used in the calculation")
+            block.set_font("DejaVu", "", 10)
+            for item in provenance.get("calculation_values") or []:
+                name = item.get("name")
+                source = item.get("source") or "source unknown"
+                period = item.get("period")
+                parts = [f"{name}: {_recorded_value(item)}", source, str(period) if period is not None else "period unknown"]
+                series = item.get("series")
+                reference = []
+                if isinstance(series, str) and series.strip():
+                    reference.append(f"Series {series.strip()}")
+                if item.get("retrieved_at"):
+                    reference.append(f"Retrieved {item['retrieved_at']}")
+                if source == "SORA.Earth methodology default":
+                    submitted = submitted_inputs.get(name)
+                    if submitted is None:
+                        reason = "input omitted"
+                    elif submitted.get("value") is None or submitted["value"] == "":
+                        reason = "input empty"
+                    else:
+                        reason = f"submitted: {_recorded_value(submitted)}"
+                    parts.append(f"Default applied ({reason})")
+                block.set_x(block.l_margin)
+                line = "; ".join(parts)
+                if reference:
+                    line += "\n" + " · ".join(reference)
+                block.multi_cell(0, 6, line, align="L")
     result = pdf.output(dest="S")
     return result.encode("latin-1") if isinstance(result, str) else bytes(result)
 
