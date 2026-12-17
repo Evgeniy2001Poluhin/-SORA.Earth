@@ -400,6 +400,42 @@ def test_comparison_pdf_explains_differing_methods_and_defaulted_input(client, m
     assert "Formula-based estimate" in text
 
 
+DIFFERENT_MODELS = "The probabilities came from different recorded models."
+UNKNOWN_MODEL = "A shared model identity could not be verified."
+DIFFERENT_SOURCES = "The probability sources differ between the records."
+MODEL_A = {"status": "confirmed", "identity": "model-a"}
+FORMULA = {"status": "not_applicable", "identity": "formula:macro"}
+
+
+@pytest.mark.parametrize("original_model,variant_model,expected", [
+    (MODEL_A, {"status": "confirmed", "identity": "model-b"}, DIFFERENT_MODELS),
+    (MODEL_A, {"status": "confirmed", "identity": "unknown"}, UNKNOWN_MODEL),
+    ({"identity": "model-a"}, MODEL_A, UNKNOWN_MODEL),
+    (MODEL_A, FORMULA, DIFFERENT_SOURCES),
+    (MODEL_A, MODEL_A, None),
+    (FORMULA, FORMULA, None),
+], ids=["different-models", "unknown-model", "missing-status", "model-and-formula", "same-model", "two-formulas"])
+def test_comparison_pdf_warns_when_probability_sources_differ(
+    client, make_account, original_model, variant_model, expected
+):
+    owner = make_account(prefix="brief-probability-source")
+    source = save(client, owner).json()["evaluation_id"]
+    child = save(client, owner, source=source).json()["evaluation_id"]
+    with database.SessionLocal.begin() as db:
+        for key, model in ((source, original_model), (child, variant_model)):
+            record = db.get(Evaluation, key)
+            record.calculation_provenance = {**record.calculation_provenance, "model": model}
+
+    response = client.get(f"/api/v1/history/{child}/comparison.pdf", headers=bearer(owner.username))
+    assert response.status_code == 200
+    pages = PdfReader(BytesIO(response.content)).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    for warning in (DIFFERENT_MODELS, UNKNOWN_MODEL, DIFFERENT_SOURCES):
+        assert (warning in text) == (expected == warning)
+    assert "Probability estimates are unvalidated" in text
+
+
 def test_comparison_pdf_refuses_a_stale_conclusion_before_rendering(client, make_account, monkeypatch):
     from hashlib import sha256
     from app.services import evaluation_report

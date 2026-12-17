@@ -47,6 +47,27 @@ def _complete_pdf(pdf):
     return bytes(pdf.output())
 
 
+def _mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _named_items(items):
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)
+            and isinstance(item.get("name"), str) and item["name"].strip()]
+
+
+def _probability_evidence(provenance):
+    model = _mapping(provenance.get("model"))
+    identity = model.get("identity")
+    if model.get("status") == "not_applicable" or identity == "formula:macro":
+        return True, None
+    if model.get("status") == "confirmed" and isinstance(identity, str) and identity.strip() and identity != "unknown":
+        return False, identity
+    return False, None
+
+
 def render_saved_evaluation(row):
     pdf = _new_pdf()
     pdf.set_font("DejaVu", "B", 18)
@@ -59,10 +80,8 @@ def render_saved_evaluation(row):
         saved_at = f"{row.created_at} (timezone unknown)"
     else:
         saved_at = None
-    provenance = getattr(row, "calculation_provenance", None)
-    model = (provenance or {}).get("model") or {}
-    identity = model.get("identity")
-    formula_probability = model.get("status") == "not_applicable" or identity == "formula:macro"
+    provenance = _mapping(getattr(row, "calculation_provenance", None))
+    formula_probability, identity = _probability_evidence(provenance)
     probability_label = "Formula-based success probability (%)" if formula_probability else "Success probability (%)"
     fields = [
         ("Evaluation ID", row.id), ("Saved at", saved_at),
@@ -97,11 +116,11 @@ def render_saved_evaluation(row):
             align="L",
         )
     else:
-        methodology = provenance.get("methodology") or {}
-        location = provenance.get("location") or {}
+        methodology = _mapping(provenance.get("methodology"))
+        location = _mapping(provenance.get("location"))
         if formula_probability:
             model_text = "Not used (formula-based probability)"
-        elif model.get("status") == "unknown" or not isinstance(identity, str) or not identity.strip() or identity == "unknown":
+        elif identity is None:
             model_text = "Not recorded for this calculation"
         elif identity.startswith("seed:"):
             model_text = "Bundled seed model: " + identity
@@ -119,15 +138,23 @@ def render_saved_evaluation(row):
         ]
         for label, value in provenance_fields:
             pdf.set_x(pdf.l_margin)
-            pdf.multi_cell(0, 6, f"{label}: {'Not recorded' if value is None else value}")
+            pdf.multi_cell(0, 6, f"{label}: {'Not recorded' if value is None or value == '' else value}")
         pdf.set_x(pdf.l_margin)
-        pdf.multi_cell(0, 6, "This identity was recorded with the calculation, independently of the current model registry. It does not validate predictive accuracy.")
+        pdf.multi_cell(
+            0, 6, "Read this snapshot independently of the current model registry. "
+            "A model identity does not validate predictive accuracy.", align="L",
+        )
         pdf.set_font("DejaVu", "B", 11)
         pdf.set_x(pdf.l_margin)
         pdf.multi_cell(0, 7, "Stored inputs")
         pdf.set_font("DejaVu", "", 10)
-        inputs = provenance.get("inputs") or []
-        submitted_inputs = {item.get("name"): item for item in inputs}
+        raw_inputs = provenance.get("inputs")
+        inputs = _named_items(raw_inputs)
+        inputs_recorded = isinstance(raw_inputs, list) and len(raw_inputs) == len(inputs)
+        submitted_inputs = {item["name"]: item for item in inputs}
+        if not inputs:
+            pdf.set_x(pdf.l_margin)
+            pdf.multi_cell(0, 6, "Not recorded")
         for item in inputs:
             pdf.set_x(pdf.l_margin)
             pdf.multi_cell(0, 6, f"{item.get('name')}: {_recorded_value(item)}")
@@ -137,9 +164,15 @@ def render_saved_evaluation(row):
             block.set_x(block.l_margin)
             block.multi_cell(0, 7, "Values used in the calculation")
             block.set_font("DejaVu", "", 10)
-            for item in provenance.get("calculation_values") or []:
+            values = _named_items(provenance.get("calculation_values"))
+            if not values:
+                block.set_x(block.l_margin)
+                block.multi_cell(0, 6, "Not recorded")
+            for item in values:
                 name = item.get("name")
-                source = item.get("source") or "source unknown"
+                source = item.get("source")
+                if not isinstance(source, str) or not source.strip():
+                    source = "source unknown"
                 period = item.get("period")
                 parts = [f"{name}: {_recorded_value(item)}", source, str(period) if period is not None else "period unknown"]
                 series = item.get("series")
@@ -151,8 +184,10 @@ def render_saved_evaluation(row):
                 if source == "SORA.Earth methodology default":
                     submitted = submitted_inputs.get(name)
                     if submitted is None:
-                        reason = "input omitted"
-                    elif submitted.get("value") is None or submitted["value"] == "":
+                        reason = "input omitted" if inputs_recorded else "submitted inputs not recorded"
+                    elif "value" not in submitted:
+                        reason = "submitted value not recorded"
+                    elif submitted["value"] is None or submitted["value"] == "":
                         reason = "input empty"
                     else:
                         reason = f"submitted: {_recorded_value(submitted)}"
@@ -165,16 +200,21 @@ def render_saved_evaluation(row):
     return _complete_pdf(pdf)
 
 
-def _probability_source(row):
-    model = (row.calculation_provenance or {}).get("model")
-    if not isinstance(model, dict):
-        return "Model identity unavailable"
-    identity = model.get("identity")
-    if model.get("status") == "not_applicable" or identity == "formula:macro":
-        return "Formula-based estimate"
-    if model.get("status") == "confirmed" and isinstance(identity, str) and identity.strip() and identity != "unknown":
-        return identity
-    return "Model identity unavailable"
+def _probability_source(evidence):
+    formula, identity = evidence
+    return "Formula-based estimate" if formula else identity or "Model identity unavailable"
+
+
+def _probability_warning(original, variant):
+    first_formula, first_model = original
+    second_formula, second_model = variant
+    if first_formula != second_formula:
+        return "The probability sources differ between the records."
+    if not first_formula and (not first_model or not second_model):
+        return "A shared model identity could not be verified."
+    if first_model != second_model:
+        return "The probabilities came from different recorded models."
+    return None
 
 
 def _methodology_name(row):
@@ -280,19 +320,25 @@ def _brief_references(pdf, changes, note):
     available = pdf.h - pdf.get_y() - note_height - 12 - 8 - 9 - 6 - 10
     _brief_section(pdf, "Reference changes")
     widths = (67, 61.5, 61.5)
-    _brief_row(pdf, ("Indicator", "Original", "Variant"), widths, header=True)
     pdf.set_font("DejaVu", "", 9)
     # A prefix with an ellipsis can make two series look identical. Wrap
     # whole cells, and disclose any rows that would exceed the page budget.
     clipped = False
-    for row in changes:
+    for index, row in enumerate(changes):
         cells = (row.label, row.original, row.variant)
         heights = [pdf.multi_cell(w, 5, cell, dry_run=True, output="HEIGHT", align="L")
                    for w, cell in zip(widths, cells)]
         height = max(heights) + 1
         if height > available:
             clipped = True
+            if index == 0:
+                # The first complete row cannot fit. Use the reserved header line.
+                pdf.cell(0, 6, f"Recorded differences: {len(changes)}.")
+                pdf.ln(6)
             break
+        if index == 0:
+            _brief_row(pdf, ("Indicator", "Original", "Variant"), widths, header=True)
+            pdf.set_font("DejaVu", "", 9)
         top = pdf.get_y()
         for width, cell in zip(widths, cells):
             pdf.multi_cell(width, 5, cell, align="L", new_x="RIGHT", new_y="TOP")
@@ -364,13 +410,22 @@ def render_saved_comparison(original, variant, note=None):
         pdf.cell(0, 5, "Verify the recorded reference values and their dates for this project.")
         pdf.ln(5)
 
+    first = _probability_evidence(_mapping(original.calculation_provenance))
+    second = _probability_evidence(_mapping(variant.calculation_provenance))
     for label, a, b in (
         ("Recorded methodology", _methodology_name(original), _methodology_name(variant)),
-        ("Probability source", _probability_source(original), _probability_source(variant)),
+        ("Probability source", _probability_source(first), _probability_source(second)),
         ("Success probability", _input_text((original.success_probability, "%")) if _number(original.success_probability) else "Not recorded",
          _input_text((variant.success_probability, "%")) if _number(variant.success_probability) else "Not recorded"),
     ):
         _brief_row(pdf, (label, a, b), pair_widths)
+
+    # Place the warning before allocating the remaining page to reference changes.
+    warning = _probability_warning(first, second)
+    if warning:
+        pdf.set_font("DejaVu", "", 9)
+        pdf.cell(0, 5, warning)
+        pdf.ln(5)
 
     _check_glyphs(pdf)
     if evidence.reference_changes:

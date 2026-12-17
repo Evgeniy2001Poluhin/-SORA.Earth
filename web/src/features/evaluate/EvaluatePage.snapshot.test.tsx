@@ -262,6 +262,45 @@ describe("a late answer for a previous account", () => {
 
 
 describe("the probability model belongs to the saved calculation", () => {
+
+  it.each([
+    { schema_version: 1 },
+    { ...PROVENANCE, location: null, inputs: null, calculation_values: null, model: null },
+    { ...PROVENANCE, location: { benchmark_country: "Germany" }, model: { identity: "seed:unverified" },
+      inputs: [null], calculation_values: [null] },
+  ])("opens partial provenance without inferring the project country or model (%#)", async partial => {
+    const fetches = routeFetch([
+      ["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: partial })],
+    ], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const evidence = await screen.findByRole("region", { name: "Calculation provenance" });
+    expect(card()).toHaveTextContent(ROW.name);
+    expect(evidence).toHaveTextContent("Not recorded for this calculation");
+    expect(evidence).not.toHaveTextContent("seed:unverified");
+    expect(evidence).toHaveTextContent(/Stored inputs\s*Not recorded/);
+    expect(evidence).toHaveTextContent(/Values used in the calculation\s*Not recorded/);
+    expect(within(card()).getByRole("button", { name: "Download saved PDF" })).toBeVisible();
+    await userEvent.click(within(card()).getByRole("button", { name: "Use these inputs in the form" }));
+    expect(screen.getByDisplayValue(ROW.name)).toBeVisible();
+    expect(screen.getByText("Select a country to calculate.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Calculate" })).toBeDisabled();
+    expect(callsOf(fetches).every(call => call.method === "GET")).toBe(true);
+  });
+
+  it.each([
+    { inputs: undefined, reason: "submitted inputs not recorded" },
+    { inputs: [null, { name: "unrelated", value: 0 }], reason: "submitted inputs not recorded" },
+    { inputs: [{ name: "co2_per_capita" }], reason: "submitted value not recorded" },
+  ])("distinguishes missing input history from a deliberately omitted value (%#)", async ({ inputs, reason }) => {
+    const partial = { ...PROVENANCE, inputs,
+      calculation_values: [{ name: "co2_per_capita", value: 7.5, source: "SORA.Earth methodology default" }] };
+    routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: partial })]],
+      () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const evidence = await screen.findByRole("region", { name: "Calculation provenance" });
+    expect(evidence).toHaveTextContent("Default applied (" + reason + ")");
+    expect(evidence).not.toHaveTextContent(/input omitted|input empty/);
+  });
   it.each([
     [{status:"confirmed", identity:"seed:historic-11"}, "Bundled seed model: seed:historic-11", "ML success probability · unvalidated"],
     [{status:"confirmed", identity:"active:historic-run"}, "Activated model: active:historic-run", "ML success probability · unvalidated"],

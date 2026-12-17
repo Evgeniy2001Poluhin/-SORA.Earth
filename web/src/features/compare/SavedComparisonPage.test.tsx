@@ -161,6 +161,18 @@ describe("saved comparison", () => {
       expect(screen.queryByRole("table", { name: "Reference changes" })).not.toBeInTheDocument();
     });
 
+  it.each([
+    [{ status: "confirmed", identity: "seed:updated" }, "The probabilities came from different recorded models."],
+    [{ status: "unknown", identity: "seed:baseline" }, "A shared model identity could not be verified."],
+    [PROVENANCE.model, null],
+  ] as const)("checks the recorded probability source (%#)", async (model, expected) => {
+    serve({ variant: { ...VARIANT, calculation_provenance: { ...PROVENANCE, model } } });
+    openComparison();
+    await screen.findByRole("table", { name: "ESG scores" });
+    if (expected) expect(screen.getByText(expected)).toBeInTheDocument();
+    else expect(screen.queryByText(/different recorded models|shared model identity|probability sources differ/i)).toBeNull();
+  });
+
   it("keeps a legacy missing value distinct from a recorded zero", async () => {
     serve({
       original: { ...ORIGINAL, calculation_provenance: null, total_score: null, co2_reduction: null },

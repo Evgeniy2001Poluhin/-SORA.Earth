@@ -206,6 +206,20 @@ def test_missing_glyph_is_attributed_to_the_right_section_even_when_measuring_re
     assert exc.value.section == "assessment"
     assert "Территория" not in str(exc.value)
 
+def test_brief_explains_reference_overflow_instead_of_an_empty_table():
+    a, b = _assessment(), _assessment()
+    for row, suffix in ((a, "A"), (b, "B")):
+        row.calculation_provenance["calculation_values"][0]["series"] = "REFERENCE." * 100 + suffix
+    pages = PdfReader(BytesIO(render_saved_comparison(a, b, "W" * 236 + " END"))).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert "Reference changes Recorded differences: 1." in text
+    assert "Indicator Original Variant" not in text
+    assert "See saved comparison for all reference changes." in text
+    assert "These differences alone do not establish why a score changed." in text
+    assert "END Probability estimates are unvalidated." in text
+
+
 def test_pdf_distinguishes_long_series_with_identical_prefixes():
     a, b = _assessment(), _assessment()
     prefix = "CO2.COUNTRY.BENCHMARK." * 2

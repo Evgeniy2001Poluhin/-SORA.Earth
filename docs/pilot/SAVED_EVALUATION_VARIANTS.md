@@ -47,6 +47,12 @@ records again. A missing original link or a failed read leaves the pair unavaila
 Opening the comparison never recalculates or saves an evaluation. **Save conclusion**
 writes a separate note on the variant.
 
+The comparison and its PDF flag a change between a formula and a model,
+different recorded models, or uncertainty about whether both estimates
+used the same model. Even matching identities do not establish accuracy.
+If the first complete reference change cannot fit on the page, the brief
+shows a count and directs the reader to the full comparison.
+
 The browser requests the PDF for the original ID, variant ID and saved
 conclusion currently on screen. It sends a SHA-256 digest of those values
 in `X-Sora-Comparison-Revision` over HTTPS or loopback. The server verifies

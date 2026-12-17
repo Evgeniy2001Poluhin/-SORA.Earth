@@ -1,9 +1,19 @@
+import type { CalculationProvenance } from "@/api/endpoints/history";
+
 export function isFormulaProbability(identity?: unknown, status?: string): boolean {
   return status === "not_applicable" || identity === "formula:macro";
 }
 
 export function isRecordedModelIdentity(identity: unknown): identity is string {
   return typeof identity === "string" && identity.trim() !== "" && identity !== "unknown";
+}
+
+export function probabilitySource(provenance?: CalculationProvenance | null) {
+  const model = provenance?.model;
+  const formula = isFormulaProbability(model?.identity, model?.status);
+  const identity = model?.status === "confirmed" && !formula && isRecordedModelIdentity(model.identity)
+    ? model.identity : undefined;
+  return { formula, identity };
 }
 
 /** A calculation-bound identity, never inferred from live registry/health. */

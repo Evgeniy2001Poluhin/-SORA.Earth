@@ -1,5 +1,5 @@
 import {
-  calculationModelText, compareModelPrediction, isFormulaProbability, isRecordedModelIdentity,
+  calculationModelText, compareModelPrediction, isFormulaProbability, probabilitySource,
   CALCULATION_MODEL_NOTE,
 } from "./calculationModel";
 import { formatSavedAt } from "@/lib/formatSavedAt";
@@ -31,7 +31,7 @@ import { HealthPill } from "./HealthPill";
 import { fmtNum, fmtMoney, clamp } from "@/lib/format";
 import "./evaluate.css";
 import { errorMessage } from "@/lib/errors";
-import type { HistoryItem } from "@/api/endpoints/history";
+import type { HistoryItem, ProvenanceValue } from "@/api/endpoints/history";
 
 const PRESETS: { id:string; label:string; body:EvaluateRequest & { category: string } }[] = [
   { id:"solar",  label:"Solar Energy",     body:{ project_name:"Solar Farm", category:"Solar Energy",           country:"Sweden",  budget_usd:150000, co2_reduction_tons_per_year:340, social_impact_score:9, project_duration_months:18 } },
@@ -140,12 +140,11 @@ export function EvaluatePage() {
   const applySnapshotInputs = (it: HistoryItem, linked = false) => {
     if (it.budget == null || it.co2_reduction == null || it.social_impact == null || it.duration_months == null) return;
     // Reuse a captured country. Legacy records can have only the region.
-    const country = it.calculation_provenance?.location.country;
-    const category = it.calculation_provenance?.inputs.find((x) => x.name === "category");
+    const category = recordedItems(it.calculation_provenance?.inputs).find((x) => x.name === "category");
     setVariantOf(linked ? it.id : null);
     setForm({
       project_name: it.name ?? "",
-      country: typeof country === "string" && country.trim() ? country : "",
+      country: recordedCountry(it),
       ...(category && (typeof category.value === "string" || category.value === null) ? { category: category.value } : {}),
       budget_usd: it.budget,
       co2_reduction_tons_per_year: it.co2_reduction,
@@ -567,10 +566,10 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
   const actor = useAuth((s) => s.user);
   const { download, pending: pdfPending, error: pdfError } = usePdfDownload();
   const it = query.data;
-  const model = it?.calculation_provenance?.model;
-  const probabilityLabel = isFormulaProbability(model?.identity, model?.status)
+  const { formula, identity } = probabilitySource(it?.calculation_provenance);
+  const probabilityLabel = formula
     ? FORMULA_PROBABILITY_LABEL
-    : model?.status === "confirmed" && isRecordedModelIdentity(model.identity)
+    : identity
       ? SUCCESS_PROBABILITY_LABEL
       : UNRECORDED_PROBABILITY_LABEL;
   const complete = !!it && it.budget != null && it.co2_reduction != null && it.social_impact != null && it.duration_months != null;
@@ -597,7 +596,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
       </div>
       <p className="ev-save-note">
         As stored when it was saved; not recalculated. A new calculation uses the current settings.
-        {!it.calculation_provenance?.location.country && " Country was not recorded; choose one for the new calculation."}
+        {!recordedCountry(it) && " Country was not recorded; choose one for the new calculation."}
       </p>
       {it.variant_of_evaluation_id != null && <p className="ev-save-note">
         Variant of evaluation #{it.variant_of_evaluation_id}. {it.source_evaluation_id != null
@@ -632,6 +631,16 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
   );
 }
 
+function recordedCountry(it: HistoryItem) {
+  const country = it.calculation_provenance?.location?.country;
+  return typeof country === "string" ? country.trim() : "";
+}
+
+// Older snapshots may contain only part of the current provenance schema.
+function recordedItems(items?: ProvenanceValue[] | null): ProvenanceValue[] {
+  return Array.isArray(items) ? items.filter(item => typeof item?.name === "string" && item.name.trim()) : [];
+}
+
 function provenanceValue(value: unknown) {
   if (value === null || value === undefined || value === "") return "Not recorded";
   if (typeof value === "object") return JSON.stringify(value);
@@ -648,36 +657,44 @@ function CalculationProvenancePanel({ provenance, stored = true }: {
       <p>Not recorded for this legacy evaluation. Current models and reference data were not used to reconstruct it.</p>
     </section>
   );
-  const model = calculationModelText(provenance.model.identity, provenance.model.status);
-  const submittedInputs = new Map(provenance.inputs.map((item) => [item.name, item]));
+  const { formula, identity } = probabilitySource(provenance);
+  const model = calculationModelText(identity, formula ? "not_applicable" : undefined);
+  const inputs = recordedItems(provenance.inputs);
+  const values = recordedItems(provenance.calculation_values);
+  const inputsRecorded = Array.isArray(provenance.inputs) && inputs.length === provenance.inputs.length;
+  const submittedInputs = new Map(inputs.map((item) => [item.name, item]));
   return (
     <section className="ev-provenance" aria-label="Calculation provenance">
       <h4>Calculation provenance</h4>
       <dl>
-        <div><dt>Methodology</dt><dd>{provenance.methodology.id}</dd></div>
-        <div><dt>Snapshot schema</dt><dd>{provenance.schema_version}</dd></div>
-        <div><dt>Country</dt><dd>{provenanceValue(provenance.location.country)}</dd></div>
-        <div><dt>Benchmark country</dt><dd>{provenanceValue(provenance.location.benchmark_country)}</dd></div>
-        <div><dt>Region</dt><dd>{provenanceValue(provenance.location.region)}</dd></div>
+        <div><dt>Methodology</dt><dd>{provenanceValue(provenance.methodology?.id)}</dd></div>
+        <div><dt>Snapshot schema</dt><dd>{provenanceValue(provenance.schema_version)}</dd></div>
+        <div><dt>Country</dt><dd>{provenanceValue(provenance.location?.country)}</dd></div>
+        <div><dt>Benchmark country</dt><dd>{provenanceValue(provenance.location?.benchmark_country)}</dd></div>
+        <div><dt>Region</dt><dd>{provenanceValue(provenance.location?.region)}</dd></div>
         <div><dt>Model used for probability</dt><dd>{model}</dd></div>
       </dl>
-      <p>{CALCULATION_MODEL_NOTE}</p>
+      <p>{identity ? CALCULATION_MODEL_NOTE : "A model identity does not validate predictive accuracy."}</p>
       <h5>{stored ? "Stored inputs" : "Submitted inputs"}</h5>
+      {inputs.length === 0 && <p>Not recorded</p>}
       <ul>
-        {provenance.inputs.map((item) => <li key={item.name}>
+        {inputs.map((item) => <li key={item.name}>
           <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
         </li>)}
       </ul>
       <h5>Values used in the calculation</h5>
+      {values.length === 0 && <p>Not recorded</p>}
       <ul>
-        {provenance.calculation_values.map((item) => {
+        {values.map((item) => {
           const submitted = submittedInputs.get(item.name);
           const series = typeof item.series === "string" ? item.series.trim() : "";
           let defaultReason;
           if (item.source === "SORA.Earth methodology default") {
             if (!submitted) {
-              defaultReason = "input omitted";
-            } else if (submitted.value === null || submitted.value === undefined || submitted.value === "") {
+              defaultReason = inputsRecorded ? "input omitted" : "submitted inputs not recorded";
+            } else if (submitted.value === undefined) {
+              defaultReason = "submitted value not recorded";
+            } else if (submitted.value === null || submitted.value === "") {
               defaultReason = "input empty";
             } else {
               defaultReason = `submitted: ${provenanceValue(submitted.value)}${submitted.unit ? ` ${submitted.unit}` : ""}`;

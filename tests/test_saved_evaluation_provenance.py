@@ -288,6 +288,38 @@ def test_saved_pdf_names_its_own_probability_model(status, identity, expected):
     assert "does not validate predictive accuracy" in " ".join(text.split())
 
 
+@pytest.mark.parametrize("model,inputs,reason", [
+    (None, None, "submitted inputs not recorded"),
+    ("invalid", [None], "submitted inputs not recorded"),
+    ({"identity": "seed:unverified"}, [{"name": []}], "submitted inputs not recorded"),
+    ({"identity": "active:unverified", "status": "incomplete"}, [{"name": "co2_per_capita"}],
+     "submitted value not recorded"),
+])
+def test_saved_pdf_does_not_infer_missing_model_or_submitted_inputs(model, inputs, reason):
+    from app.services.evaluation_report import render_saved_evaluation
+
+    row = SimpleNamespace(**{key: None for key in (
+        "saved_at_utc", "created_at", "name", "budget", "co2_reduction", "social_impact",
+        "duration_months", "region", "total_score", "environment_score", "social_score",
+        "economic_score", "risk_level", "success_probability", "recommendation")})
+    row.id = 23
+    row.name = "Original assessment"
+    row.calculation_provenance = {
+        "schema_version": 1, "model": model, "inputs": inputs,
+        "calculation_values": [None, {"name": "co2_per_capita", "value": 7.5, "source": "SORA.Earth methodology default"}],
+    }
+    pdf = render_saved_evaluation(row)
+    text = " ".join(" ".join(page.extract_text() for page in PdfReader(BytesIO(pdf)).pages).split())
+    assert "Original assessment" in text
+    assert "Model used for probability: Not recorded for this calculation" in text
+    assert "unverified" not in text and "This identity was recorded" not in text
+    assert "Country: Not recorded" in text and "Benchmark country: Not recorded" in text
+    if reason == "submitted inputs not recorded":
+        assert "Stored inputs Not recorded" in text
+    assert f"Default applied ({reason})" in text
+    assert "input omitted" not in text and "input empty" not in text
+
+
 def test_unsaved_calculation_returns_its_captured_identity_not_registry(client, monkeypatch):
     import app.main as main
     from app.ml import routes

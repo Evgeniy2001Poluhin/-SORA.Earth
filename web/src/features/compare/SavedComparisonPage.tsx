@@ -8,7 +8,7 @@ import { COMPARISON_NOTE_LIMIT, historyApi, linkedOriginalId, type HistoryItem, 
 import { isSessionEnded } from "@/lib/session";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { useAuth } from "@/store/auth";
-import { calculationModelText, isFormulaProbability, isRecordedModelIdentity } from "../evaluate/calculationModel";
+import { calculationModelText, probabilitySource } from "../evaluate/calculationModel";
 import {
   FORMULA_PROBABILITY_LABEL, FORMULA_PROBABILITY_NOTE, SUCCESS_PROBABILITY_LABEL,
   SUCCESS_PROBABILITY_NOTE, UNRECORDED_PROBABILITY_LABEL,
@@ -22,16 +22,8 @@ function scoreText(score: number | null) {
   return typeof score === "number" && Number.isFinite(score) ? score.toFixed(2) : NOT_RECORDED;
 }
 
-function probabilitySource(row: HistoryItem) {
-  const model = row.calculation_provenance?.model;
-  const formula = isFormulaProbability(model?.identity, model?.status);
-  const identity = model?.status === "confirmed" && !formula && isRecordedModelIdentity(model.identity)
-    ? model.identity : undefined;
-  return { formula, identity };
-}
-
 function RecordCard({ label, row }: { label: string; row: HistoryItem }) {
-  const { formula, identity } = probabilitySource(row);
+  const { formula, identity } = probabilitySource(row.calculation_provenance);
   return (
     <section className="card cmp-col cmp-saved-card">
       <h2>{label}</h2>
@@ -169,8 +161,8 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   const conflict = save.error instanceof ApiError && save.error.status === 409;
   useConclusionGuard(dirty || conflict, save.isPending);
   const total = evidence.scores[0];
-  const baseProbability = probabilitySource(original);
-  const variantProbability = probabilitySource(variant);
+  const baseProbability = probabilitySource(original.calculation_provenance);
+  const variantProbability = probabilitySource(variant.calculation_provenance);
   const probabilityNote = baseProbability.formula !== variantProbability.formula
     ? "The probability sources differ between the records."
     : !baseProbability.formula && (!baseProbability.identity || !variantProbability.identity)
