@@ -160,7 +160,7 @@ describe("the exported report", () => {
     // `res.blob()` in report.ts still hands back a Blob either way.
     const spy = vi.fn(async (input: RequestInfo | URL) => {
       void input;
-      return new Response("%PDF-1.4 real", { status: 200 });
+      return new Response("%PDF-1.4\nreal\nstartxref\n9\n%%EOF", { status: 200, headers: { "Content-Type": "application/pdf" } });
     });
     globalThis.fetch = spy as unknown as typeof fetch;
 
@@ -170,6 +170,13 @@ describe("the exported report", () => {
     expect(String(spy.mock.calls[0][0])).toContain("/api/v1/report/pdf");
     expect(await blob.text()).not.toContain("(mock)");
     expect(await blob.text()).not.toContain("72.3");
+  });
+
+  it("rejects a truncated preview even when it starts like a PDF", async () => {
+    globalThis.fetch = vi.fn(async () => new Response("%PDF-1.4\ntruncated", {
+      status: 200, headers: { "Content-Type": "application/pdf" },
+    }));
+    await expect(reportApi.pdf({ ...BODY })).rejects.toThrow(/PDF/i);
   });
 
   it("propagates a failure instead of handing over a template", async () => {

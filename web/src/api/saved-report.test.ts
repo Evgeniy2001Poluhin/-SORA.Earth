@@ -3,11 +3,13 @@ import { reportApi } from "./endpoints/report";
 import { auth } from "./client";
 import { session } from "@/lib/session";
 
+const COMPLETE = "%PDF-1.4\nsaved\nstartxref\n9\n%%EOF\n";
+
 // The saved report endpoint always uses the real authenticated transport.
 describe("saved PDF transport", () => {
   it("uses saved ID with Bearer instead of project inputs", async () => {
     auth.set("saved-pdf-token");
-    const fetch = vi.fn(async () => new Response("%PDF-1.4 saved", {status:200}));
+    const fetch = vi.fn(async () => new Response(COMPLETE, {status:200, headers:{"Content-Type":"application/pdf"}}));
     vi.stubGlobal("fetch", fetch);
     const blob = await reportApi.savedPdf(42);
     expect(await blob.text()).toContain("saved");
@@ -20,8 +22,9 @@ describe("saved PDF transport", () => {
   it("rejects a PDF body that completes after account transition", async () => {
     let resolve!: (b: Blob) => void;
     const body = new Promise<Blob>(r => {resolve=r;});
-    const reading = vi.fn(() => body);
-    vi.stubGlobal("fetch", vi.fn(async () => ({ok:true,status:200,blob:reading})));
+    const response = new Response(null, { headers: { "Content-Type": "application/pdf" } });
+    const reading = vi.spyOn(response, "blob").mockReturnValue(body);
+    vi.stubGlobal("fetch", vi.fn(async () => response));
     const pending = reportApi.savedPdf(42);
     const assertion = expect(pending).rejects.toThrow("session changed");
     await vi.waitFor(() => expect(reading).toHaveBeenCalled());
@@ -40,8 +43,36 @@ describe("saved PDF content guard", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(body, {status:200, headers:{"content-type":"application/pdf"}})));
     await expect(reportApi.savedPdf(42)).rejects.toThrow(/PDF/i);
   });
+  it.each([
+    ["HTTP 206", 206, COMPLETE, {}],
+    ["range in a 200 response", 200, COMPLETE, { "Content-Range": "bytes 0-35/512" }],
+    ["cut-off file", 200, "%PDF-1.4\nsaved\nstartxref\n9", {}],
+    ["embedded end marker", 200, COMPLETE + "interrupted second section", {}],
+    ["missing cross-reference trailer", 200, "%PDF-1.4\n%%EOF\n", {}],
+  ] as const)("refuses an incomplete saved PDF: %s", async (_, status, body, extra) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, {
+      status, headers: { "Content-Type": "application/pdf", ...extra },
+    })));
+    await expect(reportApi.savedPdf(42)).rejects.toThrow(/PDF/i);
+  });
+
+  it.each([206, 200])("requires a complete comparison even after revision confirmation (%i)", async status => {
+    const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const revision = new Headers(init?.headers).get("X-Sora-Comparison-Revision");
+      expect(revision).toMatch(/^[a-f0-9]{64}$/);
+      return new Response(COMPLETE, {
+        status, headers: { "Content-Type": "application/pdf", "X-Sora-Comparison-Revision": revision! },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const result = reportApi.comparisonPdf(8, 7, "Checked", new AbortController().signal);
+    if (status === 206) await expect(result).rejects.toThrow(/PDF/i);
+    else expect(await (await result).text()).toBe(COMPLETE);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("passes a valid signature and caller cancellation signal", async () => {
-    const controller=new AbortController();const fetch=vi.fn(async()=>new Response("%PDF-1.7 synthetic",{headers:{"content-type":"application/pdf"}}));
+    const controller=new AbortController();const fetch=vi.fn(async()=>new Response(COMPLETE.replaceAll("\n", "\r\n"),{headers:{"content-type":"application/pdf"}}));
     vi.stubGlobal("fetch",fetch);
     // The second parameter is added with the lifecycle fix; using spread keeps
     // this pre-fix regression executable against the old one-argument API.

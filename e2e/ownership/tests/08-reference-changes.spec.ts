@@ -164,7 +164,57 @@ test('country references match both saved snapshots on desktop, mobile and in th
     await saveButton.click();
     await expect(page.getByText('Conclusion saved.', {exact: true})).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
+    await test.step('a cut-off report with the right revision must not start a download', async () => {
+      // Remove only the trailer from one real response. Preserve the revision
+      // so refusing a stale conclusion cannot accidentally satisfy this check.
+      const pdf = (url: URL) => url.pathname === path + '.pdf';
+      await page.route(pdf, async route => {
+        const response = await route.fetch({ maxRedirects: 0 });
+        expect(response.status()).toBe(200);
+        const revision = response.headers()['x-sora-comparison-revision'];
+        expect(revision).toMatch(/^[a-f0-9]{64}$/);
+        expect(revision).toBe(route.request().headers()['x-sora-comparison-revision']);
+        const body = await response.body();
+        const trailer = body.lastIndexOf('startxref');
+        expect(trailer).toBeGreaterThan(5);
+        await route.fulfill({
+          status: 200, contentType: 'application/pdf', body: body.subarray(0, trailer),
+          headers: { 'X-Sora-Comparison-Revision': revision, 'Cache-Control': 'no-store' },
+        });
+      }, { times: 1 });
+      const received = page.waitForResponse(r => pdf(new URL(r.url())));
+      await download.click();
+      const cut = await received;
+      expect(cut.status()).toBe(200);
+      expect((await cut.body()).subarray(0, 5).toString()).toBe('%PDF-');
+      await expect(page.getByRole('alert')).toContainText('Could not download the saved report');
+      await expect(download).toBeEnabled();
+      await expect(editor).toHaveValue(words);
+      expect(downloads).toBe(2);
+    });
+
     expect(await readBrief()).toContain(words);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(downloads).toBe(3);
+  });
+
+  await test.step('a damaged comparison must not expose a decision or editor', async () => {
+    await page.route(url => url.pathname === path, async route => {
+      const response = await route.fetch({ maxRedirects: 0 });
+      expect(response.status()).toBe(200);
+      const pair = await response.json();
+      expect(pair.original.id).toBe(original.id);
+      expect(pair.variant.id).toBe(variant.id);
+      expect(pair.evidence.scores.length).toBeGreaterThan(0);
+      delete pair.evidence.scores;
+      await route.fulfill({ json: pair, headers: { 'Cache-Control': 'no-store' } });
+    }, { times: 1 });
+    await page.reload();
+    await expect(page.getByRole('alert')).toHaveText('Saved comparison unavailable.');
+    await expect(page.getByRole('region', {name: 'Decision summary'})).toHaveCount(0);
+    await expect(page.getByLabel('Specialist conclusion', {exact: true})).toHaveCount(0);
+    await expect(page.getByText(originalName, {exact: true})).toHaveCount(0);
+    await expect(download).toHaveCount(0);
     expect(downloads).toBe(3);
   });
 });

@@ -5,8 +5,8 @@ import type { EvaluateProjectRequest } from "../types";
 
 /** POST /api/v1/report/pdf renders a scored project. */
 export type ReportRequest = EvaluateProjectRequest;
-/** Reject successful HTML/JSON/empty replies; this is a signature check, not
- * a full PDF integrity or authenticity check. Recheck session after reading. */
+/** These endpoints return complete files. Checking the outer markers of our
+ * generated PDFs detects truncation without parsing or decoding the full file. */
 async function pdfBlob(path: string, init: ApiInit, revision?: string): Promise<Blob> {
   const { res, epoch } = await apiStream(path, init);
   if (revision && res.headers.get(REVISION) !== revision) {
@@ -14,12 +14,18 @@ async function pdfBlob(path: string, init: ApiInit, revision?: string): Promise<
     void res.body?.cancel().catch(() => undefined);
     throw new UnconfirmedComparison();
   }
+  if (res.status !== 200 || res.headers.has("Content-Range")) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new Error("The server returned a partial PDF report");
+  }
   const blob = await res.blob();
   session.assertCurrent(epoch);
-  const signature = await blob.slice(0, 5).text();
+  const [signature, trailer] = await Promise.all([blob.slice(0, 5).text(), blob.slice(-128).text()]);
   session.assertCurrent(epoch);
   if (init.signal?.aborted) throw new DOMException("Report request cancelled", "AbortError");
-  if (signature !== "%PDF-") throw new Error("The server did not return a PDF report");
+  if (signature !== "%PDF-" || !/[\r\n]startxref\s+\d+\s+%%EOF\s*$/.test(trailer)) {
+    throw new Error("The server did not return a complete PDF report");
+  }
   return blob;
 }
 async function storedPdf(id: number, filename: string, signal?: AbortSignal): Promise<Blob> {
