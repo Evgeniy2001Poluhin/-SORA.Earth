@@ -185,6 +185,15 @@ def _reference_evidence(original, variant):
             points.append(f"{label}: check missing values or sources for " + ", ".join(missing) + ".")
 
     a, b = _reference_values(left), _reference_values(right)
+    # Only a partial overlap of recorded inputs supports this warning.
+    # A missing snapshot says nothing about which references were used.
+    if left and right:
+        for side, recorded, other in (("original", a, b), ("variant", b, a)):
+            unique = [_input_label(name) for name, item in recorded.items()
+                      if name.strip() and name not in other
+                      and isinstance(item.get("source"), str) and item["source"].strip()]
+            if unique:
+                points.append(f"Reference recorded only for the {side}: " + ", ".join(unique) + ".")
     different = []
     # Only compare the same reference on both sides. A legacy record without
     # a snapshot cannot establish a change relative to today's catalogue.

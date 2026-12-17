@@ -95,6 +95,33 @@ def test_one_field_can_change_independently(field, new, label, before, after):
     ]
 
 
+@pytest.mark.parametrize("only_in", ["original", "variant"])
+def test_one_sided_reference_is_a_review_point_without_an_invented_delta(only_in):
+    a, b = _assessment(), _assessment()
+    for side, row in (("original", a), ("variant", b)):
+        values = row.calculation_provenance["calculation_values"]
+        if side != only_in:
+            values.clear()
+        values.append(dict(name="hdi", value=0.8, source="Archive", period=2023))
+    evidence = comparison_evidence(a, b)
+    point = f"Reference recorded only for the {only_in}: CO₂ per capita."
+    assert point in evidence.review_points
+    assert not evidence.reference_changes and not evidence.changes
+    document = PdfReader(BytesIO(render_saved_comparison(a, b)))
+    assert len(document.pages) == 1
+    text = " ".join(document.pages[0].extract_text().split())
+    assert point in text and "Reference changes" not in text
+
+
+def test_a_missing_snapshot_cannot_establish_one_sided_references():
+    a, b = _assessment(), _assessment()
+    a.calculation_provenance = None
+    evidence = comparison_evidence(a, b)
+    assert not evidence.reference_changes
+    assert any("unavailable" in point for point in evidence.review_points)
+    assert all("Reference recorded only" not in point for point in evidence.review_points)
+
+
 def test_equivalent_metadata_and_non_reference_values_do_not_create_differences():
     a, b = _assessment(), _assessment()
     b.calculation_provenance["calculation_values"][0].update(period="2024", value=0.0, series=" SAMPLE.A ")
