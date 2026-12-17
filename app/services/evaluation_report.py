@@ -30,12 +30,20 @@ def _new_pdf():
 class UnsupportedPdfCharacters(ValueError):
     """The embedded fonts cannot represent some of the recorded text."""
 
+    def __init__(self, section):
+        super().__init__("The PDF font cannot display all saved characters.")
+        self.section = section
+
+
+def _check_glyphs(pdf, section="assessment"):
+    # fpdf2 accumulates missing glyphs even in dry runs. Detect them before
+    # starting a different section, without putting the saved text in errors.
+    if any(font.missing_glyphs for font in pdf.fonts.values()):
+        raise UnsupportedPdfCharacters(section)
+
 
 def _complete_pdf(pdf):
-    # fpdf2 tracks missing glyphs during layout. Calling output() would only
-    # log them and return a document with gaps, even for negations or units.
-    if any(font.missing_glyphs for font in pdf.fonts.values()):
-        raise UnsupportedPdfCharacters()
+    _check_glyphs(pdf)
     return bytes(pdf.output())
 
 
@@ -267,6 +275,7 @@ def _brief_references(pdf, changes, note):
     """Fit captured differences without displacing the conclusion or footer."""
     pdf.set_font("DejaVu", "", 9)
     note_height = 9 + pdf.multi_cell(0, 5, note, align="L", dry_run=True, output="HEIGHT") if note else 0
+    _check_glyphs(pdf, "conclusion")
     # Reserve bottom margin, footer, heading, column labels and two lines of guidance.
     available = pdf.h - pdf.get_y() - note_height - 12 - 8 - 9 - 6 - 10
     _brief_section(pdf, "Reference changes")
@@ -363,13 +372,16 @@ def render_saved_comparison(original, variant, note=None):
     ):
         _brief_row(pdf, (label, a, b), pair_widths)
 
+    _check_glyphs(pdf)
     if evidence.reference_changes:
         _brief_references(pdf, evidence.reference_changes, note)
+        _check_glyphs(pdf)
 
     if note:
         _brief_section(pdf, "Specialist conclusion")
         pdf.set_font("DejaVu", "", 9)
         pdf.multi_cell(0, 5, note, align="L")
+        _check_glyphs(pdf, "conclusion")
         pdf.set_x(pdf.l_margin)
 
     pdf.ln(3)

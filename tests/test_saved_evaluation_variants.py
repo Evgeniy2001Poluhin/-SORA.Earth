@@ -450,6 +450,7 @@ def test_pdf_refuses_to_drop_symbols_from_a_saved_conclusion(client, make_accoun
 
     owner = make_account(prefix="glyph-owner")
     other = make_account(prefix="glyph-other")
+    admin = make_account(prefix="glyph-admin", role="admin")
     headers = bearer(owner.username)
     source = save(client, owner).json()["evaluation_id"]
     variant = save(client, owner, source=source).json()["evaluation_id"]
@@ -462,10 +463,15 @@ def test_pdf_refuses_to_drop_symbols_from_a_saved_conclusion(client, make_accoun
     assert client.get(pdf, headers={field: revision}).status_code == 401
     assert client.get(pdf, headers={**bearer(other.username), field: revision}).status_code == 404
     assert client.get(pdf, headers={**headers, field: "stale"}).status_code == 409
-    for request_headers in (headers, {**headers, field: revision}):
+    for request_headers, can_edit in (
+        (headers, True), ({**headers, field: revision}, True), (bearer(admin.username), False),
+    ):
         rejected = client.get(pdf, headers=request_headers)
         assert rejected.status_code == 422
-        assert rejected.json()["detail"]["reason_code"] == "unsupported_pdf_characters"
+        failure = rejected.json()["detail"]
+        assert failure["reason_code"] == "unsupported_pdf_characters"
+        assert failure["section"] == "conclusion"
+        assert failure["can_edit_section"] is can_edit
         assert rejected.headers["cache-control"] == "private, no-store"
         assert "content-disposition" not in rejected.headers and field not in rejected.headers
         assert "Согласовать" not in rejected.text and "❌" not in rejected.text
@@ -488,8 +494,16 @@ def test_pdf_refuses_to_drop_units_from_a_saved_project_name(client, make_accoun
         rejected = client.get("/api/v1/history/" + path, headers=headers)
         assert rejected.status_code == 422
         assert rejected.json()["detail"]["reason_code"] == "unsupported_pdf_characters"
+        assert rejected.json()["detail"]["section"] == "assessment"
+        assert rejected.json()["detail"]["can_edit_section"] is False
         assert rejected.headers["cache-control"] == "private, no-store"
         assert "content-disposition" not in rejected.headers and "Участок" not in rejected.text
+    base = f"/api/v1/history/{variant}/comparison"
+    bad_note = "❌ Не подтверждено"
+    assert client.put(base + "-note", headers=headers, json={"note": bad_note, "previous_note": None}).status_code == 200
+    both = client.get(base + ".pdf", headers=headers)
+    assert both.status_code == 422 and both.json()["detail"]["section"] == "assessment"
+    assert both.json()["detail"]["can_edit_section"] is False
     assert detail(client, owner, source)["name"] == payload["name"]
 
 

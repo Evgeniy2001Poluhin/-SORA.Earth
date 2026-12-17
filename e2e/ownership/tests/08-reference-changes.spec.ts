@@ -145,7 +145,7 @@ test('country references match both saved snapshots on desktop, mobile and in th
     const blocked = page.waitForResponse(r => new URL(r.url()).pathname === path + '.pdf');
     await download.click();
     expect((await blocked).status()).toBe(422);
-    await expect(page.getByRole('alert')).toContainText('font cannot display');
+    await expect(page.getByRole('alert')).toContainText(/font cannot display.*saved conclusion.*Replace.*save/);
     await expect(editor).toHaveValue(unsafe);
     expect(downloads).toBe(2);
 

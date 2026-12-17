@@ -105,9 +105,10 @@ function ConclusionConflict({ originalId, variantId, resolve, reload }: {
 }
 
 function Comparison({ comparison, reload }: { comparison: SavedComparison; reload: () => void }) {
-  const { original, variant, evidence, can_edit_note: canEdit } = comparison;
-  const { download, pending, error, clearError } = usePdfDownload();
+  const { original, variant, evidence } = comparison;
+  const canEdit = comparison.can_edit_note === true;
   const [storedNote, setStoredNote] = useState(comparison.note);
+  const { download, pending, error, clearError } = usePdfDownload({ canEditNote: canEdit && !!storedNote });
   const [reloadRequired, setReloadRequired] = useState(false);
   async function loadBrief(signal: AbortSignal) {
     try {

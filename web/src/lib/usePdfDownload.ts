@@ -2,7 +2,24 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/api/client";
 import { isSessionEnded, session } from "./session";
 
-export function usePdfDownload() {
+function downloadError(reason: unknown, canEditNote: boolean): string {
+  if (!(reason instanceof ApiError) || reason.status !== 422 || reason.reasonCode !== "unsupported_pdf_characters") {
+    return "Could not download the saved report. Please try again.";
+  }
+  const detail = (reason.body as { detail?: { section?: unknown; can_edit_section?: unknown } } | null)?.detail;
+  if (detail?.section === "conclusion") {
+    const next = canEditNote && detail.can_edit_section === true
+      ? "Replace symbols with words if the meaning stays the same, then save and download again."
+      : "Review the conclusion on screen.";
+    return "The PDF font cannot display some characters in the saved conclusion. " + next;
+  }
+  if (detail?.section === "assessment") {
+    return "The PDF font cannot display some characters in the saved assessment. Review the original record on screen.";
+  }
+  return "PDF export stopped because the font cannot display some characters. Review the saved text on screen.";
+}
+
+export function usePdfDownload({ canEditNote = false } = {}) {
   const request = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const [pending, setPending] = useState(false);
@@ -42,11 +59,7 @@ export function usePdfDownload() {
       }
     } catch (reason) {
       if (isCurrent() && !isSessionEnded(reason)) {
-        const unsupported = reason instanceof ApiError && reason.status === 422 &&
-          reason.reasonCode === "unsupported_pdf_characters";
-        setError(unsupported
-          ? "PDF export stopped because the font cannot display some characters. Review the saved text on screen."
-          : "Could not download the saved report. Please try again.");
+        setError(downloadError(reason, canEditNote));
       }
     } finally {
       if (request.current === controller) request.current = null;

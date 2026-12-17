@@ -164,6 +164,21 @@ def test_brief_keeps_a_long_method_id_extension_visible():
     assert "Score changes are withheld" in text
 
 
+def test_missing_glyph_is_attributed_to_the_right_section_even_when_measuring_references():
+    from app.services.evaluation_report import UnsupportedPdfCharacters
+
+    a, b = _assessment(), _assessment()
+    ref = b.calculation_provenance["calculation_values"][0]
+    ref["series"] = "SAMPLE.B"
+    with pytest.raises(UnsupportedPdfCharacters) as exc:
+        render_saved_comparison(a, b, "❌ Не подтверждено")
+    assert exc.value.section == "conclusion"
+    ref["series"] = "Территория ㎡"
+    with pytest.raises(UnsupportedPdfCharacters) as exc:
+        render_saved_comparison(a, b, "Проверить единицы")
+    assert exc.value.section == "assessment"
+    assert "Территория" not in str(exc.value)
+
 def test_pdf_distinguishes_long_series_with_identical_prefixes():
     a, b = _assessment(), _assessment()
     prefix = "CO2.COUNTRY.BENCHMARK." * 2

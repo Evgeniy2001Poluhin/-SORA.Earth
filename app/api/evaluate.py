@@ -512,15 +512,17 @@ def get_evaluation_by_id(eval_id: int, request: Request, response: Response,
         return _read_evaluation(db, eval_id, request, actor)[0]
 
 
-def _saved_pdf_response(render, *args, headers):
+def _saved_pdf_response(render, *args, headers, can_edit_note=False):
     from app.services.evaluation_report import UnsupportedPdfCharacters
 
     try:
         document = render(*args)
-    except UnsupportedPdfCharacters:
+    except UnsupportedPdfCharacters as exc:
         # Never echo saved text or attach a download/revision header to an error.
         raise HTTPException(status_code=422, detail={
             "reason_code": "unsupported_pdf_characters",
+            "section": exc.section,
+            "can_edit_section": exc.section == "conclusion" and can_edit_note,
             "message": "The PDF font cannot display all saved characters. Review the saved text on screen.",
         }, headers=NO_STORE) from None
     return Response(document, media_type="application/pdf", headers=headers)
@@ -609,7 +611,7 @@ def save_comparison_note(eval_id: int, update: ComparisonNoteUpdate, response: R
             responses={200: {"content": {"application/pdf": {}}}})
 def saved_comparison_pdf(eval_id: int, request: Request, response: Response,
                          actor: UserInfo = Depends(require_auth)):
-    original, variant, note, _ = _comparison_pair(eval_id, request, actor)
+    original, variant, note, can_edit = _comparison_pair(eval_id, request, actor)
     # Check only after both access checks. Compare and render the very same
     # read, so a later write cannot change what goes into this response.
     revision_header = "X-Sora-Comparison-Revision"
@@ -623,7 +625,8 @@ def saved_comparison_pdf(eval_id: int, request: Request, response: Response,
         headers[revision_header] = revision
         headers["Access-Control-Expose-Headers"] = revision_header
     from app.services.evaluation_report import render_saved_comparison
-    return _saved_pdf_response(render_saved_comparison, original, variant, note, headers=headers)
+    return _saved_pdf_response(render_saved_comparison, original, variant, note,
+                               headers=headers, can_edit_note=can_edit)
 
 
 @router.delete("/history/{eval_id}", response_model=HistoryDeleted)

@@ -406,7 +406,8 @@ describe("saved comparison", () => {
     routeFetch([
       ["GET", PATH, () => jsonResponse({ ...PAIR, note })],
       ["GET", PATH + ".pdf", () => jsonResponse({
-        detail: { reason_code: "unsupported_pdf_characters", message: "Internal server message" },
+        detail: { reason_code: "unsupported_pdf_characters", message: "Internal server message",
+          section: "conclusion", can_edit_section: true },
       }, 422)],
       ["PUT", NOTE_PATH, () => jsonResponse({ note: "Не согласовывать" })],
     ]);
@@ -414,7 +415,8 @@ describe("saved comparison", () => {
     const editor = await screen.findByDisplayValue(note);
     await user.click(screen.getByRole("button", { name: "Download comparison PDF" }));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/font cannot display/);
+    expect(alert).toHaveTextContent(/font cannot display.*saved conclusion/);
+    expect(alert).toHaveTextContent(/Replace.*save/);
     expect(alert).not.toHaveTextContent("Internal server message");
     expect(editor).toHaveValue(note);
     expect(editor).toBeEnabled();
@@ -423,5 +425,49 @@ describe("saved comparison", () => {
     await user.click(screen.getByRole("button", { name: "Save conclusion" }));
     expect(await screen.findByText("Conclusion saved.")).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [false, "conclusion", true, /saved conclusion.*on screen/],
+    [true, "conclusion", false, /saved conclusion.*on screen/],
+    [true, "assessment", true, /saved assessment.*on screen/],
+    [true, "unexpected", true, /Review the saved text on screen/],
+    [true, undefined, true, /Review the saved text on screen/],
+  ] as const)("never suggests editing without matching ownership and section (%s, %s, %s)", async (editable, section, permitted, message) => {
+    const user = userEvent.setup();
+    const fetches = routeFetch([
+      ["GET", PATH, () => jsonResponse({ ...PAIR, can_edit_note: editable, note: "Original text" })],
+      ["GET", PATH + ".pdf", () => jsonResponse({
+        detail: { reason_code: "unsupported_pdf_characters", message: "Internal server message",
+          section, can_edit_section: permitted },
+      }, 422)],
+    ]);
+    openComparison();
+    await user.click(await screen.findByRole("button", { name: "Download comparison PDF" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent(/Replace|Internal server message/);
+    if (!editable) expect(screen.queryByLabelText("Specialist conclusion")).not.toBeInTheDocument();
+    expect(callsOf(fetches).map(call => call.method)).toEqual(["GET", "GET"]);
+  });
+
+  it("ignores a private PDF correction hint after switching accounts", async () => {
+    const user = userEvent.setup();
+    const held = deferred<Response>();
+    const fetches = routeFetch([
+      ["GET", PATH, ({ init }) => new Headers(init?.headers).get("Authorization") === "Bearer tok-a"
+        ? jsonResponse({ ...PAIR, note: "Private conclusion" }) : jsonResponse({}, 404)],
+      ["GET", PATH + ".pdf", () => held.promise],
+    ]);
+    openComparison();
+    await user.click(await screen.findByRole("button", { name: "Download comparison PDF" }));
+    await waitFor(() => expect(callsOf(fetches)).toHaveLength(2));
+    act(() => seedSession(SPECIALIST_B, "tok-b"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Saved comparison unavailable");
+    await act(async () => held.resolve(jsonResponse({ detail: {
+      reason_code: "unsupported_pdf_characters", section: "conclusion", can_edit_section: true,
+    } }, 422)));
+    expect(screen.queryByText(/font cannot display/)).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Private conclusion")).not.toBeInTheDocument();
   });
 });
