@@ -293,4 +293,110 @@ describe("saved comparison", () => {
     await user.click(screen.getByRole("button", { name: "Discard draft and reload" }));
     expect(await screen.findByDisplayValue("Other tab")).toBeVisible();
   });
+
+  it("reviews a changed conclusion without writing, then checks the reviewed version on every save", async () => {
+    const user = userEvent.setup();
+    let latest: string | null = "First";
+    const writes: unknown[] = [];
+    const fetches = routeFetch([
+      ["GET", PATH, () => jsonResponse({ ...PAIR, note: latest })],
+      ["PUT", NOTE_PATH, ({ init }) => {
+        const payload = JSON.parse(String(init?.body));
+        writes.push(payload);
+        if (payload.previous_note !== latest) return jsonResponse({}, 409);
+        latest = payload.note;
+        return jsonResponse({ note: latest });
+      }],
+    ]);
+    openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    const save = screen.getByRole("button", { name: "Save conclusion" });
+    const download = screen.getByRole("button", { name: "Download comparison PDF" });
+    await user.clear(editor);
+    await user.type(editor, "Сверить  расчёт");
+    for (const [index, version] of ["Other tab", null].entries()) {
+      latest = version;
+      await user.click(save);
+      const review = await screen.findByRole("button", { name: "Review saved conclusion" });
+      expect(save).toBeDisabled();
+      expect(download).toBeDisabled();
+      await user.click(review);
+      const panel = await screen.findByRole("region", { name: "Saved conclusion from server" });
+      expect(panel).toHaveTextContent(version ?? "No saved conclusion.");
+      expect(editor).toHaveValue("Сверить  расчёт");
+      expect(save).toBeDisabled();
+      await user.click(within(panel).getByRole("button", { name: "Keep my draft" }));
+      expect(editor).toHaveValue("Сверить  расчёт");
+      expect(download).toBeDisabled();
+      expect(save).toBeEnabled();
+      expect(writes).toHaveLength(index + 1);
+    }
+    await user.click(save);
+    expect(await screen.findByText("Conclusion saved.")).toBeVisible();
+    expect(download).toBeEnabled();
+    expect(writes).toEqual(["First", "Other tab", null].map(previous_note => ({ note: "Сверить расчёт", previous_note })));
+    expect(callsOf(fetches).map(call => call.method)).toEqual(["GET", "PUT", "GET", "PUT", "GET", "PUT"]);
+  });
+
+  it.each([
+    ["network failure", jsonResponse({}, 503)],
+    ["no access", jsonResponse({}, 404)],
+    ["read only", jsonResponse({ ...PAIR, note: "Unrelated note", can_edit_note: false })],
+    ["invalid value", jsonResponse({ ...PAIR, note: { text: "Unrelated note" } })],
+    ["wrong variant", jsonResponse({ ...PAIR, note: "Unrelated note", variant: { ...VARIANT, id: 9 } })],
+    ["broken link", jsonResponse({ ...PAIR, note: "Unrelated note", variant: { ...VARIANT, source_evaluation_id: 9 } })],
+    ["different pair", jsonResponse({ ...PAIR, note: "Unrelated note", original: { ...ORIGINAL, id: 9 },
+      variant: { ...VARIANT, source_evaluation_id: 9, variant_of_evaluation_id: 9 } })],
+  ] as const)("keeps a conflicted draft safe on %s and lets the user retry without a write", async (_, failure) => {
+    const user = userEvent.setup();
+    const reads = [jsonResponse(PAIR), failure, jsonResponse({ ...PAIR, note: "Current note" })];
+    const fetches = routeFetch([
+      ["GET", PATH, () => reads.shift()!],
+      ["PUT", NOTE_PATH, () => jsonResponse({}, 409)],
+    ]);
+    openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    await user.type(editor, "Draft");
+    const save = screen.getByRole("button", { name: "Save conclusion" });
+    await user.click(save);
+    await user.click(await screen.findByRole("button", { name: "Review saved conclusion" }));
+    expect(await screen.findByText(/Could not load the saved conclusion/)).toBeVisible();
+    expect(screen.queryByText("Unrelated note")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Keep my draft" })).not.toBeInTheDocument();
+    expect(editor).toHaveValue("Draft");
+    expect(save).toBeDisabled();
+    const download = screen.getByRole("button", { name: "Download comparison PDF" });
+    expect(download).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Review saved conclusion" }));
+    await user.click(await screen.findByRole("button", { name: "Use saved conclusion" }));
+    expect(editor).toHaveValue("Current note");
+    expect(download).toBeEnabled();
+    expect(save).toBeDisabled();
+    expect(callsOf(fetches).map(call => call.method)).toEqual(["GET", "PUT", "GET", "GET"]);
+  });
+
+  it("cancels a pending conclusion review on account change and forgets the draft", async () => {
+    const user = userEvent.setup();
+    const held = deferred<Response>();
+    const reads = [jsonResponse(PAIR), held.promise, jsonResponse({}, 404)];
+    const fetches = routeFetch([
+      ["GET", PATH, () => reads.shift()!],
+      ["PUT", NOTE_PATH, () => jsonResponse({}, 409)],
+    ]);
+    openComparison();
+    await user.type(await screen.findByLabelText("Specialist conclusion"), "Private draft");
+    await user.click(screen.getByRole("button", { name: "Save conclusion" }));
+    const review = await screen.findByRole("button", { name: "Review saved conclusion" });
+    await user.dblClick(review);
+    await waitFor(() => expect(callsOf(fetches)).toHaveLength(3));
+    const request = fetches.mock.calls[2][1];
+    expect(request?.cache).toBe("no-store");
+    act(() => seedSession(SPECIALIST_B, "tok-b"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Saved comparison unavailable");
+    expect(request?.signal?.aborted).toBe(true);
+    await act(async () => held.resolve(jsonResponse({ ...PAIR, note: "Other private note" })));
+    expect(screen.queryByDisplayValue("Private draft")).not.toBeInTheDocument();
+    expect(screen.queryByText("Other private note")).not.toBeInTheDocument();
+    expect(callsOf(fetches)).toHaveLength(4);
+  });
 });

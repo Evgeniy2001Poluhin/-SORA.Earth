@@ -83,4 +83,55 @@ test('country references match both saved snapshots on desktop, mobile and in th
   await expect(page.getByLabel('Specialist conclusion', {exact: true})).toHaveValue(revised);
   expect(await readBrief()).toContain(revised);
   expect(downloads).toBe(1);
+
+  await test.step('review two conflicting writes from a second tab without losing or publishing the draft', async () => {
+    const other = await page.context().newPage();
+    try {
+      await other.addInitScript(value => sessionStorage.setItem('sora.token', value), token);
+      await other.goto('/compare/saved/' + variant.id);
+      const note = page.getByLabel('Specialist conclusion', {exact: true});
+      const theirs = other.getByLabel('Specialist conclusion', {exact: true});
+      await expect(theirs).toHaveValue(revised);
+      const draft = 'Черновик для обсуждения';
+      await note.fill(draft);
+      const versions = ['Сверить источники по регионам', 'Проверить период и единицы CO₂'];
+      const writes: string[] = [];
+      page.on('request', r => {
+        if (r.method() === 'PUT' && new URL(r.url()).pathname === path + '-note') {
+          writes.push(r.postDataJSON().previous_note);
+        }
+      });
+      const saveNote = async (target: typeof page, status: number) => {
+        const response = target.waitForResponse(r => r.request().method() === 'PUT'
+          && new URL(r.url()).pathname === path + '-note');
+        await target.getByRole('button', {name: 'Save conclusion', exact: true}).click();
+        expect((await response).status()).toBe(status);
+      };
+      for (const [index, version] of versions.entries()) {
+        await theirs.fill(version);
+        await saveNote(other, 200);
+        await expect(other.getByText('Conclusion saved.', {exact: true})).toBeVisible();
+        await saveNote(page, 409);
+        await expect(download).toBeDisabled();
+        await page.getByRole('button', {name: 'Review saved conclusion'}).click();
+        const panel = page.getByRole('region', {name: 'Saved conclusion from server'});
+        await expect(panel).toContainText(version);
+        expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await expect(note).toHaveValue(draft);
+        await expect(download).toBeDisabled();
+        await panel.getByRole('button', {name: index === 0 ? 'Keep my draft' : 'Use saved conclusion'}).click();
+        await expect(note).toHaveValue(index === 0 ? draft : version);
+        if (index === 0) await expect(download).toBeDisabled();
+      }
+      expect(downloads).toBe(1);
+      await expect(download).toBeEnabled();
+      const resolved = await readBrief();
+      expect(resolved).toContain(versions[1]);
+      expect(resolved).not.toContain(draft);
+      expect(writes).toEqual([revised, versions[0]]);
+      expect(downloads).toBe(2);
+    } finally {
+      await other.close();
+    }
+  });
 });
