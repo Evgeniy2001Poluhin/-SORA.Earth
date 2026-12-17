@@ -104,6 +104,37 @@ function ConclusionConflict({ originalId, variantId, resolve, reload }: {
   </>;
 }
 
+// BrowserRouter changes pages without triggering beforeunload. Intercept
+// plain same-tab links while this editor has work at risk, including the
+// shell navigation. Session expiry, logout and account switches stay unblocked.
+function useConclusionGuard(unsaved: boolean, saving: boolean) {
+  useEffect(() => {
+    if (!unsaved && !saving) return;
+    function beforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    function followLink(event: MouseEvent) {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+          event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
+      const link = event.target.closest<HTMLAnchorElement>("a[href]");
+      if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self") ||
+          link.origin !== window.location.origin || link.getAttribute("href")?.startsWith("#") ||
+          (link.pathname === window.location.pathname && link.search === window.location.search)) return;
+      const message = saving
+        ? "Saving is still in progress. Leave without checking whether the conclusion was saved?"
+        : "Leave this comparison and discard your unsaved conclusion?";
+      if (!window.confirm(message)) event.preventDefault();
+    }
+    window.addEventListener("beforeunload", beforeUnload);
+    document.addEventListener("click", followLink, true);
+    return () => {
+      window.removeEventListener("beforeunload", beforeUnload);
+      document.removeEventListener("click", followLink, true);
+    };
+  }, [unsaved, saving]);
+}
+
 function Comparison({ comparison, reload }: { comparison: SavedComparison; reload: () => void }) {
   const { original, variant, evidence } = comparison;
   const canEdit = comparison.can_edit_note === true;
@@ -136,6 +167,7 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   const cleanDraft = draft.trim().replace(/\s+/gu, " ") || null;
   const dirty = cleanDraft !== storedNote;
   const conflict = save.error instanceof ApiError && save.error.status === 409;
+  useConclusionGuard(dirty || conflict, save.isPending);
   const total = evidence.scores[0];
   const baseProbability = probabilitySource(original);
   const variantProbability = probabilitySource(variant);

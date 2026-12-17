@@ -41,6 +41,7 @@ const VARIANT: HistoryItem = {
 function openComparison(path = "/compare/saved/8") {
   return renderWithQuery(<MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/compare/saved/:variantId" element={<SavedComparisonPage />} />
+    <Route path="*" element={<p>Left comparison</p>} />
   </Routes></MemoryRouter>);
 }
 const PATH = "/api/v1/history/8/comparison";
@@ -469,5 +470,101 @@ describe("saved comparison", () => {
     } }, 422)));
     expect(screen.queryByText(/font cannot display/)).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue("Private conclusion")).not.toBeInTheDocument();
+  });
+
+  it.each(["Solar original", "Solar variant", "Back to history"])("keeps an unsaved draft when cancelling %s", async link => {
+    const user = userEvent.setup();
+    const leave = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const fetches = serve();
+    openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    await user.type(editor, "Check unit");
+    const destination = screen.getByRole("link", { name: link });
+    await user.click(destination);
+    expect(leave).toHaveBeenCalledOnce();
+    expect(editor).toHaveValue("Check unit");
+    expect(callsOf(fetches).map(call => call.method)).toEqual(["GET"]);
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    leave.mockReturnValue(true);
+    await user.click(destination);
+    expect(await screen.findByText("Left comparison")).toBeVisible();
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+    expect(callsOf(fetches)).toHaveLength(1);
+  });
+
+  it("allows on-page review and removes the guard after discarding a draft", async () => {
+    const user = userEvent.setup();
+    const leave = vi.spyOn(window, "confirm").mockReturnValue(false);
+    serve({ evidence: { ...EVIDENCE, changes: Array(3).fill(EVIDENCE.changes[0]).map(
+      (entry, i) => ({ ...entry, label: "Input " + i })) } });
+    openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    await user.type(editor, "Review");
+    await user.click(screen.getByRole("link", { name: "See all changed inputs" }));
+    expect(editor).toHaveValue("Review");
+    await user.click(screen.getByRole("button", { name: "Discard draft" }));
+    await user.click(screen.getByRole("link", { name: "Back to history" }));
+    expect(await screen.findByText("Left comparison")).toBeVisible();
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it("protects a pending write and a conflict but never prevents an account change", async () => {
+    const user = userEvent.setup();
+    const leave = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const held = deferred<Response>();
+    routeFetch([
+      ["GET", PATH, ({ init }) => new Headers(init?.headers).get("Authorization") === "Bearer tok-a"
+        ? jsonResponse(PAIR) : jsonResponse({}, 404)],
+      ["PUT", NOTE_PATH, () => held.promise],
+    ]);
+    openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    await user.type(editor, "Unsaved");
+    await user.click(screen.getByRole("button", { name: "Save conclusion" }));
+    await screen.findByRole("button", { name: "Saving…" });
+    const back = screen.getByRole("link", { name: "Back to history" });
+    await user.click(back);
+    expect(leave).toHaveBeenCalledOnce();
+    await act(async () => held.resolve(jsonResponse({}, 409)));
+    await screen.findByRole("button", { name: "Review saved conclusion" });
+    await user.click(back);
+    expect(leave).toHaveBeenCalledTimes(2);
+    expect(editor).toHaveValue("Unsaved");
+    act(() => seedSession(SPECIALIST_B, "tok-b"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Saved comparison unavailable");
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+    await user.click(screen.getByRole("link", { name: "Back to history" }));
+    expect(await screen.findByText("Left comparison")).toBeVisible();
+    expect(leave).toHaveBeenCalledTimes(2);
+  });
+
+  it("allows opening a separate tab and stops warning after a successful save", async () => {
+    const user = userEvent.setup();
+    const leave = vi.spyOn(window, "confirm").mockReturnValue(false);
+    routeFetch([
+      ["GET", PATH, () => jsonResponse(PAIR)],
+      ["PUT", NOTE_PATH, () => jsonResponse({ note: "Save this" })],
+    ]);
+    openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    await user.type(editor, "Save this");
+    const link = screen.getByRole("link", { name: "Solar original" });
+    // Inspect the event at the link, then stop jsdom from opening a new tab.
+    let intercepted = false;
+    link.addEventListener("click", event => {
+      intercepted = event.defaultPrevented;
+      event.preventDefault();
+    }, { once: true });
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+    expect(intercepted).toBe(false);
+    expect(editor).toHaveValue("Save this");
+    await user.click(screen.getByRole("button", { name: "Save conclusion" }));
+    expect(await screen.findByText("Conclusion saved.")).toBeVisible();
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+    await user.click(link);
+    expect(await screen.findByText("Left comparison")).toBeVisible();
+    expect(leave).not.toHaveBeenCalled();
   });
 });

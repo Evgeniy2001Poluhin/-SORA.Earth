@@ -94,6 +94,16 @@ test('country references match both saved snapshots on desktop, mobile and in th
       await expect(theirs).toHaveValue(revised);
       const draft = 'Черновик для обсуждения';
       await note.fill(draft);
+      const current = page.url();
+      let prompt = "";
+      page.once('dialog', async dialog => {
+        prompt = dialog.type();
+        await dialog.dismiss();
+      });
+      await page.getByRole('link', {name: originalName, exact: true}).click();
+      expect(prompt).toBe('confirm');
+      expect(page.url()).toBe(current);
+      await expect(note).toHaveValue(draft);
       const versions = ['Сверить источники по регионам', 'Проверить период и единицы CO₂'];
       const writes: string[] = [];
       page.on('request', r => {
