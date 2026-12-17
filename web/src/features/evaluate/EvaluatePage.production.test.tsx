@@ -587,6 +587,17 @@ describe("a print preview when some assessment fields are unavailable", () => {
     expect(html).toContain(value.toFixed(1) + "% success probability");
   });
 
+  it("marks an invalid ESG score independently on the component bar and in print", async () => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined,
+      { ...SCORED, total_score: 100, social_score: 100.001, economic_score: 0 },
+    );
+    expect(screen.getByText("Invalid score")).toBeVisible();
+    expect(html).toContain('<div class="score">100.0</div>');
+    expect(html).toContain('<td class="k">Social</td><td>Invalid score</td>');
+    expect(html).toContain('<td class="k">Economic</td><td>0.0</td>');
+  });
+
   it("prints the genuine score and zero component without inventing a probability", async () => {
     const html = await printedReportWith(
       () => jsonResponse(HEALTHY), undefined,

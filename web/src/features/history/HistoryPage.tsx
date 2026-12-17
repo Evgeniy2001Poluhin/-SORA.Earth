@@ -1,3 +1,4 @@
+import { isEsgScore, recordedScore } from "@/lib/format";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -68,7 +69,7 @@ export default function HistoryPage() {
   const avgScore = useMemo(() => {
     const scored = data.items
       .map((x) => x.total_score)
-      .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+      .filter(isEsgScore);
     return scored.length ? scored.reduce((a, v) => a + v, 0) / scored.length : null;
   }, [data.items]);
 
@@ -192,9 +193,12 @@ export default function HistoryPage() {
               <div className="tn">{formatSavedAt(it)}</div>
               <div className="hist-project">
                 <span>{it.name ?? "Unnamed evaluation"}</span>
-                <small>Evaluation #{it.id} · {it.region ?? "—"}{it.variant_of_evaluation_id != null && <> · Variant of #{it.variant_of_evaluation_id}</>}</small>
+                <small>
+                  <span>Evaluation #{it.id}</span> · <span>{it.region ?? "—"}</span>
+                  {it.variant_of_evaluation_id != null && <> · <span>Variant of #{it.variant_of_evaluation_id}</span></>}
+                </small>
               </div>
-              <div className="tn">{it.total_score != null ? it.total_score.toFixed(1) : "—"}</div>
+              <div className="tn">{recordedScore(it.total_score)}</div>
               <div className="tn">{recordedProbability(it.success_probability, 0)}</div>
               <div className={"hist-risk r-" + (it.risk_level || "").toLowerCase()}>{it.risk_level ?? "—"}</div>
               <div className="tn">{it.budget != null ? "$" + it.budget.toLocaleString() : "—"}</div>

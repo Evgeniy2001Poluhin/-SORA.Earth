@@ -28,7 +28,7 @@ import {
 } from "./successProbabilityNote";
 import { useServiceSnapshot } from "./useServiceHealth";
 import { HealthPill } from "./HealthPill";
-import { fmtNum, fmtMoney, clamp } from "@/lib/format";
+import { fmtNum, fmtMoney, clamp, isEsgScore, recordedScore } from "@/lib/format";
 import "./evaluate.css";
 import { errorMessage } from "@/lib/errors";
 import type { HistoryItem, ProvenanceValue } from "@/api/endpoints/history";
@@ -172,7 +172,7 @@ export function EvaluatePage() {
   // to stop calling it with nothing, not to make nothing look printable.
   const rawResult: EvaluateResponse|undefined = run?.result;
   const result: EvaluateResponse|undefined =
-    rawResult && Number.isFinite(rawResult.total_score) ? rawResult : undefined;
+    rawResult && isEsgScore(rawResult.total_score) ? rawResult : undefined;
   useEffect(() => {
     if (activeTab === "ranking" && run && result && rankingStatus === "idle") {
       requestRanking(run.inputs);
@@ -236,7 +236,7 @@ export function EvaluatePage() {
         answer = await evalMut.mutateAsync(payload);
       }
       if (!mounted.current) return;
-      const hasScore = Number.isFinite(answer?.total_score);
+      const hasScore = isEsgScore(answer?.total_score);
       if (!hasScore && save.kind === "none") {
         setSubmitProblem(result ? MISSING_TOTAL_SCORE + " Showing the previous assessment." : MISSING_TOTAL_SCORE);
         return;
@@ -321,9 +321,9 @@ export function EvaluatePage() {
         <tr><td class="k">CO₂ Reduction</td><td>${escapeHtml(inputs.co2_reduction_tons_per_year)} t/yr</td></tr>
         <tr><td class="k">Social Impact</td><td>${escapeHtml(inputs.social_impact_score)} / 10</td></tr>
         <tr><td class="k">Duration</td><td>${escapeHtml(inputs.project_duration_months)} months</td></tr>
-        <tr><td class="k">Environment</td><td>${escapeHtml(shown(result?.environment_score))}</td></tr>
-        <tr><td class="k">Social</td><td>${escapeHtml(shown(result?.social_score))}</td></tr>
-        <tr><td class="k">Economic</td><td>${escapeHtml(shown(result?.economic_score))}</td></tr>
+        <tr><td class="k">Environment</td><td>${escapeHtml(recordedScore(result.environment_score))}</td></tr>
+        <tr><td class="k">Social</td><td>${escapeHtml(recordedScore(result.social_score))}</td></tr>
+        <tr><td class="k">Economic</td><td>${escapeHtml(recordedScore(result.economic_score))}</td></tr>
       </table>
       <h3>Recommendations</h3><ul>${rows}</ul>
       <div class="muted" style="margin-top:40px;font-size:10px">Generated ${escapeHtml(new Date().toISOString())} · ${isFormulaEstimate ? "Formula score + formula-based estimate" : "Formula score + experimental ML estimate"} · Model used for probability: ${escapeHtml(calculationModelText(result?.model_identity))}. ${escapeHtml(CALCULATION_MODEL_NOTE)}</div>
@@ -597,10 +597,10 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
     <>
       <h2 className="display" style={{fontSize:22,margin:"0 0 8px"}}>{it.name ?? "Unnamed evaluation"}</h2>
       <div className="ev-snapshot-grid">
-        <Row k="ESG score" v={shown(it.total_score)}/>
-        <Row k="Environment" v={shown(it.environment_score)}/>
-        <Row k="Social" v={shown(it.social_score)}/>
-        <Row k="Economic" v={shown(it.economic_score)}/>
+        <Row k="ESG score" v={recordedScore(it.total_score)}/>
+        <Row k="Environment" v={recordedScore(it.environment_score)}/>
+        <Row k="Social" v={recordedScore(it.social_score)}/>
+        <Row k="Economic" v={recordedScore(it.economic_score)}/>
         <Row k={probabilityLabel} v={recordedProbability(it.success_probability, 1)}/>
         <Row k="Risk" v={it.risk_level ?? "—"}/>
         <Row k="Region" v={it.region ?? "—"}/>
@@ -752,10 +752,10 @@ function Field({label,id,children}:{label:string;id:string;children:React.ReactN
   return <div className="ev-field"><label htmlFor={id} id={`${id}-label`}>{label}</label>{children}</div>;
 }
 function Bar({kind,k,v}:{kind:"env"|"soc"|"eco";k:string;v:number}) {
-  const available = Number.isFinite(v);
+  const available = isEsgScore(v);
   return (
     <div className={"ev-bar "+kind}>
-      <div className="top"><span className="k">{k}</span><span className="v tabular">{available ? fmtNum(v,1) : "—"}</span></div>
+      <div className="top"><span className="k">{k}</span><span className="v tabular">{available ? fmtNum(v,1) : recordedScore(v)}</span></div>
       <div className="track">
         {available && <motion.span className="fill" initial={{width:0}} animate={{width:`${clamp(v)}%`}} transition={{duration:.9,ease:[.16,1,.3,1]}}/>}
       </div>

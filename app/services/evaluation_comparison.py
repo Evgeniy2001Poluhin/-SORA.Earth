@@ -99,8 +99,21 @@ def _input_text(entry):
     return f"{text} {unit}" if unit else text
 
 
+def _valid_score(value):
+    # Check the stored value before rounding, even for near-boundary errors.
+    return type(value) in (int, float) and 0 <= value <= 100
+
+
+def score_text(value, *, fixed=False):
+    if value is None:
+        return "Not recorded"
+    if not _valid_score(value):
+        return "Invalid score"
+    return f"{value:.2f}" if fixed else str(value)
+
+
 def _difference(before, after, comparable):
-    if not comparable or not (_number(before) and _number(after)):
+    if not comparable or not (_valid_score(before) and _valid_score(after)):
         return None
     change = after - before
     return "0.00" if abs(change) < 0.005 else f"{change:+.2f}"
@@ -231,9 +244,10 @@ def comparison_evidence(original, variant) -> ComparisonEvidence:
     scores = []
     for key, label in _SCORES:
         a, b = getattr(original, key), getattr(variant, key)
-        scores.append(ComparisonScore(label=label, original=f"{a:.2f}" if _number(a) else "Not recorded",
-                                      variant=f"{b:.2f}" if _number(b) else "Not recorded",
-                                      change=_difference(a, b, same_method)))
+        scores.append(ComparisonScore(
+            label=label, original=score_text(a, fixed=True), variant=score_text(b, fixed=True),
+            change=_difference(a, b, same_method),
+        ))
     reference_changes, review_points = _reference_evidence(original, variant)
     return ComparisonEvidence(
         method_status="matching" if same_method else "unavailable" if not (a_method and b_method) else "different",

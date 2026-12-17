@@ -1,4 +1,5 @@
 import { api, apiBlob, apiWithStatus } from "../client";
+import { isEsgScore } from "@/lib/format";
 import { isMock } from "../mock";
 
 /**
@@ -87,15 +88,41 @@ function hasComparisonCells(row: ComparisonInput): boolean {
   return typeof row?.label === "string" && typeof row.original === "string" && typeof row.variant === "string";
 }
 
+const SCORE_COLUMNS = [
+  ["Total ESG index", "total_score"],
+  ["Environment", "environment_score"],
+  ["Social", "social_score"],
+  ["Economic", "economic_score"],
+] as const;
+
+// Compare against the stored numbers, never the rounded cells. The server
+// formats each cell and the independently computed delta to two decimals.
+// Allow half of the last place plus floating-point error on a 100-point scale.
+const SCORE_ROUNDING_TOLERANCE = 0.005 + 100 * Number.EPSILON;
+
+function matchesScore(text: string, value: number | null): boolean {
+  if (value == null) return text === "Not recorded";
+  if (!isEsgScore(value)) return text === "Invalid score";
+  return /^\d{1,3}\.\d{2}$/.test(text) && Math.abs(Number(text) - value) <= SCORE_ROUNDING_TOLERANCE;
+}
+
 // The summary uses the first score as the total. Never substitute a component
 // or present a delta that the recorded methodologies cannot support.
-function validEvidence(evidence: SavedComparison["evidence"]): boolean {
+function validEvidence({ evidence, original, variant }: SavedComparison): boolean {
   if (!evidence) return false;
   const { method_status, scores, changes, reference_changes, review_points } = evidence;
   return ["matching", "different", "unavailable"].includes(method_status)
     && Array.isArray(scores) && scores[0]?.label === "Total ESG index"
-    && scores.every(row => hasComparisonCells(row) &&
-      (row.change === null || (method_status === "matching" && typeof row.change === "string")))
+    && scores.every((row, index) => {
+      const column = SCORE_COLUMNS[index];
+      if (!column || !hasComparisonCells(row) || row.label !== column[0]) return false;
+      const before = original[column[1]], after = variant[column[1]];
+      if (!matchesScore(row.original, before) || !matchesScore(row.variant, after)) return false;
+      if (row.change === null) return true;
+      return method_status === "matching" && isEsgScore(before) && isEsgScore(after)
+        && typeof row.change === "string" && /^[+-]?\d{1,3}\.\d{2}$/.test(row.change)
+        && Math.abs(Number(row.change) - (after - before)) <= SCORE_ROUNDING_TOLERANCE;
+    })
     && Array.isArray(changes) && changes.every(hasComparisonCells)
     && (reference_changes === undefined || (Array.isArray(reference_changes) && reference_changes.every(hasComparisonCells)))
     && Array.isArray(review_points) && review_points.every(point => typeof point === "string");
@@ -112,7 +139,7 @@ function validComparison(pair: SavedComparison | null, id: number): boolean {
       .every(value => value == null || typeof value === "string"))
     && (pair.note === null || typeof pair.note === "string")
     && typeof pair.can_edit_note === "boolean"
-    && validEvidence(pair.evidence);
+    && validEvidence(pair);
 }
 
 export type HistoryPage = { items: HistoryItem[]; total: number; limit: number; offset: number };

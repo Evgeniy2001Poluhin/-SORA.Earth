@@ -115,6 +115,18 @@ describe("HistoryPage with real rows", () => {
     vi.restoreAllMocks();
   });
 
+  it("preserves valid rows and excludes each invalid ESG score from the average", async () => {
+    const items = [0, 100, -0.01, 100.001, "70", null, 65].map((total_score, i) => ({
+      ...row(i + 1, 65), total_score,
+    }));
+    stubJson({ items, total: items.length, limit: 20, offset: 0 });
+    const { container } = renderPage();
+    await waitFor(() => expect(container.querySelectorAll(".hist-item")).toHaveLength(items.length));
+    const cells = Array.from(container.querySelectorAll(".hist-item"), item => item.children[2].textContent);
+    expect(cells).toEqual(["0.0", "100.0", "Invalid score", "Invalid score", "Invalid score", "—", "65.0"]);
+    expect(header(container)).toContain("page average score 55.0");
+  });
+
   it("shows the count and the average the server's rows give", async () => {
     // Control: the true values are still on screen.
     stubJson({ items: [row(1, 70), row(2, 81)], total: 57, limit: 20, offset: 0 });

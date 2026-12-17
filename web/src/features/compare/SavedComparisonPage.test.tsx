@@ -184,6 +184,28 @@ describe("saved comparison", () => {
     else expect(screen.queryByText(/different recorded models|shared model identity|probability sources differ/i)).toBeNull();
   });
 
+  it("accepts a delta rounded independently from the two displayed scores", async () => {
+    serve({
+      original: { ...ORIGINAL, total_score: 59.234 },
+      variant: { ...VARIANT, total_score: 61.476 },
+      evidence: { ...EVIDENCE, scores: [{ ...EVIDENCE.scores[0], change: "+2.24" }] },
+    });
+    openComparison();
+    const summary = await screen.findByRole("region", { name: "Decision summary" });
+    expect(summary).toHaveTextContent("59.23 → 61.48 (+2.24 points)");
+  });
+
+  it("allows an explicitly marked invalid ESG score with no delta", async () => {
+    serve({
+      variant: { ...VARIANT, total_score: 100.001 },
+      evidence: { ...EVIDENCE, scores: [{ ...EVIDENCE.scores[0], variant: "Invalid score", change: null }] },
+    });
+    openComparison();
+    const summary = await screen.findByRole("region", { name: "Decision summary" });
+    expect(summary).toHaveTextContent("Total ESG index 59.23 → Invalid score");
+    expect(summary).not.toHaveTextContent("points)");
+  });
+
   it("keeps a legacy missing value distinct from a recorded zero", async () => {
     serve({
       original: { ...ORIGINAL, calculation_provenance: null, total_score: null, co2_reduction: null },
@@ -211,6 +233,10 @@ describe("saved comparison", () => {
 
   it.each([
     ["missing evidence", { evidence: undefined }],
+    ["rounded invalid ESG score", { variant: { ...VARIANT, total_score: 100.001 },
+      evidence: { ...EVIDENCE, scores: [{ ...EVIDENCE.scores[0], variant: "100.00", change: "+40.77" }] } }],
+    ["invalid ESG score delta", { evidence: { ...EVIDENCE, scores: [{ ...EVIDENCE.scores[0], change: "+99.00" }] } }],
+    ["invalid ESG score cell", { evidence: { ...EVIDENCE, scores: [{ ...EVIDENCE.scores[0], original: "56.78" }] } }],
     ["missing scores", { evidence: { ...EVIDENCE, scores: undefined } }],
     ["empty scores", { evidence: { ...EVIDENCE, scores: [] } }],
     ["missing review points", { evidence: { ...EVIDENCE, review_points: undefined } }],

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 from pypdf import PdfReader
+from app.services.evaluation_comparison import comparison_evidence
 from app.services.evaluation_report import render_saved_comparison, render_saved_evaluation
 
 
@@ -32,6 +33,16 @@ def test_long_unicode_input_is_rendered_as_data_across_pages():
     assert "Stored recommendation." in "\n".join(page.extract_text() for page in reader.pages)
 
 
+def _example_record(value):
+    return SimpleNamespace(
+        id=1, name="Original", saved_at_utc=None, created_at=None, budget=1000,
+        co2_reduction=10, social_impact=7, duration_months=12, region="Europe",
+        total_score=60, environment_score=60, social_score=60, economic_score=60,
+        risk_level="Medium", success_probability=value, recommendation=None,
+        calculation_provenance={},
+    )
+
+
 @pytest.mark.parametrize("comparison", [False, True])
 @pytest.mark.parametrize("value, expected", [
     (-0.01, "Invalid probability"), (100.01, "Invalid probability"),
@@ -40,13 +51,7 @@ def test_long_unicode_input_is_rendered_as_data_across_pages():
     (0, "0"), (100, "100"), (51.25, "51.25"),
 ])
 def test_both_pdfs_validate_probability_before_formatting(value, expected, comparison):
-    original = SimpleNamespace(
-        id=1, name="Original", saved_at_utc=None, created_at=None, budget=1000,
-        co2_reduction=10, social_impact=7, duration_months=12, region="Europe",
-        total_score=60, environment_score=60, social_score=60, economic_score=60,
-        risk_level="Medium", success_probability=value, recommendation=None,
-        calculation_provenance={},
-    )
+    original = _example_record(value)
     if not comparison:
         saved = PdfReader(BytesIO(render_saved_evaluation(original))).pages[0].extract_text()
         assert f"Success probability (%): {expected}" in saved.splitlines()
@@ -59,3 +64,41 @@ def test_both_pdfs_validate_probability_before_formatting(value, expected, compa
     text = " ".join(pages[0].extract_text().split())
     first = expected + " %" if expected[0].isdigit() else expected
     assert f"Success probability {first} 68 %" in text
+
+
+@pytest.mark.parametrize("value, cell, change", [
+    (100.001, "Invalid score", None), (-0.01, "Invalid score", None),
+    ("70", "Invalid score", None), (False, "Invalid score", None),
+    (float("inf"), "Invalid score", None), (None, "Not recorded", None),
+    (0, "0.00", "-60.00"), (100, "100.00", "+40.00"),
+])
+def test_scores_checked_before_rounding_in_both_pdfs_and_decision(value, cell, change):
+    original, variant = _example_record(0), _example_record(60)
+    original.calculation_provenance = variant.calculation_provenance = {
+        "schema_version": 1,
+        "methodology": {
+            "id": "sora-esg-project-v1", "calculation_kind": "project_formula_with_experimental_model",
+            "weights": {"environment": 0.4, "social": 0.3, "economic": 0.3},
+        },
+    }
+    variant.id, variant.total_score, variant.social_score = 2, value, value
+    evidence = comparison_evidence(original, variant)
+    assert evidence.method_status == "matching"
+    for score in (evidence.scores[0], evidence.scores[2]):
+        assert score.variant == cell
+        assert score.change == change
+    assert evidence.scores[1].change == "0.00"
+
+    single = PdfReader(BytesIO(render_saved_evaluation(variant))).pages[0].extract_text()
+    expected = str(value) if change is not None else cell
+    assert f"Total ESG score: {expected}" in single.splitlines()
+    assert f"Social score: {expected}" in single.splitlines()
+    brief = PdfReader(BytesIO(render_saved_comparison(original, variant))).pages
+    assert len(brief) == 1
+    text = " ".join(brief[0].extract_text().split())
+    assert f"Total ESG index: 60.00 to {cell}" in text
+    assert f"Social 60.00 {cell} {change or '—'}" in text
+    if change is None:
+        assert "Change:" not in text
+    else:
+        assert f"Change: {change} points" in text

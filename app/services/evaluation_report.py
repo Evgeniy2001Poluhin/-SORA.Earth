@@ -5,7 +5,7 @@ from pathlib import Path
 from fpdf import FPDF
 from matplotlib import get_data_path
 
-from app.services.evaluation_comparison import _input_text, comparison_evidence
+from app.services.evaluation_comparison import _input_text, comparison_evidence, score_text
 
 
 def _recorded_value(item):
@@ -96,9 +96,9 @@ def render_saved_evaluation(row):
         ("Project", row.name), ("Budget (USD)", row.budget),
         ("CO2 reduction (t/year)", row.co2_reduction),
         ("Social impact", row.social_impact), ("Duration (months)", row.duration_months),
-        ("Region", row.region), ("Total ESG score", row.total_score),
-        ("Environment score", row.environment_score), ("Social score", row.social_score),
-        ("Economic score", row.economic_score), ("Risk", row.risk_level),
+        ("Region", row.region), ("Total ESG score", score_text(row.total_score)),
+        ("Environment score", score_text(row.environment_score)), ("Social score", score_text(row.social_score)),
+        ("Economic score", score_text(row.economic_score)), ("Risk", row.risk_level),
         (probability_label, _probability_text(row.success_probability)),
         ("Recommendations", row.recommendation),
     ]
@@ -384,7 +384,7 @@ def render_saved_comparison(original, variant, note=None):
     if evidence.method_status != "matching":
         score_note = "Score changes are withheld because the recorded methods or weights are missing or differ."
     elif total.change is None:
-        score_note = "Score change is unavailable because a recorded index is missing."
+        score_note = "Score change is unavailable because a recorded index is missing or invalid."
     else:
         changes = " | ".join(f"{row.label} {row.change or 'unavailable'}" for row in evidence.scores[1:])
         score_note = f"Change: {total.change} points | {changes}"

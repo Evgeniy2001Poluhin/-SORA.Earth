@@ -110,6 +110,17 @@ describe("a failed load is said as a failure", () => {
 });
 
 describe("the record as stored", () => {
+  it("separates an invalid ESG score from missing and boundary values in a saved assessment", async () => {
+    routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({
+      ...ROW, total_score: 100.001, environment_score: 100, social_score: null, economic_score: 0,
+    })]], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    expect(await within(card()).findByText("Peat restoration")).toBeVisible();
+    expect(within(card()).getByText("Invalid score")).toBeVisible();
+    expect(within(card()).getByText("100.0")).toBeVisible();
+    expect(within(card()).getByText("0.0")).toBeVisible();
+  });
+
   it.each([-1, 101, "70"])("marks an invalid percentage (%s) without hiding the score", async value => {
     routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, success_probability: value })]], () => jsonResponse({}));
     renderAt("/evaluate?snapshot=7");

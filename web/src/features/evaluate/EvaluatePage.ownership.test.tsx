@@ -431,10 +431,10 @@ describe("a confirmed save", () => {
 describe("an assessment response without a usable total", () => {
   beforeEach(() => vi.restoreAllMocks());
 
-  it("keeps the previous assessment after an incomplete recalculation", async () => {
+  it.each([{}, { total_score: -0.01 }, { total_score: 100.001 }])("keeps the previous result on invalid ESG score %j", async answer => {
     let calls = 0;
     const stub = routeFetch([
-      ["POST", CALC_URL, () => jsonResponse(++calls === 1 ? SCORED : {})],
+      ["POST", CALC_URL, () => jsonResponse(++calls === 1 ? SCORED : answer)],
     ], () => jsonResponse({}));
     renderAs(SPECIALIST_A);
     const user = userEvent.setup();
@@ -452,8 +452,8 @@ describe("an assessment response without a usable total", () => {
     expect(saves(stub)).toHaveLength(0);
   });
 
-  it("keeps a confirmed save distinct from an unavailable score preview", async () => {
-    const stub = serve(() => jsonResponse({ saved: true, evaluation_id: 42, total_score: "unknown" }, 201));
+  it.each(["unknown", -1, 101])("keeps a confirmed save distinct from an invalid ESG score %s", async total => {
+    const stub = serve(() => jsonResponse({ saved: true, evaluation_id: 42, total_score: total }, 201));
     renderAs(SPECIALIST_A);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Calculate" }));
