@@ -198,6 +198,57 @@ describe("saved comparison", () => {
     expect(screen.queryByText("Solar variant")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["missing evidence", { evidence: undefined }],
+    ["missing scores", { evidence: { ...EVIDENCE, scores: undefined } }],
+    ["empty scores", { evidence: { ...EVIDENCE, scores: [] } }],
+    ["missing review points", { evidence: { ...EVIDENCE, review_points: undefined } }],
+    ["string scores", { evidence: { ...EVIDENCE, scores: "invalid" } }],
+    ["string changes", { evidence: { ...EVIDENCE, changes: "invalid" } }],
+    ["string reference changes", { evidence: { ...EVIDENCE, reference_changes: "invalid" } }],
+    ["null score row", { evidence: { ...EVIDENCE, scores: [...EVIDENCE.scores, null] } }],
+    ["missing score delta", { evidence: { ...EVIDENCE, scores: [{ ...EVIDENCE.scores[0], change: undefined }] } }],
+    ["missing input value", { evidence: { ...EVIDENCE, changes: [{ ...EVIDENCE.changes[0], variant: undefined }] } }],
+    ["invalid reference row", { evidence: { ...EVIDENCE, reference_changes: [null] } }],
+    ["invalid review point", { evidence: { ...EVIDENCE, review_points: [{}] } }],
+    ["invalid note", { note: 42 }],
+    ["missing note", { note: undefined }],
+    ["invalid source and link", { original: { ...ORIGINAL, id: null }, variant: { ...VARIANT, source_evaluation_id: null } }],
+    ["invalid name", { original: { ...ORIGINAL, name: {} } }],
+    ["invalid legacy date", { original: { ...ORIGINAL, created_at: 12 } }],
+    ["invalid method name", { variant: { ...VARIANT, calculation_provenance: { methodology: { id: {} } } } }],
+    ["non-boolean note permission", { can_edit_note: "yes" }],
+    ["unknown method status", { evidence: { ...DIFFERENT, method_status: "unknown" } }],
+    ["different methods with a delta", { evidence: { ...EVIDENCE, method_status: "different" } }],
+    ["missing methods with a delta", { evidence: { ...EVIDENCE, method_status: "unavailable" } }],
+    ["component mistaken for total", { evidence: { ...EVIDENCE, scores: EVIDENCE.scores.slice(1) } }],
+  ] as const)("rejects malformed saved comparison: %s", async (_case, override) => {
+    const fetches = routeFetch([["GET", PATH, () => jsonResponse({ ...PAIR, note: "Unrelated note", ...override })]]);
+    openComparison();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Saved comparison unavailable");
+    expect(screen.queryByText("Solar original")).not.toBeInTheDocument();
+    expect(screen.queryByText("Solar variant")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unrelated note")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Specialist conclusion")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /pdf/i })).not.toBeInTheDocument();
+    expect(callsOf(fetches).map(({ method, url }) => [method, url])).toEqual([["GET", PATH]]);
+  });
+
+  it("preserves a recorded zero, a null note and an omitted reference list", async () => {
+    const fetches = serve({
+      original: { ...ORIGINAL, total_score: 0 },
+      evidence: { ...EVIDENCE, scores: [
+        { ...EVIDENCE.scores[0], original: "0.00", change: "+61.48" }, ...EVIDENCE.scores.slice(1),
+      ] },
+    });
+    openComparison();
+    expect(await screen.findByRole("region", { name: "Decision summary" })).toHaveTextContent("0.00 → 61.48 (+61.48 points)");
+    expect(screen.getByLabelText("Specialist conclusion")).toHaveValue("");
+    expect(screen.getByRole("button", { name: /pdf/i })).toBeEnabled();
+    expect(callsOf(fetches).map(({ method, url }) => [method, url])).toEqual([["GET", PATH]]);
+  });
+
   it("shows the same empty failure for a forbidden or missing pair", async () => {
     const fetches = routeFetch([["GET", PATH, () => jsonResponse({}, 404)]]);
     openComparison();
@@ -412,6 +463,8 @@ describe("saved comparison", () => {
     ["no access", jsonResponse({}, 404)],
     ["read only", jsonResponse({ ...PAIR, note: "Unrelated note", can_edit_note: false })],
     ["invalid value", jsonResponse({ ...PAIR, note: { text: "Unrelated note" } })],
+    ["incomplete evidence", jsonResponse({ ...PAIR, note: "Unrelated note", evidence: { ...EVIDENCE, scores: [] } })],
+    ["partial content", jsonResponse({ ...PAIR, note: "Unrelated note" }, 206)],
     ["wrong variant", jsonResponse({ ...PAIR, note: "Unrelated note", variant: { ...VARIANT, id: 9 } })],
     ["broken link", jsonResponse({ ...PAIR, note: "Unrelated note", variant: { ...VARIANT, source_evaluation_id: 9 } })],
     ["different pair", jsonResponse({ ...PAIR, note: "Unrelated note", original: { ...ORIGINAL, id: 9 },

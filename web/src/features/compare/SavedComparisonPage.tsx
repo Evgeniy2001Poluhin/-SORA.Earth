@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { ApiError } from "@/api/client";
 import { reportApi, UnconfirmedComparison } from "@/api/endpoints/report";
 import { usePdfDownload } from "@/lib/usePdfDownload";
-import { COMPARISON_NOTE_LIMIT, historyApi, linkedOriginalId, UnconfirmedConclusion, type HistoryItem, type SavedComparison } from "@/api/endpoints/history";
+import { COMPARISON_NOTE_LIMIT, historyApi, UnconfirmedConclusion, type HistoryItem, type SavedComparison } from "@/api/endpoints/history";
 import { isSessionEnded } from "@/lib/session";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { useAuth } from "@/store/auth";
@@ -59,9 +59,7 @@ function ConclusionReview({ originalId, variantId, unconfirmed, resolve, reload 
     const { signal } = controller;
     historyApi.comparison(variantId, signal).then(pair => {
       if (signal.aborted) return;
-      if (pair?.variant?.id !== variantId || pair.original?.id !== originalId ||
-          linkedOriginalId(pair.variant) !== originalId || pair.can_edit_note !== true ||
-          (pair.note !== null && typeof pair.note !== "string")) {
+      if (!pair || pair.original.id !== originalId || !pair.can_edit_note) {
         setReview("failed");
         return;
       }
@@ -302,11 +300,7 @@ export function SavedComparisonPage() {
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    queryFn: async ({ signal }) => {
-      if (!valid) return null;
-      const pair = await historyApi.comparison(id, signal);
-      return pair?.variant?.id === id && pair.original?.id === linkedOriginalId(pair.variant) ? pair : null;
-    },
+    queryFn: ({ signal }) => valid ? historyApi.comparison(id, signal) : null,
   });
   const denied = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
 

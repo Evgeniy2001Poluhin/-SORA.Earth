@@ -81,6 +81,38 @@ export type SavedComparison = {
 };
 export const COMPARISON_NOTE_LIMIT = 240;
 
+function hasComparisonCells(row: ComparisonInput): boolean {
+  return typeof row?.label === "string" && typeof row.original === "string" && typeof row.variant === "string";
+}
+
+// The summary uses the first score as the total. Never substitute a component
+// or present a delta that the recorded methodologies cannot support.
+function validEvidence(evidence: SavedComparison["evidence"]): boolean {
+  if (!evidence) return false;
+  const { method_status, scores, changes, reference_changes, review_points } = evidence;
+  return ["matching", "different", "unavailable"].includes(method_status)
+    && Array.isArray(scores) && scores[0]?.label === "Total ESG index"
+    && scores.every(row => hasComparisonCells(row) &&
+      (row.change === null || (method_status === "matching" && typeof row.change === "string")))
+    && Array.isArray(changes) && changes.every(hasComparisonCells)
+    && (reference_changes === undefined || (Array.isArray(reference_changes) && reference_changes.every(hasComparisonCells)))
+    && Array.isArray(review_points) && review_points.every(point => typeof point === "string");
+}
+
+// Only check fields used by the comparison. Historical records can lack
+// provenance, model identity and a confirmed UTC timestamp.
+function validComparison(pair: SavedComparison | null, id: number): boolean {
+  if (pair?.variant?.id !== id) return false;
+  const source = linkedOriginalId(pair.variant);
+  if (source === null || pair.original?.id !== source) return false;
+  return [pair.original, pair.variant].every(row =>
+    [row.name, row.created_at, row.saved_at_utc, row.calculation_provenance?.methodology?.id]
+      .every(value => value == null || typeof value === "string"))
+    && (pair.note === null || typeof pair.note === "string")
+    && typeof pair.can_edit_note === "boolean"
+    && validEvidence(pair.evidence);
+}
+
 export type HistoryPage = { items: HistoryItem[]; total: number; limit: number; offset: number };
 export type HistoryParams = { region?: string; risk_level?: "LOW" | "MED" | "HIGH"; date_from?: string; date_to?: string; min_score?: number; max_score?: number; limit?: number; offset?: number };
 
@@ -104,9 +136,10 @@ const PRIVATE: RequestInit = { cache: "no-store" };
 export class UnconfirmedConclusion extends Error {}
 
 export const historyApi = {
-  comparison(id: number, signal?: AbortSignal): Promise<SavedComparison | null> {
-    if (isMock) return Promise.resolve(null);
-    return api<SavedComparison>("/history/" + id + "/comparison", { ...PRIVATE, signal });
+  async comparison(id: number, signal?: AbortSignal): Promise<SavedComparison | null> {
+    if (isMock || !Number.isSafeInteger(id) || id <= 0) return null;
+    const { status, data } = await apiWithStatus<SavedComparison | null>("/history/" + id + "/comparison", { ...PRIVATE, signal });
+    return status === 200 && validComparison(data, id) ? data : null;
   },
   async saveComparisonNote(id: number, note: string | null, previousNote: string | null) {
     // A write can commit even if the acknowledgement is lost. Never replace
