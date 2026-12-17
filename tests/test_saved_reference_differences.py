@@ -80,7 +80,7 @@ def _assessment():
     ("period", "2011-2021", "Period", "2024", "2011-2021"),
     ("source", "Regional archive", "Source", "World Bank", "Regional archive"),
     ("retrieved_at", "2026-10-28", "Retrieved", "2026-09-29", "2026-10-28"),
-    ("value", None, "Value", "0", "Not recorded"),
+    ("value", None, "Value", "0 tCO2e/person/year", "Not recorded"),
     ("unit", "kg", "Unit", "tCO2e/person/year", "kg"),
 ])
 def test_one_field_can_change_independently(field, new, label, before, after):
@@ -140,3 +140,57 @@ def test_pdf_distinguishes_long_series_with_identical_prefixes():
     text = "".join(pages[0].extract_text().split())
     assert "FIRST" in text and "SECOND" in text
     assert "Seesavedcomparisonforallreferencechanges" not in text
+
+
+def test_comparison_retains_recorded_fallback_for_the_same_project_country(client, make_account, monkeypatch):
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+    owner = make_account(prefix="benchmark-fallback")
+    first = save(client, owner).json()["evaluation_id"]
+    # Model a temporarily missing catalogue row. Restore it before reading either report.
+    with monkeypatch.context() as unavailable:
+        unavailable.delitem(country_benchmarks.BENCHMARKS, "Germany")
+        second = save(client, owner, source=first).json()["evaluation_id"]
+    headers = bearer(owner.username)
+    path = f"/api/v1/history/{second}/comparison"
+    comparison = client.get(path, headers=headers).json()
+    assert comparison["variant"]["calculation_provenance"]["location"]["country"] == "Germany"
+    evidence = comparison["evidence"]
+    assert evidence["changes"] == []
+    assert evidence["reference_changes"][0] == {
+        "label": "Benchmark country", "original": "Germany", "variant": "Global Average",
+    }
+    assert "Variant uses the Global Average benchmark." in evidence["review_points"]
+    co2 = next(item for item in evidence["reference_changes"] if item["label"] == "CO₂ per capita · Value")
+    for side in ("original", "variant"):
+        values = comparison[side]["calculation_provenance"]["calculation_values"]
+        item = next(ref for ref in values if ref["name"] == "co2_per_capita")
+        assert co2[side] == f"{item['value']} {item['unit']}"
+    pages = PdfReader(BytesIO(client.get(path + ".pdf", headers=headers).content)).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert "Benchmark country Germany Global Average" in text
+    assert "Variant uses the Global Average benchmark." in text
+    assert co2["original"] in text and co2["variant"] in text
+
+
+def test_identical_global_benchmarks_remain_visible_without_inventing_a_change():
+    a, b = _assessment(), _assessment()
+    for row in (a, b):
+        row.calculation_provenance["location"] = {"country": "Example", "benchmark_country": "Global Average"}
+    evidence = comparison_evidence(a, b)
+    assert not evidence.reference_changes
+    assert evidence.review_points == ["Both assessments use the Global Average benchmark."]
+    b.calculation_provenance["location"] = {"country": "Example"}
+    evidence = comparison_evidence(a, b)
+    assert not evidence.reference_changes
+    assert evidence.review_points == ["Original uses the Global Average benchmark."]
+
+
+def test_different_reference_units_stay_with_their_own_values():
+    a, b = _assessment(), _assessment()
+    b.calculation_provenance["calculation_values"][0].update(value=1500, unit="kgCO2e/person/year")
+    rows = comparison_evidence(a, b).reference_changes
+    assert [(row.original, row.variant) for row in rows] == [
+        ("0 tCO2e/person/year", "1500 kgCO2e/person/year"),
+        ("tCO2e/person/year", "kgCO2e/person/year"),
+    ]

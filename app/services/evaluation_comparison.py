@@ -114,8 +114,34 @@ def _reference_text(value):
     return "Not recorded"
 
 
+def _benchmark_country(row):
+    # The requested country and the geography used for scoring can differ.
+    location = (row.calculation_provenance or {}).get("location")
+    country = location.get("benchmark_country") if isinstance(location, dict) else None
+    return country.strip() if isinstance(country, str) else None
+
+
+def _reference_value_text(item):
+    value = _reference_text(item.get("value"))
+    unit = item.get("unit")
+    if value != "Not recorded" and isinstance(unit, str) and unit.strip():
+        return f"{value} {unit.strip()}"
+    return value
+
+
 def _reference_evidence(original, variant):
     points = []
+    changes = []
+    first, second = _benchmark_country(original), _benchmark_country(variant)
+    if first and second and first != second:
+        changes.append(ComparisonInput(label="Benchmark country", original=first, variant=second))
+    if first == second == "Global Average":
+        points.append("Both assessments use the Global Average benchmark.")
+    elif first == "Global Average":
+        points.append("Original uses the Global Average benchmark.")
+    elif second == "Global Average":
+        points.append("Variant uses the Global Average benchmark.")
+
     left, right = (_recorded_items(row, "calculation_values") for row in (original, variant))
     for label, items in (("Original", left), ("Variant", right)):
         if not items:
@@ -138,7 +164,6 @@ def _reference_evidence(original, variant):
             points.append(f"{label}: check missing values or sources for " + ", ".join(missing) + ".")
 
     a, b = _reference_values(left), _reference_values(right)
-    changes = []
     different = []
     # Only compare the same reference on both sides. A legacy record without
     # a snapshot cannot establish a change relative to today's catalogue.
@@ -149,6 +174,8 @@ def _reference_evidence(original, variant):
         for key, field in _REFERENCE_FIELDS:
             before, after = _reference_text(a[name].get(key)), _reference_text(b[name].get(key))
             if before != after:
+                if key == "value":
+                    before, after = _reference_value_text(a[name]), _reference_value_text(b[name])
                 changes.append(ComparisonInput(label=f"{label} · {field}", original=before, variant=after))
                 if label not in different:
                     different.append(label)

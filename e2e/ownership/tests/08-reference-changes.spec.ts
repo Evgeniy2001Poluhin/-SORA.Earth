@@ -21,7 +21,9 @@ test('country references match both saved snapshots on desktop, mobile and in th
       (entry: {name: string}) => entry.name === 'co2_per_capita',
     );
     expect(typeof item?.value).toBe('number');
-    return {id: saved.evaluation_id, co2: String(item.value)};
+    expect(item.unit).toBe('tCO2e/person/year');
+    expect(saved.calculation_provenance.location.benchmark_country).toBe(region);
+    return {id: saved.evaluation_id, co2: [item.value, item.unit].join(' ')};
   };
   const original = await save('Germany');
   const variant = await save('France', original.id);
@@ -34,6 +36,7 @@ test('country references match both saved snapshots on desktop, mobile and in th
     await page.setViewportSize(viewport);
     await link.click();
     await expect(row).toBeInViewport();
+    await expect(table.getByRole('row', {name: /Benchmark country/}).getByRole('cell')).toHaveText(['Germany', 'France']);
     await expect(row.getByRole('cell')).toHaveText([original.co2, variant.co2]);
     expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   }
@@ -44,6 +47,7 @@ test('country references match both saved snapshots on desktop, mobile and in th
   const chunks: Buffer[] = [];
   for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
   const text = pdfText(Buffer.concat(chunks)).replace(/\s+/gu, ' ');
+  expect(text).toContain('Benchmark country Germany France');
   expect(text).toContain(['CO₂ per capita · Value', original.co2, variant.co2].join(' '));
   expect(text).toContain('These differences alone do not establish why a score changed.');
 });

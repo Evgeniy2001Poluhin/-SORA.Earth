@@ -59,6 +59,12 @@ two saved snapshots. These can include series identifier, period, source,
 value, unit and retrieval date. A series or period can change even when both
 numbers and scores are equal. A difference alone cannot explain a score change.
 
+**Benchmark country** compares the geography actually used for scoring whenever
+both snapshots identify different benchmarks. The project country can stay the
+same. The summary flags **Global Average** even when it applies to both records.
+Each changed value carries its own recorded unit. The comparison never converts
+units or infers the benchmark from the project's address.
+
 A missing field is marked **Not recorded**. A missing snapshot does not support a
 comparison against today's catalogue. If there are no recorded differences, the
 table is hidden. The one-page PDF shows whole rows and directs readers to the
