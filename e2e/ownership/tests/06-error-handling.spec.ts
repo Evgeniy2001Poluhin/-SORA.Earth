@@ -53,7 +53,15 @@ test('error handling: a 503 on save is reported, keeps the session and is not re
   expect(res.status()).toBe(201);
   const body = await res.json();
   expect(body.saved).toBe(true);
-  await expect(page.locator('.ev-save-ok')).toHaveText(`Saved as evaluation #${body.evaluation_id}. View history`);
+  expect(Number.isSafeInteger(body.evaluation_id) && body.evaluation_id > 0).toBe(true);
+  const confirmation = page.locator('.ev-save-ok');
+  await expect(confirmation).toHaveText(
+    `Saved as evaluation #${body.evaluation_id}. Open saved evaluation · View history`,
+  );
+  await expect(confirmation.getByRole('link', { name: 'Open saved evaluation', exact: true }))
+    .toHaveAttribute('href', `/evaluate?snapshot=${body.evaluation_id}`);
+  await expect(confirmation.getByRole('link', { name: 'View history', exact: true }))
+    .toHaveAttribute('href', '/history');
   await expect(page.locator('.ev-save-problem')).toHaveCount(0);
   expect(saveRequests).toHaveLength(2);
   expect(await getHistoryIds(baseURL!, tokenA)).toEqual([body.evaluation_id]);
