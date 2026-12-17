@@ -5,7 +5,7 @@ from pathlib import Path
 from fpdf import FPDF
 from matplotlib import get_data_path
 
-from app.services.evaluation_comparison import _input_text, _number, comparison_evidence
+from app.services.evaluation_comparison import _input_text, comparison_evidence
 
 
 def _recorded_value(item):
@@ -68,6 +68,14 @@ def _probability_evidence(provenance):
     return False, None
 
 
+def _probability_text(value, *, include_unit=False):
+    if value is None:
+        return "Not recorded"
+    if type(value) not in (int, float) or not 0 <= value <= 100:
+        return "Invalid probability"
+    return _input_text((value, "%")) if include_unit else str(value)
+
+
 def render_saved_evaluation(row):
     pdf = _new_pdf()
     pdf.set_font("DejaVu", "B", 18)
@@ -91,7 +99,7 @@ def render_saved_evaluation(row):
         ("Region", row.region), ("Total ESG score", row.total_score),
         ("Environment score", row.environment_score), ("Social score", row.social_score),
         ("Economic score", row.economic_score), ("Risk", row.risk_level),
-        (probability_label, row.success_probability),
+        (probability_label, _probability_text(row.success_probability)),
         ("Recommendations", row.recommendation),
     ]
     variant = getattr(row, "variant_of_evaluation_id", None)
@@ -415,8 +423,8 @@ def render_saved_comparison(original, variant, note=None):
     for label, a, b in (
         ("Recorded methodology", _methodology_name(original), _methodology_name(variant)),
         ("Probability source", _probability_source(first), _probability_source(second)),
-        ("Success probability", _input_text((original.success_probability, "%")) if _number(original.success_probability) else "Not recorded",
-         _input_text((variant.success_probability, "%")) if _number(variant.success_probability) else "Not recorded"),
+        ("Success probability", _probability_text(original.success_probability, include_unit=True),
+         _probability_text(variant.success_probability, include_unit=True)),
     ):
         _brief_row(pdf, (label, a, b), pair_widths)
 

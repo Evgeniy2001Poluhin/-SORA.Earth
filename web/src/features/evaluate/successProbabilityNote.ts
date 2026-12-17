@@ -5,6 +5,17 @@
 // model trained on real outcomes replaces it, each display of the number says
 // so. Import these constants rather than copying the text.
 
+// All assessment endpoints return percentages. Check before rounding so
+// e.g. 100.01 cannot become a seemingly valid 100%.
+export function isProbabilityPercent(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+export function recordedProbability(value: unknown, digits: 0 | 1 | 2, missing = "—"): string {
+  if (value == null) return missing;
+  return isProbabilityPercent(value) ? value.toFixed(digits) + "%" : "Invalid probability";
+}
+
 export const FORMULA_PROBABILITY_LABEL = "Formula-based success probability · unvalidated";
 export const FORMULA_PROBABILITY_NOTE =
   "An unvalidated estimate computed from the formula inputs. Treat it as indicative.";

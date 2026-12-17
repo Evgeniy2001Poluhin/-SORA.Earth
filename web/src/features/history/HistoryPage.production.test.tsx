@@ -284,6 +284,18 @@ describe("History is the account's own, and says so", () => {
     expect(screen.getByTestId("location").textContent).toBe("/evaluate?snapshot=9");
   });
 
+  it("keeps all rows and marks each invalid percentage before formatting", async () => {
+    const items = [0, 100, -0.01, 100.01, "90", null].map((value, i) => ({
+      ...row(i + 1, 65), success_probability: value,
+    }));
+    stubJson({ items, total: items.length, limit: 20, offset: 0 });
+    const { container } = renderPage();
+    await waitFor(() => expect(container.querySelectorAll(".hist-item")).toHaveLength(items.length));
+    const percentages = Array.from(container.querySelectorAll(".hist-item"), item => item.children[3].textContent);
+    expect(percentages).toEqual(["0%", "100%", "Invalid probability", "Invalid probability", "Invalid probability", "—"]);
+    expect(header(container)).toContain("page average score 65.0");
+  });
+
   it("renders a row whose nullable columns are all null", async () => {
     stubJson({
       items: [{ id: 9, name: null, budget: null, co2_reduction: null, social_impact: null, duration_months: null,

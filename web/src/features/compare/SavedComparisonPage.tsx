@@ -11,16 +11,12 @@ import { useAuth } from "@/store/auth";
 import { calculationModelText, probabilitySource } from "../evaluate/calculationModel";
 import {
   FORMULA_PROBABILITY_LABEL, FORMULA_PROBABILITY_NOTE, SUCCESS_PROBABILITY_LABEL,
-  SUCCESS_PROBABILITY_NOTE, UNRECORDED_PROBABILITY_LABEL,
+  SUCCESS_PROBABILITY_NOTE, UNRECORDED_PROBABILITY_LABEL, recordedProbability,
 } from "../evaluate/successProbabilityNote";
 import "./compare.css";
 
 const NOT_RECORDED = "Not recorded";
 const UNAVAILABLE = "Saved comparison unavailable.";
-
-function scoreText(score: number | null) {
-  return typeof score === "number" && Number.isFinite(score) ? score.toFixed(2) : NOT_RECORDED;
-}
 
 function RecordCard({ label, row }: { label: string; row: HistoryItem }) {
   const { formula, identity } = probabilitySource(row.calculation_provenance);
@@ -34,8 +30,7 @@ function RecordCard({ label, row }: { label: string; row: HistoryItem }) {
         <div><dt>Methodology</dt><dd>{row.calculation_provenance?.methodology?.id ?? NOT_RECORDED}</dd></div>
         <div><dt title={formula ? FORMULA_PROBABILITY_NOTE : SUCCESS_PROBABILITY_NOTE}>
           {formula ? FORMULA_PROBABILITY_LABEL : identity ? SUCCESS_PROBABILITY_LABEL : UNRECORDED_PROBABILITY_LABEL}
-        </dt><dd>{row.success_probability != null && Number.isFinite(row.success_probability)
-          ? scoreText(row.success_probability) + "%" : NOT_RECORDED}</dd></div>
+        </dt><dd>{recordedProbability(row.success_probability, 2, NOT_RECORDED)}</dd></div>
         <div><dt>Model used</dt><dd>{calculationModelText(identity, formula ? "not_applicable" : undefined)}</dd></div>
       </dl>
     </section>

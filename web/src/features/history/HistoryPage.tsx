@@ -9,7 +9,7 @@ import { ApiError } from "@/api/client";
 import { useAuth } from "@/store/auth";
 import { historyTitle } from "@/app/access";
 import { isSessionEnded, session } from "@/lib/session";
-import { SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
+import { SUCCESS_PROBABILITY_NOTE, recordedProbability } from "../evaluate/successProbabilityNote";
 import "./history.css";
 
 const PAGE = 20;
@@ -195,7 +195,7 @@ export default function HistoryPage() {
                 <small>Evaluation #{it.id} · {it.region ?? "—"}{it.variant_of_evaluation_id != null && <> · Variant of #{it.variant_of_evaluation_id}</>}</small>
               </div>
               <div className="tn">{it.total_score != null ? it.total_score.toFixed(1) : "—"}</div>
-              <div className="tn">{it.success_probability != null ? `${it.success_probability.toFixed(0)}%` : "—"}</div>
+              <div className="tn">{recordedProbability(it.success_probability, 0)}</div>
               <div className={"hist-risk r-" + (it.risk_level || "").toLowerCase()}>{it.risk_level ?? "—"}</div>
               <div className="tn">{it.budget != null ? "$" + it.budget.toLocaleString() : "—"}</div>
               <div className="tn">{it.duration_months ?? "—"}</div>

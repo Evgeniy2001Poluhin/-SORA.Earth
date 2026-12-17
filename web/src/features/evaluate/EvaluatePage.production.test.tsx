@@ -570,6 +570,23 @@ describe("the formula-based probability", () => {
 describe("a print preview when some assessment fields are unavailable", () => {
   beforeEach(() => vi.restoreAllMocks());
 
+  it.each([-0.01, 100.01])("rejects an invalid percentage (%s) before rounding on screen and paper", async value => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined, { ...SCORED, success_probability: value },
+    );
+    expect(screen.getByText("Invalid probability. Expected a percentage from 0 to 100.")).toBeVisible();
+    expect(html).toContain("Invalid probability. Expected a percentage from 0 to 100.");
+    expect(html).not.toContain("% success probability");
+    expect(html).toContain('<div class="score">61.5</div>');
+  });
+
+  it.each([0, 100])("preserves a valid boundary percentage (%s) in print", async value => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined, { ...SCORED, success_probability: value },
+    );
+    expect(html).toContain(value.toFixed(1) + "% success probability");
+  });
+
   it("prints the genuine score and zero component without inventing a probability", async () => {
     const html = await printedReportWith(
       () => jsonResponse(HEALTHY), undefined,

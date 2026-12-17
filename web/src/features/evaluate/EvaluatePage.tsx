@@ -24,7 +24,7 @@ import { usePdfDownload } from "@/lib/usePdfDownload";
 import { UncertaintyCard } from "./UncertaintyCard";
 import {
   FORMULA_PROBABILITY_LABEL, FORMULA_PROBABILITY_NOTE, SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE,
-  UNRECORDED_PROBABILITY_LABEL,
+  UNRECORDED_PROBABILITY_LABEL, isProbabilityPercent, recordedProbability,
 } from "./successProbabilityNote";
 import { useServiceSnapshot } from "./useServiceHealth";
 import { HealthPill } from "./HealthPill";
@@ -180,8 +180,7 @@ export function EvaluatePage() {
   }, [activeTab, run, result, rankingStatus, requestRanking]);
   const rawExplain = explainMut.data;
   // Dropping an invalid contribution would make the displayed SHAP sum misleading.
-  const explain = rawExplain && Number.isFinite(rawExplain.probability) &&
-    rawExplain.probability >= 0 && rawExplain.probability <= 100 &&
+  const explain = rawExplain && isProbabilityPercent(rawExplain.probability) &&
     Number.isFinite(rawExplain.base_value) && rawExplain.base_value >= 0 && rawExplain.base_value <= 1 &&
     Array.isArray(rawExplain.explanation) && rawExplain.explanation.length > 0 &&
     rawExplain.explanation.every(f =>
@@ -194,9 +193,12 @@ export function EvaluatePage() {
   const probabilityNote = isFormulaEstimate ? FORMULA_PROBABILITY_NOTE : SUCCESS_PROBABILITY_NOTE;
   const explanationMatch = compareModelPrediction(result, explain);
   const score = useCountUp(result?.total_score ?? 0);
-  const probability = result && Number.isFinite(result.success_probability) ? result.success_probability : undefined;
+  const rawProbability = result?.success_probability;
+  const probability = isProbabilityPercent(rawProbability) ? rawProbability : undefined;
   const prob = useCountUp(probability ?? 0);
-  const probabilityUnavailable = "Success probability was not returned.";
+  const probabilityUnavailable = rawProbability == null
+    ? "Success probability was not returned."
+    : "Invalid probability. Expected a percentage from 0 to 100.";
   const risk = result?.risk_level;
   const riskClass = typeof risk === "string" && Object.hasOwn(riskTone, risk) ? riskTone[risk] : "";
   const riskLabel = riskClass ? risk + " risk" : "Risk not returned";
@@ -599,7 +601,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
         <Row k="Environment" v={shown(it.environment_score)}/>
         <Row k="Social" v={shown(it.social_score)}/>
         <Row k="Economic" v={shown(it.economic_score)}/>
-        <Row k={probabilityLabel} v={it.success_probability != null ? shown(it.success_probability) + "%" : "—"}/>
+        <Row k={probabilityLabel} v={recordedProbability(it.success_probability, 1)}/>
         <Row k="Risk" v={it.risk_level ?? "—"}/>
         <Row k="Region" v={it.region ?? "—"}/>
         <Row k="Budget (USD)" v={it.budget != null ? fmtMoney(it.budget) : "—"}/>

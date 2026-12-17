@@ -110,6 +110,15 @@ describe("a failed load is said as a failure", () => {
 });
 
 describe("the record as stored", () => {
+  it.each([-1, 101, "70"])("marks an invalid percentage (%s) without hiding the score", async value => {
+    routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, success_probability: value })]], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    expect(await within(card()).findByText("Peat restoration")).toBeVisible();
+    expect(card()).toHaveTextContent("64.2");
+    expect(card()).toHaveTextContent("Invalid probability");
+    expect(card()).not.toHaveTextContent("%");
+  });
+
   it("shows the stored values with the Bearer and no-store, and does not recalculate", async () => {
     const stub = routeFetch([["GET", "/api/v1/history/7", () => jsonResponse(ROW)]], () => jsonResponse({}));
     renderAt("/evaluate?snapshot=7");

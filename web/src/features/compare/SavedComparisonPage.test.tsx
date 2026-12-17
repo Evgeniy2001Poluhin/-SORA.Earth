@@ -73,6 +73,15 @@ beforeEach(() => {
 });
 
 describe("saved comparison", () => {
+  it("flags an invalid percentage independently for each saved record", async () => {
+    serve({ original: { ...ORIGINAL, success_probability: -0.01 }, variant: { ...VARIANT, success_probability: 100 } });
+    openComparison();
+    expect(await screen.findByText("Evaluation #7")).toBeVisible();
+    expect(screen.getByText("Invalid probability")).toBeVisible();
+    expect(screen.getByText("100.00%")).toBeVisible();
+    expect(screen.queryByText("-0.01%")).not.toBeInTheDocument();
+  });
+
   it("uses only the paired saved snapshots and explains what to check", async () => {
     const fetches = serve();
     const first = openComparison();
