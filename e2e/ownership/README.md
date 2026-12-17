@@ -71,7 +71,16 @@ e2e/ownership/
 
 ## Report artifact
 
-After tests run, `generate-report.ts` produces `e2e-ownership-report.json`:
+After tests run, `generate-report.ts` writes `e2e-ownership-report.json`.
+It runs local Playwright discovery with `--list` to check the exact scenarios
+and projects without opening a browser. Each must pass on its first and only
+attempt. Missing, duplicate, skipped or retried scenarios and runner errors
+fail the command. Read `verification.passed` and `verification.issues` alongside
+the counts. A filtered run is useful for debugging and cannot certify the suite.
+
+Run `node --test generate-report.test.mjs` in this directory to check the report
+command against synthetic results. It requires the installed Playwright package.
+The example below abbreviates the scenario list.
 
 ```json
 {
@@ -83,7 +92,8 @@ After tests run, `generate-report.ts` produces `e2e-ownership-report.json`:
     {"name": "anonymous: ...", "status": "passed", "duration_ms": 1234},
     ...
   ],
-  "summary": {"total": 10, "passed": 10, "failed": 0, "skipped": 0}
+  "summary": {"total": 10, "passed": 10, "failed": 0, "skipped": 0},
+  "verification": {"passed": true, "issues": []}
 }
 ```
 

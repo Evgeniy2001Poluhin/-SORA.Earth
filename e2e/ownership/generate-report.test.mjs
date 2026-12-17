@@ -1,0 +1,68 @@
+// Exercise the real report CLI against mutated copies of an offline inventory.
+// The fixture contains no browser state or user data.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
+const inventory = JSON.parse(execFileSync(process.execPath, [
+  'node_modules/@playwright/test/cli.js', 'test', '--list', '--reporter=json',
+], {cwd: root, encoding: 'utf8'}));
+function discovered(suite) {
+  return [...(suite.specs ?? []), ...(suite.suites ?? []).flatMap(discovered)];
+}
+const specs = discovered(inventory);
+assert.ok(specs.length >= 2);
+for (const spec of specs) {
+  for (const row of spec.tests) {
+    row.status = 'expected';
+    row.results = [{status: 'passed', duration: 10}];
+  }
+}
+
+function generate(t, report) {
+  const dir = mkdtempSync(join(tmpdir(), 'sora-report-test-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  mkdirSync(join(dir, 'test-results'));
+  writeFileSync(join(dir, 'test-results/results.json'), JSON.stringify(report));
+  const result = spawnSync(process.execPath, [
+    '--experimental-strip-types', join(root, 'generate-report.ts'),
+  ], {cwd: dir, encoding: 'utf8'});
+  const artifact = JSON.parse(readFileSync(join(dir, 'e2e-ownership-report.json'), 'utf8'));
+  return {status: result.status, ...artifact};
+}
+
+test('complete run is accepted independently of order and nesting', t => {
+  const report = {errors: [], suites: [{suites: [{specs: [...specs].reverse()}]}]};
+  const result = generate(t, report);
+  assert.equal(result.status, 0);
+  assert.deepEqual(result.verification, {passed: true, issues: []});
+  assert.equal(result.summary.passed, specs.flatMap(spec => spec.tests).length);
+});
+
+for (const [name, mutate, reason] of [
+  ['filtered run', rows => rows.pop(), 'Missing required tests'],
+  ['duplicate masks omission', rows => { rows[1] = rows[0]; }, 'Unexpected or duplicate'],
+  ['skipped', (_, row) => { row.status = row.results[0].status = 'skipped'; }, 'one passing attempt'],
+  ['retry hides a failure', (_, row) => {
+    row.status = 'flaky';
+    row.results.unshift({status: 'failed', duration: 5});
+  }, 'one passing attempt'],
+  ['runner failure', (_, row, errors) => errors.push({message: 'after suite'}), 'runner errors'],
+  ['unexpected project', (_, row) => { row.projectName = 'other'; }, 'Unexpected or duplicate'],
+  ['empty report', rows => { rows.length = 0; }, 'No test results'],
+]) {
+  test(name + ' fails while retaining diagnostics', t => {
+    const rows = structuredClone(specs);
+    const errors = [];
+    mutate(rows, rows[0].tests[0], errors);
+    const result = generate(t, {errors, suites: [{specs: rows}]});
+    assert.equal(result.status, 1);
+    assert.equal(result.verification.passed, false);
+    assert.ok(result.verification.issues.some(issue => issue.includes(reason)));
+  });
+}
