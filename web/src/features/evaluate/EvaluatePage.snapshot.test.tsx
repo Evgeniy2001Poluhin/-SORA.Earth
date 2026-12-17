@@ -66,6 +66,24 @@ beforeEach(() => {
 });
 
 describe("a failed load is said as a failure", () => {
+
+  it.each([8, "7", null, undefined])("rejects a history response with a mismatched or unverified id (%s)", async id => {
+    const fetches = routeFetch([
+      ["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, id, name: "Unrelated assessment" })],
+    ], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    expect(await within(card()).findByRole("alert")).toHaveTextContent(/could not verify/i);
+    expect(card()).not.toHaveTextContent("Unrelated assessment");
+    expect(within(card()).queryByRole("button", { name: /PDF|inputs|variant/i })).not.toBeInTheDocument();
+    expect(callsOf(fetches).filter(call => call.url.includes("/history/"))).toHaveLength(1);
+  });
+
+  it.each(["9007199254740993", "7&snapshot=8"])("does not fetch an ambiguous snapshot URL (%s)", async value => {
+    const fetches = routeFetch([], () => jsonResponse(ROW));
+    renderAt("/evaluate?snapshot=" + value);
+    expect(await within(card()).findByRole("alert")).toHaveTextContent("Evaluation not found or not available.");
+    expect(callsOf(fetches).some(call => call.url.includes("/history/"))).toBe(false);
+  });
   it.each([
     [401, "Sign in to open this evaluation."],
     [403, "Saved evaluations are not available for your role."],

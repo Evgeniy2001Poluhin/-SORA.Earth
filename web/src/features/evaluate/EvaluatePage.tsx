@@ -120,12 +120,20 @@ export function EvaluatePage() {
   // A saved evaluation, opened from History: loaded by the id in the URL, as a
   // query keyed by account and session, and shown as the server stored it.
   // It is not recalculated, and a failure is said as a failure -- never a preset.
-  const snapshotParam = searchParams.get("snapshot");
-  const snapshotId = snapshotParam && /^[1-9]\d*$/.test(snapshotParam) ? Number(snapshotParam) : null;
+  const snapshots = searchParams.getAll("snapshot");
+  const snapshotParam = snapshots[0];
+  const snapshotId = snapshots.length === 1 && /^[1-9]\d*$/.test(snapshotParam)
+    && Number.isSafeInteger(Number(snapshotParam)) ? Number(snapshotParam) : null;
   const snapshot = useQuery({
     queryKey: ["history", "detail", user?.user_id ?? "anonymous", epoch, snapshotId],
-    queryFn: ({ signal }) => historyApi.getById(snapshotId as number, { signal }),
+    queryFn: async ({ signal }) => {
+      if (snapshotId == null) throw new Error("Invalid evaluation ID");
+      const item = await historyApi.getById(snapshotId, { signal });
+      if (item?.id !== snapshotId) throw new Error("Could not verify the saved evaluation ID.");
+      return item;
+    },
     enabled: phase === "ready" && snapshotId != null,
+    gcTime: 0,
     retry: false,
   });
   const closeSnapshot = () => setSearchParams({}, { replace: true });
