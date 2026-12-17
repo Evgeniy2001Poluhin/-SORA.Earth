@@ -49,6 +49,10 @@ writes a separate note on the variant.
 
 The page shows changed project inputs, stored component scores and the origins
 of both probabilities. Score changes require matching methodology and weights.
+If two complete snapshots have different component weights, **Checks before
+deciding** lists the original and variant weights even when the methodology
+identifiers match. The two saved scores remain visible. Missing weights prevent
+a comparison and are never filled from today's formula.
 
 ### Reference changes
 

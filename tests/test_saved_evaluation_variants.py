@@ -386,6 +386,7 @@ def test_comparison_pdf_explains_differing_methods_and_defaulted_input(client, m
     assert len(pages) == 1
     text = " ".join(pages[0].extract_text().split())
     assert "Score changes are withheld because the recorded methods or weights are missing or differ." in text
+    assert "The recorded calculation types differ." in text
     assert "CO₂ per capita 7.5" in text
     assert "Formula-based estimate" in text
 

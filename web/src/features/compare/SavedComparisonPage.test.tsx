@@ -116,6 +116,21 @@ describe("saved comparison", () => {
     expect(screen.getByText("The probability sources differ between the records.")).toBeInTheDocument();
   });
 
+  it("explains changed recorded weights even when the displayed method id is unchanged", async () => {
+    const point = "Environment weight changed from 0.4 to 0.5.";
+    serve({
+      variant: { ...VARIANT, calculation_provenance: {
+        ...PROVENANCE, methodology: { ...METHOD, weights: { environment: 0.5, social: 0.2, economic: 0.3 } },
+      } },
+      evidence: { ...DIFFERENT, review_points: [point, "Social weight changed from 0.3 to 0.2."] },
+    });
+    openComparison();
+    const summary = await screen.findByRole("region", { name: "Decision summary" });
+    expect(within(summary).getByText(point)).toBeVisible();
+    expect(summary).not.toHaveTextContent("+2.25");
+    expect(screen.getAllByText(METHOD.id)).toHaveLength(2);
+  });
+
   it("shows server reference series and period changes without changed inputs", async () => {
     const fetches = serve({ evidence: { ...EVIDENCE, changes: [], reference_changes: [
       { label: "CO₂ per capita · Series", original: "A.CODE", variant: "B.CODE" },

@@ -68,6 +68,27 @@ def _method_key(row):
     return method["id"], method["calculation_kind"], weights
 
 
+def _method_review_points(original, variant):
+    # _method_key accepts only complete recorded methods. Never fill gaps
+    # with current weights or misread a missing component as zero.
+    if original is None or variant is None or original == variant:
+        return []
+    old_id, old_kind, old_weights = original
+    new_id, new_kind, new_weights = variant
+    points = []
+    if old_kind != new_kind:
+        points.append("The recorded calculation types differ.")
+    elif old_id != new_id:
+        points.append("The recorded methodology identifiers differ.")
+    for key in ("environment", "social", "economic"):
+        before, after = old_weights[key], new_weights[key]
+        if before != after:
+            points.append(f"{key.title()} weight changed from {before} to {after}.")
+    if not points:
+        points.append("Additional recorded methodology weights differ.")
+    return points
+
+
 def _input_text(entry):
     if entry is None:
         return "Not recorded"
@@ -203,5 +224,6 @@ def comparison_evidence(original, variant) -> ComparisonEvidence:
     reference_changes, review_points = _reference_evidence(original, variant)
     return ComparisonEvidence(
         method_status="matching" if same_method else "unavailable" if not (a_method and b_method) else "different",
-        scores=scores, changes=changes, reference_changes=reference_changes, review_points=review_points,
+        scores=scores, changes=changes, reference_changes=reference_changes,
+        review_points=_method_review_points(a_method, b_method) + review_points,
     )

@@ -194,3 +194,54 @@ def test_different_reference_units_stay_with_their_own_values():
         ("0 tCO2e/person/year", "1500 kgCO2e/person/year"),
         ("tCO2e/person/year", "kgCO2e/person/year"),
     ]
+
+
+def test_same_method_id_with_different_weights_explains_why_deltas_are_withheld():
+    original, variant = _assessment(), _assessment()
+    variant.calculation_provenance["methodology"]["weights"].update(environment=0.5, social=0.2)
+    variant.total_score = 65
+    evidence = comparison_evidence(original, variant)
+    assert evidence.method_status == "different"
+    assert all(score.change is None for score in evidence.scores)
+    assert evidence.review_points == [
+        "Environment weight changed from 0.4 to 0.5.",
+        "Social weight changed from 0.3 to 0.2.",
+    ]
+    doc = PdfReader(BytesIO(render_saved_comparison(original, variant)))
+    assert len(doc.pages) == 1
+    text = " ".join(doc.pages[0].extract_text().split())
+    assert all(point in text for point in evidence.review_points)
+    assert "Score changes are withheld" in text and "+5.00" not in text
+
+
+def test_incomplete_weights_never_infer_a_change_from_the_remaining_values():
+    original, variant = _assessment(), _assessment()
+    variant.calculation_provenance["methodology"]["weights"] = {"environment": 0.5}
+    evidence = comparison_evidence(original, variant)
+    assert evidence.method_status == "unavailable"
+    assert all(score.change is None for score in evidence.scores)
+    assert not any("weight changed" in point for point in evidence.review_points)
+
+
+def test_weight_comparison_preserves_zero_and_distinguishes_a_formula_change():
+    original, variant = _assessment(), _assessment()
+    method = variant.calculation_provenance["methodology"]
+    method.update(calculation_kind="macro_formula", weights={"environment": 0, "social": 0.7, "economic": 0.3})
+    evidence = comparison_evidence(original, variant)
+    assert "The recorded calculation types differ." in evidence.review_points
+    assert "Environment weight changed from 0.4 to 0." in evidence.review_points
+    assert all(score.change is None for score in evidence.scores)
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"id": "test-v2"}, "The recorded methodology identifiers differ."),
+    ({"weights": {"environment": .4, "social": .3, "economic": .3, "extra": 0}},
+     "Additional recorded methodology weights differ."),
+])
+def test_other_method_differences_are_reported_without_claiming_component_changes(change, message):
+    original, variant = _assessment(), _assessment()
+    variant.calculation_provenance["methodology"].update(change)
+    evidence = comparison_evidence(original, variant)
+    assert evidence.method_status == "different"
+    assert evidence.review_points == [message]
+    assert all(score.change is None for score in evidence.scores)
