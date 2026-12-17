@@ -37,9 +37,11 @@ function generate(t, report) {
 }
 
 test('complete run is accepted independently of order and nesting', t => {
-  const report = {errors: [], suites: [{suites: [{specs: [...specs].reverse()}]}]};
+  const report = {config: inventory.config, errors: [], suites: [{suites: [{specs: [...specs].reverse()}]}]};
   const result = generate(t, report);
   assert.equal(result.status, 0);
+  assert.match(result.commit_sha, /^[0-9a-f]{40}$/);
+  assert.equal(result.commit_sha, inventory.config.metadata.soraCommit);
   assert.deepEqual(result.verification, {passed: true, issues: []});
   assert.equal(result.summary.passed, specs.flatMap(spec => spec.tests).length);
 });
@@ -60,9 +62,20 @@ for (const [name, mutate, reason] of [
     const rows = structuredClone(specs);
     const errors = [];
     mutate(rows, rows[0].tests[0], errors);
-    const result = generate(t, {errors, suites: [{specs: rows}]});
+    const result = generate(t, {config: inventory.config, errors, suites: [{specs: rows}]});
     assert.equal(result.status, 1);
     assert.equal(result.verification.passed, false);
     assert.ok(result.verification.issues.some(issue => issue.includes(reason)));
+  });
+}
+
+for (const recorded of [undefined, '0'.repeat(40)]) {
+  test('missing or stale test revision cannot certify the checkout: ' + recorded, t => {
+    const config = {metadata: {soraCommit: recorded}};
+    const result = generate(t, {config, errors: [], suites: [{specs}]});
+    assert.equal(result.status, 1);
+    assert.equal(result.verification.passed, false);
+    assert.equal(result.commit_sha, recorded ?? 'unknown');
+    assert.ok(result.verification.issues.some(issue => issue.includes('revision')));
   });
 }

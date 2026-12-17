@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { defineConfig, devices } from '@playwright/test';
 
 /**
@@ -7,6 +8,11 @@ import { defineConfig, devices } from '@playwright/test';
  * No API mocking in the main scenarios.
  */
 export default defineConfig({
+  // Record the checkout when Playwright starts, before the report generator
+  // has an opportunity to see a different branch or commit.
+  metadata: {
+    soraCommit: execFileSync('git', ['rev-parse', '--verify', 'HEAD'], {encoding: 'utf8'}).trim(),
+  },
   testDir: './tests',
   fullyParallel: false, // Sequential execution to avoid DB state conflicts
   forbidOnly: !!process.env.CI,

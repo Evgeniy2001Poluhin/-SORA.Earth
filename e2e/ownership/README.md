@@ -73,7 +73,10 @@ e2e/ownership/
 
 After tests run, `generate-report.ts` writes `e2e-ownership-report.json`.
 It runs local Playwright discovery with `--list` to check the exact scenarios
-and projects without opening a browser. Each must pass on its first and only
+and projects without opening a browser. Playwright records the Git revision
+at startup. A missing revision or a mismatch with the checkout at report time
+fails verification. Use a clean checkout for release evidence because a commit
+identifier cannot attest to uncommitted edits. Each must pass on its first and only
 attempt. Missing, duplicate, skipped or retried scenarios and runner errors
 fail the command. Read `verification.passed` and `verification.issues` alongside
 the counts. A filtered run is useful for debugging and cannot certify the suite.

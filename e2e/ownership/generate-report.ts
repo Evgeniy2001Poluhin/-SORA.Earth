@@ -10,16 +10,12 @@ interface PwResult { status: string; duration: number; error?: { message?: strin
 interface PwTest { projectName: string; expectedStatus: string; status: string; results: PwResult[] }
 interface PwSpec { id: string; title: string; file: string; tests: PwTest[] }
 interface PwSuite { specs?: PwSpec[]; suites?: PwSuite[] }
-interface PwReport { suites: PwSuite[]; errors: unknown[] }
-interface Entry { spec: PwSpec; test: PwTest }
-
-function commitSha(): string {
-  try {
-    return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch {
-    return 'unknown';
-  }
+interface PwReport {
+  suites: PwSuite[];
+  errors: unknown[];
+  config?: {metadata?: {soraCommit?: string}};
 }
+interface Entry { spec: PwSpec; test: PwTest }
 
 function playwrightVersion(): string {
   const path = 'node_modules/@playwright/test/package.json';
@@ -39,14 +35,14 @@ function entries(report: PwReport | PwSuite): Entry[] {
 
 // Discover tests without running them. Never take the expected count or
 // identities from the execution report itself. A filtered run can look green.
-function inventory(): Entry[] {
+function inventory(): PwReport {
   const root = fileURLToPath(new URL('.', import.meta.url));
   const stdout = execFileSync(process.execPath, [
     'node_modules/@playwright/test/cli.js', 'test', '--list', '--forbid-only', '--reporter=json',
   ], {cwd: root, encoding: 'utf-8'});
   const listed: PwReport = JSON.parse(stdout);
   if (listed.errors.length) throw new Error('Playwright discovery reported errors.');
-  return entries(listed);
+  return listed;
 }
 
 function key({spec, test}: Entry): string {
@@ -57,7 +53,12 @@ function verify(raw: PwReport, actual: Entry[]): string[] {
   const issues: string[] = [];
   if (!Array.isArray(raw.errors) || raw.errors.length) issues.push('Missing or nonempty runner errors list.');
   if (!actual.length) issues.push('No test results.');
-  const expected = inventory();
+  const listed = inventory();
+  const recorded = raw.config?.metadata?.soraCommit;
+  if (!recorded || !/^[0-9a-f]{40}$/.test(recorded) || recorded !== listed.config?.metadata?.soraCommit) {
+    issues.push('Missing test revision or checkout changed after Playwright started.');
+  }
+  const expected = entries(listed);
   const remaining = new Set(expected.map(key));
   if (!remaining.size || remaining.size !== expected.length) issues.push('Empty or ambiguous test inventory.');
   for (const entry of actual) {
@@ -106,7 +107,7 @@ function main(): void {
   };
   const artifact = {
     timestamp: new Date().toISOString(),
-    commit_sha: commitSha(),
+    commit_sha: raw.config?.metadata?.soraCommit ?? 'unknown',
     node_version: process.version,
     playwright_version: playwrightVersion(),
     scenarios,
