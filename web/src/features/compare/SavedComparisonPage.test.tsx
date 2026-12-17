@@ -263,6 +263,62 @@ describe("saved comparison", () => {
     ]);
   });
 
+  it.each([
+    ["missing note", () => jsonResponse({})],
+    ["wrong text", () => jsonResponse({ note: "Unrelated response" })],
+    ["wrong type", () => jsonResponse({ note: 123 })],
+    ["unexpected removal", () => jsonResponse({ note: null })],
+    ["asynchronous acknowledgement", () => jsonResponse({ note: "Check sources" }, 202)],
+    ["no content", () => new Response(null, { status: 204 })],
+    ["broken JSON", () => new Response("{", { status: 200 })],
+    ["lost response", () => { throw new TypeError("fetch failed"); }],
+  ] as const)("keeps the draft until a save is confirmed (%s)", async (_, reply) => {
+    const user = userEvent.setup();
+    let saved = "Earlier note";
+    const fetches = routeFetch([
+      ["GET", PATH, () => jsonResponse({ ...PAIR, note: saved })],
+      ["PUT", NOTE_PATH, () => { saved = "Check sources"; return reply(); }],
+    ]);
+    openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    await user.clear(editor);
+    await user.type(editor, "Check  sources");
+    const save = screen.getByRole("button", { name: "Save conclusion" });
+    const download = screen.getByRole("button", { name: "Download comparison PDF" });
+    await user.click(save);
+    await waitFor(() => expect(editor).toBeEnabled());
+    expect(editor).toHaveValue("Check  sources");
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not confirm/i);
+    expect(screen.queryByText(/Conclusion (saved|removed)/)).toBeNull();
+    expect(save).toBeDisabled();
+    expect(download).toBeDisabled();
+    expect(callsOf(fetches).map(call => call.method)).toEqual(["GET", "PUT"]);
+    await user.click(screen.getByRole("button", { name: "Review saved conclusion" }));
+    const panel = await screen.findByRole("region", { name: "Saved conclusion from server" });
+    expect(panel).toHaveTextContent("Check sources");
+    await user.click(within(panel).getByRole("button", { name: "Use saved conclusion" }));
+    expect(editor).toHaveValue("Check sources");
+    expect(download).toBeEnabled();
+    expect(callsOf(fetches).map(call => call.method)).toEqual(["GET", "PUT", "GET"]);
+  });
+
+  it.each([true, false])("only confirms a removal on an explicit null note (%s)", async confirmed => {
+    const user = userEvent.setup();
+    const fetches = routeFetch([
+      ["GET", PATH, () => jsonResponse({ ...PAIR, note: "Existing note" })],
+      ["PUT", NOTE_PATH, () => jsonResponse(confirmed ? { note: null } : {})],
+    ]);
+    openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    await user.clear(editor);
+    await user.click(screen.getByRole("button", { name: "Save conclusion" }));
+    await waitFor(() => expect(editor).toBeEnabled());
+    expect(editor).toHaveValue("");
+    expect(!!screen.queryByText("Conclusion removed.")).toBe(confirmed);
+    expect(screen.getByRole("button", { name: "Download comparison PDF" })).toHaveProperty("disabled", !confirmed);
+    expect(callsOf(fetches).map(call => call.method)).toEqual(["GET", "PUT"]);
+  });
+
   it.each([409, 200])("requires a reload if the server does not confirm the displayed conclusion (%s)", async status => {
     const user = userEvent.setup();
     let note = "First version";

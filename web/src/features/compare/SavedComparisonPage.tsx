@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { ApiError } from "@/api/client";
 import { reportApi, UnconfirmedComparison } from "@/api/endpoints/report";
 import { usePdfDownload } from "@/lib/usePdfDownload";
-import { COMPARISON_NOTE_LIMIT, historyApi, linkedOriginalId, type HistoryItem, type SavedComparison } from "@/api/endpoints/history";
+import { COMPARISON_NOTE_LIMIT, historyApi, linkedOriginalId, UnconfirmedConclusion, type HistoryItem, type SavedComparison } from "@/api/endpoints/history";
 import { isSessionEnded } from "@/lib/session";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { useAuth } from "@/store/auth";
@@ -43,7 +43,8 @@ function RecordCard({ label, row }: { label: string; row: HistoryItem }) {
 
 type Review = "idle" | "loading" | "failed" | { note: string | null };
 
-function ConclusionConflict({ originalId, variantId, resolve, reload }: {
+function ConclusionReview({ originalId, variantId, unconfirmed, resolve, reload }: {
+  unconfirmed: boolean;
   originalId: number;
   variantId: number;
   resolve: (note: string | null, choice: "draft" | "saved") => void;
@@ -51,7 +52,7 @@ function ConclusionConflict({ originalId, variantId, resolve, reload }: {
 }) {
   const [review, setReview] = useState<Review>("idle");
   // Refetching the page query unmounts the editor. Read this snapshot only for
-  // the current conflict and cancel it when the session or comparison changes.
+  // the current review and cancel it when the session or comparison changes.
   useEffect(() => {
     if (review !== "loading") return;
     const controller = new AbortController();
@@ -85,7 +86,9 @@ function ConclusionConflict({ originalId, variantId, resolve, reload }: {
   return <>
     <p role="alert">{review === "failed"
       ? "Could not load the saved conclusion. Your draft is still here."
-      : "The conclusion changed in another tab. Review the saved version before saving your draft."}</p>
+      : unconfirmed
+        ? "Could not confirm the save. Your draft is still here. Review the saved version before trying again."
+        : "The conclusion changed in another tab. Review the saved version before saving your draft."}</p>
     <div className="cmp-conclusion-actions">
       <button type="button" className="btn-secondary" disabled={review === "loading"}
         onClick={() => setReview("loading")}>
@@ -148,6 +151,7 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   const [updated, setUpdated] = useState(false);
   const save = useMutation({
     gcTime: 0,
+    retry: false,
     mutationFn: (note: string | null) => historyApi.saveComparisonNote(variant.id, note, storedNote),
     onSuccess: ({ note }) => {
       clearError();
@@ -158,8 +162,9 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   });
   const cleanDraft = draft.trim().replace(/\s+/gu, " ") || null;
   const dirty = cleanDraft !== storedNote;
-  const conflict = save.error instanceof ApiError && save.error.status === 409;
-  useConclusionGuard(dirty || conflict, save.isPending);
+  const unconfirmed = save.error instanceof UnconfirmedConclusion;
+  const needsReview = unconfirmed || (save.error instanceof ApiError && save.error.status === 409);
+  useConclusionGuard(dirty || needsReview, save.isPending);
   const total = evidence.scores[0];
   const baseProbability = probabilitySource(original.calculation_provenance);
   const variantProbability = probabilitySource(variant.calculation_provenance);
@@ -174,7 +179,7 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   return (
     <>
       <div className="cmp-report-actions">
-        <button type="button" className="btn-primary" disabled={pending || dirty || save.isPending || conflict || reloadRequired}
+        <button type="button" className="btn-primary" disabled={pending || dirty || save.isPending || needsReview || reloadRequired}
           onClick={() => void download(loadBrief,
             "SORA_Comparison_" + variant.id + ".pdf")}>
           {pending ? "Preparing report…" : "Download comparison PDF"}
@@ -212,7 +217,7 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
         </a></p>}
         {canEdit ? <form className="cmp-conclusion" onSubmit={(event) => {
           event.preventDefault();
-          if (dirty && !save.isPending && !pending && !conflict && !reloadRequired) save.mutate(cleanDraft);
+          if (dirty && !save.isPending && !pending && !needsReview && !reloadRequired) save.mutate(cleanDraft);
         }}>
           <label htmlFor="saved-comparison-conclusion">Specialist conclusion</label>
           <textarea id="saved-comparison-conclusion" rows={3} maxLength={COMPARISON_NOTE_LIMIT}
@@ -220,18 +225,18 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
             onChange={(event) => {
               setDraft(event.currentTarget.value);
               setUpdated(false);
-              if (!conflict) save.reset();
+              if (!needsReview) save.reset();
             }} />
           <small id="saved-comparison-note-length">{draft.length}/{COMPARISON_NOTE_LIMIT} characters</small>
           <div className="cmp-conclusion-actions">
-            <button type="submit" className="btn-primary" disabled={!dirty || save.isPending || pending || conflict || reloadRequired}>
+            <button type="submit" className="btn-primary" disabled={!dirty || save.isPending || pending || needsReview || reloadRequired}>
               {save.isPending ? "Saving…" : "Save conclusion"}
             </button>
-            {dirty && !conflict && <button className="btn-secondary" type="button" disabled={save.isPending}
+            {dirty && !needsReview && <button className="btn-secondary" type="button" disabled={save.isPending}
               onClick={() => { setDraft(storedNote ?? ""); setUpdated(false); save.reset(); }}>Discard draft</button>}
           </div>
           {updated && !reloadRequired && <p role="status">{storedNote ? "Conclusion saved." : "Conclusion removed."}</p>}
-          {conflict ? <ConclusionConflict originalId={original.id} variantId={variant.id} reload={reload}
+          {needsReview ? <ConclusionReview unconfirmed={unconfirmed} originalId={original.id} variantId={variant.id} reload={reload}
             resolve={(note, choice) => {
               clearError();
               setStoredNote(note);

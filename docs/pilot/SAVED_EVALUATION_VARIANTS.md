@@ -47,6 +47,12 @@ records again. A missing original link or a failed read leaves the pair unavaila
 Opening the comparison never recalculates or saves an evaluation. **Save conclusion**
 writes a separate note on the variant.
 
+After **Save conclusion**, the editor waits for HTTP 200 and the submitted
+text, or an explicit null for removal. If the reply is lost, incomplete or
+different, the draft stays in the editor. Choose **Review saved conclusion**
+to read what reached the server before making another change. The review
+does not write anything.
+
 The comparison and its PDF flag a change between a formula and a model,
 different recorded models, or uncertainty about whether both estimates
 used the same model. Even matching identities do not establish accuracy.

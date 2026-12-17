@@ -1,4 +1,4 @@
-import { api, apiBlob } from "../client";
+import { api, apiBlob, apiWithStatus } from "../client";
 import { isMock } from "../mock";
 
 /**
@@ -101,15 +101,26 @@ const ITEMS: HistoryItem[] = Array.from({ length: 546 }, (_, i) => {
 /** Reads of project rows are private: never from, or into, the HTTP cache. */
 const PRIVATE: RequestInit = { cache: "no-store" };
 
+export class UnconfirmedConclusion extends Error {}
+
 export const historyApi = {
   comparison(id: number, signal?: AbortSignal): Promise<SavedComparison | null> {
     if (isMock) return Promise.resolve(null);
     return api<SavedComparison>("/history/" + id + "/comparison", { ...PRIVATE, signal });
   },
-  saveComparisonNote(id: number, note: string | null, previousNote: string | null) {
-    return api<{ note: string | null }>("/history/" + id + "/comparison-note", {
-      ...PRIVATE, method: "PUT", body: JSON.stringify({ note, previous_note: previousNote }),
-    });
+  async saveComparisonNote(id: number, note: string | null, previousNote: string | null) {
+    // A write can commit even if the acknowledgement is lost. Never replace
+    // the editor's draft with an unchecked response or infer deletion from {}.
+    try {
+      const { status, data } = await apiWithStatus<{ note?: unknown } | null>("/history/" + id + "/comparison-note", {
+        ...PRIVATE, method: "PUT", body: JSON.stringify({ note, previous_note: previousNote }),
+      });
+      if (status !== 200 || data?.note !== note) throw new UnconfirmedConclusion();
+      return { note };
+    } catch (error) {
+      if (error instanceof SyntaxError || error instanceof TypeError) throw new UnconfirmedConclusion();
+      throw error;
+    }
   },
   list(p: HistoryParams = {}, opts: { signal?: AbortSignal } = {}) {
     if (!isMock) {
