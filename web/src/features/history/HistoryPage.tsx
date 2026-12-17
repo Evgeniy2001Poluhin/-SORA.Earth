@@ -10,7 +10,7 @@ import { ApiError } from "@/api/client";
 import { useAuth } from "@/store/auth";
 import { historyTitle } from "@/app/access";
 import { isSessionEnded, session } from "@/lib/session";
-import { SUCCESS_PROBABILITY_NOTE, recordedProbability } from "../evaluate/successProbabilityNote";
+import { recordedProbability } from "../evaluate/successProbabilityNote";
 import "./history.css";
 
 const PAGE = 20;
@@ -169,7 +169,7 @@ export default function HistoryPage() {
           <div>Time</div>
           <div>Project / Region</div>
           <div>Score</div>
-          <div title={SUCCESS_PROBABILITY_NOTE}>Prob · unvalidated</div>
+          <div title="Unvalidated estimate. Open the saved evaluation to check its recorded source.">Prob · unvalidated</div>
           <div>Risk</div>
           <div>Budget</div>
           <div>Months</div>

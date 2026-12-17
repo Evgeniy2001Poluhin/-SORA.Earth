@@ -1,5 +1,5 @@
 import {
-  calculationModelText, compareModelPrediction, isFormulaProbability, probabilitySource,
+  calculationModelText, compareModelPrediction, probabilitySource, type ProbabilitySource,
   CALCULATION_MODEL_NOTE,
 } from "./calculationModel";
 import { formatSavedAt } from "@/lib/formatSavedAt";
@@ -24,7 +24,7 @@ import { usePdfDownload } from "@/lib/usePdfDownload";
 import { UncertaintyCard } from "./UncertaintyCard";
 import {
   FORMULA_PROBABILITY_LABEL, FORMULA_PROBABILITY_NOTE, SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE,
-  UNRECORDED_PROBABILITY_LABEL, isProbabilityPercent, recordedProbability,
+  UNRECORDED_PROBABILITY_LABEL, UNRECORDED_PROBABILITY_NOTE, isProbabilityPercent, recordedProbability,
 } from "./successProbabilityNote";
 import { useServiceSnapshot } from "./useServiceHealth";
 import { HealthPill } from "./HealthPill";
@@ -188,10 +188,15 @@ export function EvaluatePage() {
       Number.isFinite(f.value) && Number.isFinite(f.shap_value) &&
       (f.direction === "positive" || f.direction === "negative"))
     ? rawExplain : undefined;
-  const isFormulaEstimate = isFormulaProbability(result?.model_identity);
-  const probabilityLabel = isFormulaEstimate ? FORMULA_PROBABILITY_LABEL : SUCCESS_PROBABILITY_LABEL;
-  const probabilityNote = isFormulaEstimate ? FORMULA_PROBABILITY_NOTE : SUCCESS_PROBABILITY_NOTE;
-  const explanationMatch = compareModelPrediction(result, explain);
+  const source = probabilitySource(result?.calculation_provenance, result?.model_identity);
+  const { formula, identity } = source;
+  // The hero also sits above saved records, whose source may differ from the live service.
+  const showModelIntro = snapshotParam == null && (!result || !!identity);
+  const modelText = calculationModelText(identity, formula ? "not_applicable" : undefined);
+  const probabilityLabel = formula ? FORMULA_PROBABILITY_LABEL : identity ? SUCCESS_PROBABILITY_LABEL : UNRECORDED_PROBABILITY_LABEL;
+  const probabilityNote = formula ? FORMULA_PROBABILITY_NOTE : identity ? SUCCESS_PROBABILITY_NOTE : UNRECORDED_PROBABILITY_NOTE;
+  const estimateText = formula ? "formula-based estimate" : identity ? "experimental ML estimate" : "unverified probability source";
+  const explanationMatch = compareModelPrediction({ model_identity: identity, success_probability: result?.success_probability }, explain);
   const score = useCountUp(result?.total_score ?? 0);
   const rawProbability = result?.success_probability;
   const probability = isProbabilityPercent(rawProbability) ? rawProbability : undefined;
@@ -254,7 +259,9 @@ export function EvaluatePage() {
       }
       explainMut.reset();
       resetRanking();
-      if (hasScore && !isFormulaProbability(answer.model_identity)) explainMut.mutate(payload);
+      if (hasScore && probabilitySource(answer.calculation_provenance, answer.model_identity).identity) {
+        explainMut.mutate(payload);
+      }
     } catch (e: unknown) {
       if (isSessionEnded(e) || !mounted.current) return;
       if (mode === "save") {
@@ -294,8 +301,9 @@ export function EvaluatePage() {
     w.opener = null;
     const provenance = result.calculation_provenance;
     const rows = recommendations.map(r=>`<li>${escapeHtml(r)}</li>`).join("");
+    const estimate = formula ? "formula estimate" : identity ? "model estimate" : "estimate, source unverified";
     const printedProbability = probability === undefined ? probabilityUnavailable
-      : `${probability.toFixed(1)}% success probability (unvalidated ${isFormulaEstimate ? "formula" : "model"} estimate)`;
+      : `${probability.toFixed(1)}% success probability (unvalidated ${estimate})`;
     w.document.write(`<!doctype html><html lang="en"><head><title>${escapeHtml(record)} · ${escapeHtml(inputs.project_name)}</title>
       <style>body{font:14px/1.5 -apple-system,sans-serif;padding:32px;color:#111;max-width:760px;margin:auto;overflow-wrap:anywhere}
       .record{margin:16px 0;padding:12px 16px;border-left:3px solid #0a8a5e;break-inside:avoid}
@@ -326,7 +334,10 @@ export function EvaluatePage() {
         <tr><td class="k">Economic</td><td>${escapeHtml(recordedScore(result.economic_score))}</td></tr>
       </table>
       <h3>Recommendations</h3><ul>${rows}</ul>
-      <div class="muted" style="margin-top:40px;font-size:10px">Generated ${escapeHtml(new Date().toISOString())} · ${isFormulaEstimate ? "Formula score + formula-based estimate" : "Formula score + experimental ML estimate"} · Model used for probability: ${escapeHtml(calculationModelText(result?.model_identity))}. ${escapeHtml(CALCULATION_MODEL_NOTE)}</div>
+      <footer style="margin-top:26px;font-size:12px;color:#444;break-inside:avoid">
+        <div>Generated ${escapeHtml(new Date().toISOString())} · Formula score + ${estimateText} · Model used for probability: ${escapeHtml(modelText)}.</div>
+        <p>${escapeHtml(probabilityNote)}</p>
+      </footer>
       </body></html>`);
     w.document.close();
     setTimeout(() => { if (!w.closed) w.print(); }, 300);
@@ -338,15 +349,20 @@ export function EvaluatePage() {
         <div>
           <div className="eyebrow" style={{display:"inline-flex",alignItems:"center",gap:10,color:"var(--planet)",marginBottom:18}}>
             <span style={{width:6,height:6,borderRadius:"50%",background:"var(--planet)",boxShadow:"0 0 0 4px rgba(47,224,166,.18)"}}/>
-            Formula score · Experimental ML estimate
+            {showModelIntro ? "Formula score · Experimental ML estimate" : "ESG score · Calculation details"}
           </div>
           <h1 className="display" style={{fontSize:"clamp(36px,5vw,66px)",lineHeight:.98,margin:"0 0 20px"}}>
             Evaluate an <em style={{fontStyle:"italic",color:"var(--planet)"}}>ESG</em> project<br/>from the figures you enter.
           </h1>
-          <p style={{color:"var(--muted)",maxWidth:"54ch"}}>A fixed formula scores environment, social and economic factors against country benchmarks. An experimental ML estimate with SHAP explanations sits beside it; it was learned from an administrative proxy, not verified outcomes.</p>
+          <p style={{color:"var(--muted)",maxWidth:"54ch"}}>
+            A fixed formula scores environment, social and economic factors against country benchmarks.{" "}
+            {showModelIntro
+              ? "An experimental ML estimate with SHAP explanations sits beside it; it was learned from an administrative proxy, not verified outcomes."
+              : "Check the source of each probability in its calculation details. These estimates are unvalidated."}
+          </p>
         </div>
         <div className="ev-hero-meta">
-          <Row k="Unit"   v={<><span style={{color:"var(--planet)"}}>◆</span> Formula score + experimental ML estimate</>}/>
+          <Row k="Unit"   v={<><span style={{color:"var(--planet)"}}>◆</span> {showModelIntro ? "Formula score + experimental ML estimate" : "ESG score out of 100"}</>}/>
           <Row k="Models" v={service.models}/>
           <Row k="Status" v={<HealthPill status={service.status}/>}/>
         </div>
@@ -449,7 +465,10 @@ export function EvaluatePage() {
               ) : activeTab === "whatif" ? (
                 <>
                   <WhatIf key={run.revision} form={run.inputs} lastRun={{ ...run.inputs, total_score: result.total_score }}/>
-                  <UncertaintyCard payload={run.inputs} evaluation={result} revision={run.revision}/>
+                  {formula || identity ? (
+                    <UncertaintyCard payload={run.inputs} revision={run.revision}
+                      evaluation={{ model_identity: formula ? "formula:macro" : identity, success_probability: result.success_probability }}/>
+                  ) : <p className="muted">Tree vote is unavailable because the probability source is unverified.</p>}
                 </>
               ) : activeTab === "ranking" ? (
                 <CountryRanking
@@ -490,14 +509,14 @@ export function EvaluatePage() {
                     The browser blocked the print preview. Allow pop-ups and try again.
                   </p>
                 )}
-                <p className="muted" aria-label="Calculation model">Model used for probability: {calculationModelText(result.model_identity)}. {CALCULATION_MODEL_NOTE}</p>
+                <p className="muted" aria-label="Calculation model">Model used for probability: {modelText}. {identity && CALCULATION_MODEL_NOTE}</p>
                 <div className="ev-bars">
                   <Bar kind="env" k="Environment" v={result.environment_score}/>
                   <Bar kind="soc" k="Social"      v={result.social_score}/>
                   <Bar kind="eco" k="Economic"    v={result.economic_score}/>
                 </div>
                 {result.calculation_provenance && (
-                  <CalculationProvenancePanel provenance={result.calculation_provenance} stored={run.save.kind === "saved"} />
+                  <CalculationProvenancePanel provenance={result.calculation_provenance} source={source} stored={run.save.kind === "saved"} />
                 )}
                 {recommendations.length > 0 && (
                   <div className="ev-recs">
@@ -518,11 +537,13 @@ export function EvaluatePage() {
               transition={{duration:.4,ease:[.16,1,.3,1]}}>
               <div className="card-head">
                 <h3 id="ev-shap-title">SHAP · Feature contributions</h3>
-                <span className="eyebrow">RandomForest</span>
+                {identity && <span className="eyebrow">RandomForest</span>}
               </div>
               <div className="card-body">
-                {isFormulaEstimate ? (
+                {formula ? (
                   <p className="muted">SHAP is unavailable for formula-based probability.</p>
+                ) : !identity ? (
+                  <p className="muted">SHAP is unavailable because the probability source is unverified.</p>
                 ) : explainMut.isPending || explainMut.isIdle ? (
                   <p className="muted" role="status">Loading SHAP explanation…</p>
                 ) : explanationMatch === "model_mismatch" || explanationMatch === "prediction_mismatch" ? (
@@ -667,8 +688,9 @@ function provenanceValue(value: unknown) {
   return String(value);
 }
 
-function CalculationProvenancePanel({ provenance, stored = true }: {
+function CalculationProvenancePanel({ provenance, source = probabilitySource(provenance), stored = true }: {
   provenance: HistoryItem["calculation_provenance"];
+  source?: ProbabilitySource;
   stored?: boolean;
 }) {
   if (!provenance) return (
@@ -677,7 +699,7 @@ function CalculationProvenancePanel({ provenance, stored = true }: {
       <p>Not recorded for this legacy evaluation. Current models and reference data were not used to reconstruct it.</p>
     </section>
   );
-  const { formula, identity } = probabilitySource(provenance);
+  const { formula, identity } = source;
   const model = calculationModelText(identity, formula ? "not_applicable" : undefined);
   const inputs = recordedItems(provenance.inputs);
   const values = recordedItems(provenance.calculation_values);

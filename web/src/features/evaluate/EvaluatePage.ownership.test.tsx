@@ -26,7 +26,7 @@ import type { UserInfo } from "@/api/types";
 
 vi.setConfig({ testTimeout: 15_000 });
 
-const SCORED = { total_score: 61.5, environment_score: 55.5, social_score: 70.5, economic_score: 58.5,
+const SCORED = { model_identity: "seed:assessment", total_score: 61.5, environment_score: 55.5, social_score: 70.5, economic_score: 58.5,
   risk_level: "Medium", success_probability: 66.5, recommendations: [], region: "Europe" };
 const SAVED = (id: number) => ({ ...SCORED, saved: true, evaluation_id: id });
 
@@ -82,6 +82,36 @@ describe("analysis uses the submitted evaluation", () => {
   };
 
   beforeEach(() => vi.restoreAllMocks());
+
+  it("saves once without attributing an unrecorded probability to the current model", async () => {
+    const stub = serve(() => jsonResponse({ ...SAVED(42), model_identity: undefined }, 201));
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    expect(await screen.findByText(/Saved as evaluation #42/)).toBeVisible();
+    expect(screen.getByText("Success probability · unvalidated")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "What-If" }));
+    expect(screen.getByText(/tree vote is unavailable/i)).toBeVisible();
+    expect(callsOf(stub).filter(c => c.url === UNCERTAINTY_URL || c.url === "/api/v1/predict/explain")).toHaveLength(0);
+    expect(saves(stub)).toHaveLength(1);
+  });
+
+  it.each([
+    ["a disputed identity", "seed:other", "confirmed", "seed:verified"],
+    ["a snapshot formula", undefined, "not_applicable", null],
+  ] as const)("does not request model explanations for %s", async (_, model_identity, status, identity) => {
+    const stub = routeFetch([
+      ["POST", CALC_URL, () => jsonResponse({ ...SCORED, model_identity, calculation_provenance: { model: { status, identity } } })],
+    ], () => jsonResponse({}));
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Calculate" }));
+    expect(await screen.findByText("Medium risk")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "What-If" }));
+    expect(callsOf(stub).filter(c => c.url === UNCERTAINTY_URL || c.url === "/api/v1/predict/explain")).toHaveLength(0);
+    expect(screen.getByText(/SHAP is unavailable/)).toBeVisible();
+    expect(screen.getByText(/tree vote is unavailable/i)).toBeVisible();
+  });
 
   it("uses the last submitted values for Monte Carlo and the tree vote after a draft edit", async () => {
     const stub = serve(() => jsonResponse({}), [

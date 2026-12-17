@@ -61,9 +61,11 @@ def _named_items(items):
 def _probability_evidence(provenance):
     model = _mapping(provenance.get("model"))
     identity = model.get("identity")
-    if model.get("status") == "not_applicable" or identity == "formula:macro":
+    # Current formula snapshots use null, older ones used the explicit marker.
+    if model.get("status") == "not_applicable" and identity in (None, "formula:macro"):
         return True, None
-    if model.get("status") == "confirmed" and isinstance(identity, str) and identity.strip() and identity != "unknown":
+    if (model.get("status") == "confirmed" and isinstance(identity, str)
+            and identity.strip().lower() not in ("", "unknown", "formula:macro")):
         return False, identity
     return False, None
 
@@ -216,10 +218,10 @@ def _probability_source(evidence):
 def _probability_warning(original, variant):
     first_formula, first_model = original
     second_formula, second_model = variant
+    if (not first_formula and not first_model) or (not second_formula and not second_model):
+        return "A shared model identity could not be verified."
     if first_formula != second_formula:
         return "The probability sources differ between the records."
-    if not first_formula and (not first_model or not second_model):
-        return "A shared model identity could not be verified."
     if first_model != second_model:
         return "The probabilities came from different recorded models."
     return None

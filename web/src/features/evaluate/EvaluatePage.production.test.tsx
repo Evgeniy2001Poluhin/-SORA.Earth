@@ -324,6 +324,7 @@ describe("the success probability is labelled as an unvalidated estimate", () =>
   });
 
   const answer = {
+    model_identity: "seed:measured",
     total_score: 61.5,
     environment_score: 55.5,
     social_score: 70.5,
@@ -527,7 +528,7 @@ const SCORED = {
 async function printedReportWith(
   health: () => Response,
   afterFirstAnswer?: (queryClient: QueryClient) => Promise<void>,
-  scored: Partial<typeof SCORED> & { model_identity?: string } = SCORED,
+  scored: Partial<typeof SCORED> & { model_identity?: string; calculation_provenance?: unknown } = SCORED,
 ): Promise<string> {
   const mockWindow = {
     document: { write: vi.fn(), close: vi.fn() },
@@ -560,6 +561,7 @@ describe("the formula-based probability", () => {
     );
 
     expect(screen.getByText("Formula-based success probability · unvalidated")).toBeVisible();
+    expect(document.querySelector(".ev-hero")).not.toHaveTextContent(/experimental ML estimate/i);
     expect(screen.queryByText(SUCCESS_PROBABILITY_LABEL)).not.toBeInTheDocument();
     expect(html).toContain("66.5% success probability (unvalidated formula estimate)");
     expect(html).not.toContain("experimental ML estimate");
@@ -614,12 +616,70 @@ describe("a print preview when some assessment fields are unavailable", () => {
   });
 });
 
+describe("probability origin on screen and paper", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ["no identity", {}],
+    ["unknown identity", { model_identity: "unknown" }],
+    ["case conflict", { model_identity: "seed:Case", calculation_provenance: {
+      model: { status: "confirmed", identity: "seed:case" },
+    } }],
+    ["reserved marker", { model_identity: " UNKNOWN " }],
+    ["different model", { model_identity: "active:one", calculation_provenance: {
+      model: { status: "confirmed", identity: "seed:other" },
+    } }],
+    ["unknown snapshot", { model_identity: "active:one", calculation_provenance: {
+      model: { status: "unknown", identity: null },
+    } }],
+    ["disputed formula", { model_identity: "formula:macro", calculation_provenance: {
+      model: { status: "confirmed", identity: "seed:other" },
+    } }],
+    ["disputed ML", { model_identity: "active:one", calculation_provenance: {
+      model: { status: "not_applicable", identity: null },
+    } }],
+  ] as const)("keeps %s unverified in every view", async (_, source) => {
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, { ...SCORED, ...source });
+    expect(screen.getByText("Success probability · unvalidated")).toBeVisible();
+    expect(screen.getByText(/The probability source could not be verified/)).toBeVisible();
+    expect(document.querySelector(".ev-hero")).not.toHaveTextContent(/experimental ML estimate/i);
+    expect(screen.getByLabelText("Calculation model")).toHaveTextContent("Not recorded for this calculation");
+    expect(screen.getByLabelText("Calculation model")).not.toHaveTextContent("Recorded for this calculation.");
+    const panel = screen.queryByRole("region", { name: "Calculation provenance" });
+    if ("calculation_provenance" in source) expect(panel).toHaveTextContent("Not recorded for this calculation");
+    expect(html).toContain("66.5% success probability (unvalidated estimate, source unverified)");
+    expect(html).not.toMatch(/experimental ML estimate|formula-based estimate|seed:other|active:one|Recorded for this calculation\./);
+    expect(html).toContain("Not recorded for this calculation");
+  });
+
+  it("preserves the case and spacing of a recorded historical ID", async () => {
+    const identity = "registered:Solar_A ";
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, {
+      ...SCORED, model_identity: identity, calculation_provenance: { model: { status: "confirmed", identity } },
+    });
+    expect(html).toContain(`Model used for probability: ${identity}.`);
+  });
+
+  it.each([
+    ["seed:snapshot", "confirmed", "ML success probability · unvalidated", "Bundled seed model: seed:snapshot"],
+    [null, "not_applicable", "Formula-based success probability · unvalidated", "Not used (formula-based probability)"],
+  ] as const)("uses the recorded %s source when only the snapshot is present", async (identity, status, label, model) => {
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, {
+      ...SCORED, calculation_provenance: { model: { identity, status } },
+    });
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByLabelText("Calculation model")).toHaveTextContent(model);
+    expect(html).toContain(model);
+    expect(html).not.toContain("source unverified");
+  });
+});
+
 describe("a report with no captured model identity", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("names the loaded models, and not MLP, when the network is not loaded", async () => {
+  it("does not copy the registry into a calculation with no identity", async () => {
     const html = await printedReportWith(() => jsonResponse(HEALTHY));
 
     expect(html).toContain("Model used for probability: Not recorded for this calculation");
@@ -788,7 +848,7 @@ describe("the Evaluate hero says what the score is", () => {
   });
 
   it("does not call the printed report footer an ML scoring engine", async () => {
-    const html = await printedReportWith(() => jsonResponse(HEALTHY));
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, { ...SCORED, model_identity: "active:measured" });
 
     expect(html).toContain(`· ${UNIT_TEXT} ·`);
     expect(html).not.toContain("ML Scoring Engine");

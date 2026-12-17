@@ -43,6 +43,43 @@ def _example_record(value):
     )
 
 
+@pytest.mark.parametrize("status, identity, source", [
+    ("not_applicable", "seed:wrong", "unknown"),
+    ("confirmed", "formula:macro", "unknown"),
+    ("unknown", "formula:macro", "unknown"),
+    ("confirmed", " unknown ", "unknown"),
+    ("confirmed", "UNKNOWN", "unknown"),
+    ("not_applicable", None, "formula"),
+    ("not_applicable", "formula:macro", "formula"),
+    ("confirmed", "seed:verified", "model"),
+])
+def test_snapshot_model_identity_requires_consistent_status_in_both_pdfs(status, identity, source):
+    original, variant = _example_record(0), _example_record(60)
+    original.calculation_provenance = {"schema_version": 1, "model": {"status": status, "identity": identity}}
+    variant.calculation_provenance = {"schema_version": 1, "model": {"status": "not_applicable", "identity": None}}
+    variant.id, variant.name = 2, "Variant"
+    single = " ".join(PdfReader(BytesIO(render_saved_evaluation(original))).pages[0].extract_text().split())
+    comparison = " ".join(PdfReader(BytesIO(render_saved_comparison(original, variant))).pages[0].extract_text().split())
+    assert "unvalidated" in single and "unvalidated" in comparison
+    if source == "unknown":
+        assert "Not recorded for this calculation" in single
+        assert "Formula-based success probability" not in single
+        assert "Model identity unavailable" in comparison
+        assert "A shared model identity could not be verified." in comparison
+        assert "The probability sources differ" not in comparison
+        assert "formula:macro" not in single + comparison
+        assert "seed:wrong" not in single + comparison
+    elif source == "formula":
+        assert "Not used (formula-based probability)" in single
+        assert comparison.count("Formula-based estimate") == 2
+        assert "The probability sources differ" not in comparison
+        assert "A shared model identity" not in comparison
+    else:
+        assert "Bundled seed model: seed:verified" in single
+        assert "seed:verified" in comparison
+        assert "The probability sources differ" in comparison
+
+
 @pytest.mark.parametrize("comparison", [False, True])
 @pytest.mark.parametrize("value, expected", [
     (-0.01, "Invalid probability"), (100.01, "Invalid probability"),

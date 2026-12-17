@@ -11,7 +11,7 @@ import { useAuth } from "@/store/auth";
 import { calculationModelText, probabilitySource } from "../evaluate/calculationModel";
 import {
   FORMULA_PROBABILITY_LABEL, FORMULA_PROBABILITY_NOTE, SUCCESS_PROBABILITY_LABEL,
-  SUCCESS_PROBABILITY_NOTE, UNRECORDED_PROBABILITY_LABEL, recordedProbability,
+  SUCCESS_PROBABILITY_NOTE, UNRECORDED_PROBABILITY_LABEL, UNRECORDED_PROBABILITY_NOTE, recordedProbability,
 } from "../evaluate/successProbabilityNote";
 import "./compare.css";
 
@@ -28,7 +28,7 @@ function RecordCard({ label, row }: { label: string; row: HistoryItem }) {
       <dl>
         <div><dt>Saved</dt><dd>{formatSavedAt(row)}</dd></div>
         <div><dt>Methodology</dt><dd>{row.calculation_provenance?.methodology?.id ?? NOT_RECORDED}</dd></div>
-        <div><dt title={formula ? FORMULA_PROBABILITY_NOTE : SUCCESS_PROBABILITY_NOTE}>
+        <div><dt title={formula ? FORMULA_PROBABILITY_NOTE : identity ? SUCCESS_PROBABILITY_NOTE : UNRECORDED_PROBABILITY_NOTE}>
           {formula ? FORMULA_PROBABILITY_LABEL : identity ? SUCCESS_PROBABILITY_LABEL : UNRECORDED_PROBABILITY_LABEL}
         </dt><dd>{recordedProbability(row.success_probability, 2, NOT_RECORDED)}</dd></div>
         <div><dt>Model used</dt><dd>{calculationModelText(identity, formula ? "not_applicable" : undefined)}</dd></div>
@@ -162,10 +162,10 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   const total = evidence.scores[0];
   const baseProbability = probabilitySource(original.calculation_provenance);
   const variantProbability = probabilitySource(variant.calculation_provenance);
-  const probabilityNote = baseProbability.formula !== variantProbability.formula
-    ? "The probability sources differ between the records."
-    : !baseProbability.formula && (!baseProbability.identity || !variantProbability.identity)
-      ? "A shared model identity could not be verified."
+  const probabilityNote = [baseProbability, variantProbability].some(source => !source.formula && !source.identity)
+    ? "A shared model identity could not be verified."
+    : baseProbability.formula !== variantProbability.formula
+      ? "The probability sources differ between the records."
       : baseProbability.identity !== variantProbability.identity
         ? "The probabilities came from different recorded models."
         : null;

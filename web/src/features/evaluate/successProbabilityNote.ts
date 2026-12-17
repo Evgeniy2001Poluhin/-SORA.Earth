@@ -20,6 +20,8 @@ export const FORMULA_PROBABILITY_LABEL = "Formula-based success probability · u
 export const FORMULA_PROBABILITY_NOTE =
   "An unvalidated estimate computed from the formula inputs. Treat it as indicative.";
 export const UNRECORDED_PROBABILITY_LABEL = "Success probability · unvalidated";
+export const UNRECORDED_PROBABILITY_NOTE =
+  "The probability source could not be verified. Treat this estimate as unvalidated.";
 
 export const SUCCESS_PROBABILITY_LABEL = "ML success probability · unvalidated";
 

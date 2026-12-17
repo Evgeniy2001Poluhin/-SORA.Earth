@@ -1,25 +1,43 @@
 import type { CalculationProvenance } from "@/api/endpoints/history";
 
-export function isFormulaProbability(identity?: unknown, status?: string): boolean {
-  return status === "not_applicable" || identity === "formula:macro";
-}
-
 export function isRecordedModelIdentity(identity: unknown): identity is string {
-  return typeof identity === "string" && identity.trim() !== "" && identity !== "unknown";
+  // Normalize only for rejecting reserved markers. Preserve the recorded ID for exact comparisons.
+  return typeof identity === "string" && !["", "unknown", "formula:macro"].includes(identity.trim().toLowerCase());
 }
 
-export function probabilitySource(provenance?: CalculationProvenance | null) {
-  const model = provenance?.model;
-  const formula = isFormulaProbability(model?.identity, model?.status);
-  const identity = model?.status === "confirmed" && !formula && isRecordedModelIdentity(model.identity)
-    ? model.identity : undefined;
-  return { formula, identity };
+export interface ProbabilitySource {
+  formula: boolean;
+  identity?: string;
+}
+
+const UNVERIFIED: ProbabilitySource = { formula: false };
+
+// A response can contain the direct calculation identity, a captured snapshot,
+// or both. Where both exist, neither may override a conflicting source.
+export function probabilitySource(
+  provenance?: CalculationProvenance | null,
+  returnedIdentity?: unknown,
+): ProbabilitySource {
+  if (provenance == null) {
+    if (returnedIdentity === "formula:macro") return { formula: true };
+    return isRecordedModelIdentity(returnedIdentity)
+      ? { formula: false, identity: returnedIdentity } : UNVERIFIED;
+  }
+  const model = provenance.model;
+  if (model?.status === "not_applicable" && (model.identity == null || model.identity === "formula:macro")) {
+    return returnedIdentity == null || returnedIdentity === "formula:macro" ? { formula: true } : UNVERIFIED;
+  }
+  if (model?.status === "confirmed" && isRecordedModelIdentity(model.identity)
+      && (returnedIdentity == null || returnedIdentity === model.identity)) {
+    return { formula: false, identity: model.identity };
+  }
+  return UNVERIFIED;
 }
 
 /** A calculation-bound identity, never inferred from live registry/health. */
 export function calculationModelText(identity?: unknown, status?: string): string {
-  if (isFormulaProbability(identity, status)) return "Not used (formula-based probability)";
-  if (status === "unknown" || !isRecordedModelIdentity(identity)) return "Not recorded for this calculation";
+  if (status === "not_applicable" && identity == null) return "Not used (formula-based probability)";
+  if (!isRecordedModelIdentity(identity)) return "Not recorded for this calculation";
   if (identity.startsWith("seed:")) return "Bundled seed model: " + identity;
   if (identity.startsWith("active:")) return "Activated model: " + identity;
   return identity;

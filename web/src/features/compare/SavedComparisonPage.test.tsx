@@ -184,6 +184,24 @@ describe("saved comparison", () => {
     else expect(screen.queryByText(/different recorded models|shared model identity|probability sources differ/i)).toBeNull();
   });
 
+  it.each([
+    { status: "not_applicable", identity: null },
+    { status: "confirmed", identity: "seed:verified" },
+  ])("does not claim sources differ when one recorded source is unreliable ($status)", async model => {
+    serve({
+      original: { ...ORIGINAL, calculation_provenance: { ...PROVENANCE, model } },
+      variant: { ...VARIANT, calculation_provenance: {
+        ...PROVENANCE, variant_of: { evaluation_id: ORIGINAL.id },
+        model: { status: "not_applicable", identity: "seed:wrong" },
+      } },
+    });
+    openComparison();
+    await screen.findByRole("table", { name: "ESG scores" });
+    expect(screen.getByText("A shared model identity could not be verified.")).toBeInTheDocument();
+    expect(screen.getByText("Success probability · unvalidated")).toHaveAttribute("title", expect.stringContaining("source could not be verified"));
+    expect(screen.queryByText("The probability sources differ between the records.")).not.toBeInTheDocument();
+  });
+
   it("accepts a delta rounded independently from the two displayed scores", async () => {
     serve({
       original: { ...ORIGINAL, total_score: 59.234 },

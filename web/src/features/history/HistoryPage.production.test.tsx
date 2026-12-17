@@ -163,6 +163,13 @@ describe("HistoryPage with real rows", () => {
 });
 
 describe("the success probability column", () => {
+  it("does not describe every row as a model prediction", async () => {
+    stubJson({ items: [row(3, 60)], total: 1, limit: 20, offset: 0 });
+    renderPage();
+    expect(await screen.findByText("65%")).toBeVisible();
+    expect(screen.getByText("Prob · unvalidated")).toHaveAttribute("title", expect.stringContaining("saved evaluation"));
+  });
+
   it("shows the percentage the API returns, not a hundred times it", async () => {
     // 27.5 is what /evaluate and /history return for a project the model rates
     // at 27.5 %. The page multiplied it by 100 and printed "2750%".

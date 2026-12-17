@@ -34,6 +34,11 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   expect(body.saved).toBe(true);
   const evalId: number = body.evaluation_id;
   expect(Number.isSafeInteger(evalId) && evalId > 0).toBe(true);
+  const model = body.calculation_provenance.model;
+  expect(model.status).toBe('confirmed');
+  expect(model.identity).toMatch(/^(seed|active):.+$/);
+  expect(body.model_identity).toBe(model.identity);
+  await expect(page.getByLabel('Calculation model', { exact: true })).toContainText(model.identity);
   await expect(page.locator('.ev-save-ok')).toContainText(`Saved as evaluation #${evalId}.`);
 
   await expect(page.getByRole('link', { name: 'Open saved evaluation', exact: true }))
@@ -59,6 +64,8 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
       expect(printed).toContain(body.total_score.toFixed(1));
       expect(printed).toContain(body.calculation_provenance.methodology.id);
       expect(printed).toContain(body.calculation_provenance.location.benchmark_country);
+      expect(printed).toContain(model.identity);
+      expect(printed).toContain('administrative proxy');
     } finally {
       await preview.close();
     }
@@ -101,4 +108,23 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   await expect(evidence).toContainText(provenance.methodology.id);
   await expect(evidence).toContainText(String(provenance.inputs.find((i: any) => i.name === 'budget').value));
   await expect(evidence).toContainText(provenance.location.benchmark_country);
+  expect(provenance.model).toEqual(model);
+  await expect(evidence).toContainText(model.identity);
+
+  await test.step('the saved PDF names the same model after a fresh login', async () => {
+    const ready = page.waitForEvent('download');
+    await card.getByRole('button', { name: 'Download saved PDF', exact: true }).click();
+    const download = await ready;
+    expect(await download.failure()).toBeNull();
+    expect(download.suggestedFilename()).toBe(`SORA_Evaluation_${evalId}.pdf`);
+    const stream = await download.createReadStream();
+    expect(stream).not.toBeNull();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+    const text = pdfText(Buffer.concat(chunks));
+    expect(text).toContain(`Evaluation ID: ${evalId}`);
+    expect(text).toContain(model.identity);
+    expect(text).toContain('unvalidated');
+    expect(saveRequests).toHaveLength(1);
+  });
 });
