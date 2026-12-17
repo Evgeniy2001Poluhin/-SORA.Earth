@@ -249,6 +249,36 @@ def test_comparison_retains_recorded_fallback_for_the_same_project_country(clien
     assert co2["original"] in text and co2["variant"] in text
 
 
+@pytest.mark.parametrize("missing", ["original", "variant"])
+@pytest.mark.parametrize("country", [None, "  ", 42])
+def test_one_missing_benchmark_is_not_inferred_from_the_project_country(missing, country):
+    a, b = _assessment(), _assessment()
+    for side, row in (("original", a), ("variant", b)):
+        row.calculation_provenance["location"] = {
+            "country": "France", "benchmark_country": country if side == missing else "Germany",
+        }
+    evidence = comparison_evidence(a, b)
+    point = f"Benchmark country not recorded for the {missing}."
+    assert point in evidence.review_points
+    assert not evidence.reference_changes and not evidence.changes
+    pages = PdfReader(BytesIO(render_saved_comparison(a, b))).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert point in text and "Reference changes" not in text
+    assert "France" not in text and "Global Average" not in text
+
+
+def test_a_legacy_snapshot_without_geography_does_not_imply_a_benchmark_change():
+    a, b = _assessment(), _assessment()
+    a.calculation_provenance = None
+    b.calculation_provenance["location"] = {"country": "Germany", "benchmark_country": "Global Average"}
+    evidence = comparison_evidence(a, b)
+    assert not evidence.reference_changes
+    assert "Benchmark country not recorded for the original." in evidence.review_points
+    assert "Variant uses the Global Average benchmark." in evidence.review_points
+    assert all(score.change is None for score in evidence.scores)
+
+
 def test_identical_global_benchmarks_remain_visible_without_inventing_a_change():
     a, b = _assessment(), _assessment()
     for row in (a, b):
@@ -259,7 +289,10 @@ def test_identical_global_benchmarks_remain_visible_without_inventing_a_change()
     b.calculation_provenance["location"] = {"country": "Example"}
     evidence = comparison_evidence(a, b)
     assert not evidence.reference_changes
-    assert evidence.review_points == ["Original uses the Global Average benchmark."]
+    assert evidence.review_points == [
+        "Original uses the Global Average benchmark.",
+        "Benchmark country not recorded for the variant.",
+    ]
 
 
 def test_different_reference_units_stay_with_their_own_values():

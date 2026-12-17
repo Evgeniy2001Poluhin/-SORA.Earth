@@ -162,6 +162,10 @@ def _reference_evidence(original, variant):
         points.append("Original uses the Global Average benchmark.")
     elif second == "Global Average":
         points.append("Variant uses the Global Average benchmark.")
+    if bool(first) != bool(second):
+        # The submitted country cannot establish the benchmark used in an older run.
+        missing_side = "variant" if first else "original"
+        points.append(f"Benchmark country not recorded for the {missing_side}.")
 
     left, right = (_recorded_items(row, "calculation_values") for row in (original, variant))
     for label, items in (("Original", left), ("Variant", right)):
