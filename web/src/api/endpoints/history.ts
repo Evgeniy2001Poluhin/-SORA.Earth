@@ -75,6 +75,7 @@ export type SavedComparison = {
     method_status: "matching" | "different" | "unavailable";
     scores: Array<ComparisonInput & { change: string | null }>;
     changes: ComparisonInput[];
+    reference_changes?: ComparisonInput[];
     review_points: string[];
   };
 };

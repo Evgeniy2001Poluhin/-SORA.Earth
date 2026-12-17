@@ -99,11 +99,22 @@ def _reference_values(items):
             and item.get("source") not in ("request", "SORA.Earth methodology", _DEFAULT)}
 
 
-def _reference_signature(item):
-    return tuple(item.get(key) for key in ("value", "unit", "source", "series", "period", "retrieved_at"))
+_REFERENCE_FIELDS = (
+    ("series", "Series"), ("period", "Period"), ("source", "Source"),
+    ("value", "Value"), ("unit", "Unit"), ("retrieved_at", "Retrieved"),
+)
 
 
-def _review_points(original, variant):
+def _reference_text(value):
+    # A recorded zero is valid. Normalize year strings and numeric years alike.
+    if _number(value):
+        return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return "Not recorded"
+
+
+def _reference_evidence(original, variant):
     points = []
     left, right = (_recorded_items(row, "calculation_values") for row in (original, variant))
     for label, items in (("Original", left), ("Variant", right)):
@@ -127,10 +138,24 @@ def _review_points(original, variant):
             points.append(f"{label}: check missing values or sources for " + ", ".join(missing) + ".")
 
     a, b = _reference_values(left), _reference_values(right)
-    different = [_input_label(name) for name in a if name in b and _reference_signature(a[name]) != _reference_signature(b[name])]
+    changes = []
+    different = []
+    # Only compare the same reference on both sides. A legacy record without
+    # a snapshot cannot establish a change relative to today's catalogue.
+    for name in a:
+        if name not in b:
+            continue
+        label = _input_label(name)
+        for key, field in _REFERENCE_FIELDS:
+            before, after = _reference_text(a[name].get(key)), _reference_text(b[name].get(key))
+            if before != after:
+                changes.append(ComparisonInput(label=f"{label} · {field}", original=before, variant=after))
+                if label not in different:
+                    different.append(label)
     if different:
+        # Keep the summary for older clients that only display review points.
         points.append("Check differing reference values or sources for " + ", ".join(different) + ".")
-    return points
+    return changes, points
 
 
 def comparison_evidence(original, variant) -> ComparisonEvidence:
@@ -148,7 +173,8 @@ def comparison_evidence(original, variant) -> ComparisonEvidence:
         scores.append(ComparisonScore(label=label, original=f"{a:.2f}" if _number(a) else "Not recorded",
                                       variant=f"{b:.2f}" if _number(b) else "Not recorded",
                                       change=_difference(a, b, same_method)))
+    reference_changes, review_points = _reference_evidence(original, variant)
     return ComparisonEvidence(
         method_status="matching" if same_method else "unavailable" if not (a_method and b_method) else "different",
-        scores=scores, changes=changes, review_points=_review_points(original, variant),
+        scores=scores, changes=changes, reference_changes=reference_changes, review_points=review_points,
     )

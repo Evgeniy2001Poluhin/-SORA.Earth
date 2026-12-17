@@ -40,12 +40,29 @@ including the historical original id; it does not recalculate either record.
 The ordinary unlinked reuse-inputs action remains available.
 
 From History, open the saved variant and choose **Compare with original**.
-The comparison reads the saved variant, then follows its current original link
-through the same authorized detail API. The page shows changed recorded inputs,
-the stored component scores, and the origins of the stored probabilities.
-Score changes are shown when both records carry the same methodology and weights.
-The page issues no evaluation or save requests. A missing original link or a
-failed read leaves the pair unavailable.
+The page requests `GET /api/v1/history/{id}/comparison`. The server follows
+the variant's current original link and checks access to each record before
+returning either. The PDF endpoint adds `.pdf` to that path and checks both
+records again. A missing original link or a failed read leaves the pair unavailable.
+Opening the comparison never recalculates or saves an evaluation. **Save conclusion**
+writes a separate note on the variant.
+
+The page shows changed project inputs, stored component scores and the origins
+of both probabilities. Score changes require matching methodology and weights.
+
+### Reference changes
+
+Choose **Review reference changes** in the decision summary to compare recorded
+benchmarks separately from project inputs. For an indicator captured on both
+sides, `evidence.reference_changes` lists the fields that differ between the
+two saved snapshots. These can include series identifier, period, source,
+value, unit and retrieval date. A series or period can change even when both
+numbers and scores are equal. A difference alone cannot explain a score change.
+
+A missing field is marked **Not recorded**. A missing snapshot does not support a
+comparison against today's catalogue. If there are no recorded differences, the
+table is hidden. The one-page PDF shows whole rows and directs readers to the
+saved comparison if more rows remain. It reserves space for the saved conclusion.
 
 ## Schema and deletion
 
@@ -82,3 +99,8 @@ Final measured results belong to the validation artifact, not an assumption
 that every developer machine has a PostgreSQL server or all model artifacts.
 No production deployment, real-user pilot, model training or scientific claim
 is part of these local checks.
+
+`tests/test_saved_reference_differences.py` changes the reference catalogue between
+saves and before reading, and checks PDF layout with long codes. Browser scenario
+`e2e/ownership/tests/08-reference-changes.spec.ts` compares the original and variant
+values with both viewport sizes and the actual downloaded brief.

@@ -110,6 +110,9 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
         {evidence.review_points.length
           ? <ul>{evidence.review_points.map(point => <li key={point}>{point}</li>)}</ul>
           : <p>Verify the recorded reference values and their dates for this project.</p>}
+        {!!evidence.reference_changes?.length && <p><a href="#saved-reference-changes">
+          Review reference changes
+        </a></p>}
         {canEdit ? <form className="cmp-conclusion" onSubmit={(event) => {
           event.preventDefault();
           if (dirty && !save.isPending && !pending && !conflict) save.mutate(cleanDraft);
@@ -162,6 +165,16 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
           ))}</tbody>
         </table> : <p className="cmp-notice">No differences in the recorded inputs.</p>}
       </section>
+      {evidence.reference_changes?.length ? <section className="card cmp-col cmp-saved-table" id="saved-reference-changes" aria-labelledby="saved-comparison-reference-changes">
+        <h2 id="saved-comparison-reference-changes">Reference changes</h2>
+        <table aria-labelledby="saved-comparison-reference-changes">
+          <thead><tr><th scope="col">Indicator</th><th scope="col">Original</th><th scope="col">Variant</th></tr></thead>
+          <tbody>{evidence.reference_changes.map(row => (
+            <tr key={row.label}><th scope="row">{row.label}</th><td>{row.original}</td><td>{row.variant}</td></tr>
+          ))}</tbody>
+        </table>
+        <p className="cmp-notice">These differences alone do not establish why a score changed.</p>
+      </section> : null}
     </>
   );
 }

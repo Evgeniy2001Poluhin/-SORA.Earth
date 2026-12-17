@@ -116,6 +116,35 @@ describe("saved comparison", () => {
     expect(screen.getByText("The probability sources differ between the records.")).toBeInTheDocument();
   });
 
+  it("shows server reference series and period changes without changed inputs", async () => {
+    const fetches = serve({ evidence: { ...EVIDENCE, changes: [], reference_changes: [
+      { label: "CO₂ per capita · Series", original: "A.CODE", variant: "B.CODE" },
+      { label: "CO₂ per capita · Period", original: "2020", variant: "2021" },
+    ] } });
+    openComparison();
+    const table = await screen.findByRole("table", { name: "Reference changes" });
+    const headers = within(table).getAllByRole("columnheader");
+    expect(headers.map(cell => cell.textContent)).toEqual(["Indicator", "Original", "Variant"]);
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map(row => within(row).getByRole("rowheader").textContent)).toEqual([
+      "CO₂ per capita · Series", "CO₂ per capita · Period",
+    ]);
+    expect(rows.map(row => within(row).getAllByRole("cell").map(cell => cell.textContent))).toEqual([
+      ["A.CODE", "B.CODE"], ["2020", "2021"],
+    ]);
+    expect(screen.getByRole("region", { name: "Changed inputs" })).toHaveTextContent("No differences in the recorded inputs.");
+    expect(screen.getByText("These differences alone do not establish why a score changed.")).toBeVisible();
+    expect(callsOf(fetches)).toHaveLength(1);
+  });
+
+  it.each([{ reference_changes: undefined }, { reference_changes: [] }])(
+    "hides absent or empty reference changes (%j)", async ({ reference_changes }) => {
+      serve({ evidence: { ...EVIDENCE, reference_changes } });
+      openComparison();
+      await screen.findByRole("table", { name: "ESG scores" });
+      expect(screen.queryByRole("table", { name: "Reference changes" })).not.toBeInTheDocument();
+    });
+
   it("keeps a legacy missing value distinct from a recorded zero", async () => {
     serve({
       original: { ...ORIGINAL, calculation_provenance: null, total_score: null, co2_reduction: null },

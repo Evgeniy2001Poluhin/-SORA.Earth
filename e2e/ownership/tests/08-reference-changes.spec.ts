@@ -1,0 +1,49 @@
+import {
+  test, expect, API, apiHeaders, getAdminToken, createSpecialist, uniqueName,
+  SPECIALIST_PASSWORD, signInUI, sessionToken, pdfText,
+} from './helpers';
+
+test('country references match both saved snapshots on desktop, mobile and in the PDF', async ({page, baseURL}) => {
+  const owner = uniqueName('ref');
+  await createSpecialist(baseURL!, await getAdminToken(baseURL!), owner);
+  await signInUI(page, owner, SPECIALIST_PASSWORD, '/history');
+  const token = (await sessionToken(page))!;
+
+  const save = async (region: string, original?: number) => {
+    const response = await page.request.post(API + '/evaluate?save=true' + (original ? '&variant_of=' + original : ''), {
+      headers: apiHeaders(token, true),
+      data: {name: 'Benchmark check', region, budget: 250000, co2_reduction: 210,
+        social_impact: 8, duration_months: 24, category: 'Solar Energy'},
+    });
+    expect(response.status()).toBe(201);
+    const saved = await response.json();
+    const item = saved.calculation_provenance.calculation_values.find(
+      (entry: {name: string}) => entry.name === 'co2_per_capita',
+    );
+    expect(typeof item?.value).toBe('number');
+    return {id: saved.evaluation_id, co2: String(item.value)};
+  };
+  const original = await save('Germany');
+  const variant = await save('France', original.id);
+  expect(variant.co2).not.toBe(original.co2);
+  await page.goto('/compare/saved/' + variant.id);
+  const link = page.getByRole('link', {name: 'Review reference changes'});
+  const table = page.getByRole('table', {name: 'Reference changes'});
+  const row = table.getByRole('row', {name: /CO₂ per capita · Value/});
+  for (const viewport of [{width: 1280, height: 900}, {width: 390, height: 844}]) {
+    await page.setViewportSize(viewport);
+    await link.click();
+    await expect(row).toBeInViewport();
+    await expect(row.getByRole('cell')).toHaveText([original.co2, variant.co2]);
+    expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', {name: 'Download comparison PDF', exact: true}).click();
+  const stream = await (await downloaded).createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+  const text = pdfText(Buffer.concat(chunks)).replace(/\s+/gu, ' ');
+  expect(text).toContain(['CO₂ per capita · Value', original.co2, variant.co2].join(' '));
+  expect(text).toContain('These differences alone do not establish why a score changed.');
+});

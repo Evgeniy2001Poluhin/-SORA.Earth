@@ -68,7 +68,16 @@ export async function apiLogin(baseURL: string, username: string, password: stri
   return (await expectJson<{ access_token: string }>(res, `login ${username}`, 200)).access_token;
 }
 
-export const getAdminToken = (baseURL: string) => apiLogin(baseURL, ADMIN.username, ADMIN.password);
+// One setup login per Playwright worker and target. Repeated setup used to
+// exhaust the per-account budget, even with separate client addresses.
+// This token stays in the test process. Browser sign-ins are independent.
+let setupAdmin: {baseURL: string; token: Promise<string>} | undefined;
+export function getAdminToken(baseURL: string): Promise<string> {
+  if (setupAdmin?.baseURL !== baseURL) {
+    setupAdmin = {baseURL, token: apiLogin(baseURL, ADMIN.username, ADMIN.password)};
+  }
+  return setupAdmin.token;
+}
 
 /** Create a specialist through the admin API. The name is fresh, so only 201 is accepted. */
 export async function createSpecialist(baseURL: string, adminToken: string, username: string): Promise<string> {

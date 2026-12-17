@@ -4,7 +4,7 @@ Browser-based end-to-end tests for SORA.Earth accounts and project ownership.
 
 ## What it tests
 
-Seven workflows (nine browser tests, including the saved PDF access check and desktop/mobile variant journeys) cover account and project isolation:
+Ten browser tests cover eight workflows for account isolation and saved evaluations.
 
 1. **Anonymous**: Calculate works, save requires auth
 2. **Specialist A**: Saves once on double-click, persists across sessions
@@ -13,6 +13,7 @@ Seven workflows (nine browser tests, including the saved PDF access check and de
 5. **Revocation**: Blocking A invalidates their session immediately
 6. **Error handling**: 503 shows error, keeps session, no auto-retry
 7. **Linked variants**: a new owned record keeps its original unchanged; UTC history filters include the saved day and reset from an empty future day; desktop/mobile download buttons produce the actual variant PDF with its stored score/provenance, without recalculation or another save; foreign and anonymous access is refused
+8. **Reference changes** compare both countries' recorded benchmarks with the desktop and mobile table and the downloaded comparison PDF.
 
 ## Running locally
 
@@ -35,7 +36,10 @@ removes everything it started. `E2E_VENV` names the Python venv (it needs
 
 Each person in a scenario sends its own `X-Real-IP`: the per-address rate
 limit counts SPA assets too, and one loopback address is refused with 429
-part-way through the suite.
+part-way through the suite. The setup helper signs in as the development
+administrator once per worker on each target to stay within the account
+limit. The helper keeps its token in memory. All browser logins still run
+independently, including the administrator's audited read.
 
 ## Running in CI
 
@@ -56,7 +60,8 @@ e2e/ownership/
 │   ├── 04-context-switch.spec.ts
 │   ├── 05-revocation.spec.ts
 │   ├── 06-error-handling.spec.ts
-│   └── 07-variants.spec.ts
+│   ├── 07-variants.spec.ts
+│   └── 08-reference-changes.spec.ts
 ├── pdf_text.py                 # pypdf text extraction for the PDF test
 ├── generate-report.ts          # node --experimental-strip-types generate-report.ts
 ├── playwright.config.ts
@@ -78,7 +83,7 @@ After tests run, `generate-report.ts` produces `e2e-ownership-report.json`:
     {"name": "anonymous: ...", "status": "passed", "duration_ms": 1234},
     ...
   ],
-  "summary": {"total": 9, "passed": 9, "failed": 0, "skipped": 0}
+  "summary": {"total": 10, "passed": 10, "failed": 0, "skipped": 0}
 }
 ```
 

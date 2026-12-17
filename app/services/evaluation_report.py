@@ -187,6 +187,40 @@ def _brief_section(pdf, title):
     pdf.ln(7)
 
 
+def _brief_references(pdf, changes, note):
+    """Fit captured differences without displacing the conclusion or footer."""
+    pdf.set_font("DejaVu", "", 9)
+    note_height = 9 + pdf.multi_cell(0, 5, note, align="L", dry_run=True, output="HEIGHT") if note else 0
+    # Reserve bottom margin, footer, heading, column labels and two lines of guidance.
+    available = pdf.h - pdf.get_y() - note_height - 12 - 8 - 9 - 6 - 10
+    _brief_section(pdf, "Reference changes")
+    widths = (67, 61.5, 61.5)
+    _brief_row(pdf, ("Indicator", "Original", "Variant"), widths, header=True)
+    pdf.set_font("DejaVu", "", 9)
+    # A prefix with an ellipsis can make two series look identical. Wrap
+    # whole cells, and disclose any rows that would exceed the page budget.
+    clipped = False
+    for row in changes:
+        cells = (row.label, row.original, row.variant)
+        heights = [pdf.multi_cell(w, 5, cell, dry_run=True, output="HEIGHT", align="L")
+                   for w, cell in zip(widths, cells)]
+        height = max(heights) + 1
+        if height > available:
+            clipped = True
+            break
+        top = pdf.get_y()
+        for width, cell in zip(widths, cells):
+            pdf.multi_cell(width, 5, cell, align="L", new_x="RIGHT", new_y="TOP")
+        pdf.set_xy(pdf.l_margin, top + height)
+        pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
+        available -= height
+    pdf.cell(0, 5, "These differences alone do not establish why a score changed.")
+    pdf.ln(5)
+    if clipped:
+        pdf.cell(0, 5, "See saved comparison for all reference changes.")
+        pdf.ln(5)
+
+
 def render_saved_comparison(original, variant, note=None):
     """One-page brief built entirely from two authorized, immutable evaluations."""
     pdf = _new_pdf()
@@ -253,6 +287,9 @@ def render_saved_comparison(original, variant, note=None):
          _input_text((variant.success_probability, "%")) if _number(variant.success_probability) else "Not recorded"),
     ):
         _brief_row(pdf, (label, a, b), pair_widths)
+
+    if evidence.reference_changes:
+        _brief_references(pdf, evidence.reference_changes, note)
 
     if note:
         _brief_section(pdf, "Specialist conclusion")
