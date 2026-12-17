@@ -1,5 +1,6 @@
 """Saved reference changes are distinct from the project inputs and score deltas."""
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -258,3 +259,27 @@ def test_long_project_names_with_the_difference_in_the_middle():
     text = " ".join(page.extract_text().split())
     assert "А-117" in text and "Б-218" in text
     assert "…" in text
+
+
+def test_brief_marks_the_saved_time_of_each_record_and_preserves_a_legacy_clock():
+    a, b = _assessment(), _assessment()
+    a.id, b.id = 41, 52
+    a.saved_at_utc = datetime(2026, 12, 17, 1, 7, 33, 999999, tzinfo=timezone(timedelta(hours=3)))
+    a.created_at = datetime(1999, 1, 1)
+    b.saved_at_utc = None
+    b.created_at = datetime(2025, 3, 5, 7, 30, 1)
+    pages = PdfReader(BytesIO(render_saved_comparison(a, b))).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert text.index("Original #41") < text.index("Saved 2026-12-16 22:07:33 UTC") < text.index("Variant #52")
+    assert text.index("Variant #52") < text.index("Saved 2025-03-05 07:30:01 (timezone unknown)")
+    assert text.count(" UTC") == 1 and "1999" not in text
+
+
+def test_brief_never_assigns_utc_to_a_naive_time_or_invents_a_missing_date():
+    a, b = _assessment(), _assessment()
+    a.saved_at_utc = datetime(2026, 1, 1, 10, 0)
+    b.saved_at_utc = b.created_at = None
+    text = " ".join(PdfReader(BytesIO(render_saved_comparison(a, b))).pages[0].extract_text().split())
+    assert "Saved 2026-01-01 10:00:00 (timezone unknown)" in text and " UTC" not in text
+    assert "Save time not recorded" in text

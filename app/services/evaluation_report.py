@@ -1,4 +1,5 @@
 """PDF for a persisted evaluation. No scoring, external data or model calls."""
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fpdf import FPDF
@@ -180,16 +181,28 @@ def _brief_row(pdf, cells, widths, *, header=False):
     pdf.ln(6)
 
 
+def _brief_save_time(row):
+    saved = getattr(row, "saved_at_utc", None)
+    if isinstance(saved, datetime) and saved.utcoffset() is not None:
+        return saved.astimezone(timezone.utc).strftime("Saved %Y-%m-%d %H:%M:%S UTC")
+    legacy = saved if saved is not None else getattr(row, "created_at", None)
+    if isinstance(legacy, datetime):
+        return legacy.strftime("Saved %Y-%m-%d %H:%M:%S (timezone unknown)")
+    return "Save time not recorded"
+
+
 def _brief_project_names(pdf, original, variant):
     """Keep the saved ID beside its own title, with at most two lines per title."""
-    label_width = 43
+    times = [_brief_save_time(row) for row in (original, variant)]
+    pdf.set_font("DejaVu", "", 8)
+    label_width = max(50, max(map(pdf.get_string_width, times)) + 2 * pdf.c_margin + 1)
     width = pdf.epw - label_width
     names = [" ".join((row.name or "").split()) or "Unnamed evaluation" for row in (original, variant)]
     pdf.set_font("DejaVu", "", 9)
     # When names need more than two lines, retain the first difference
     # (often a phase number) and the site code at the end.
     difference = next((i for i, (a, b) in enumerate(zip(*names)) if a != b), None)
-    for name, role, row in zip(names, ("Original", "Variant"), (original, variant)):
+    for name, role, row, stamp in zip(names, ("Original", "Variant"), (original, variant), times):
         lines = pdf.multi_cell(width, 5, name, align="L", dry_run=True, output="LINES")
         if len(lines) > 2:
             start = len(lines[0])
@@ -203,9 +216,12 @@ def _brief_project_names(pdf, original, variant):
                 keep -= 1
             lines = [lines[0], last]
         top = pdf.get_y()
-        height = 5 * len(lines) + 1
+        height = 11
         pdf.set_font("DejaVu", "B", 9)
-        pdf.cell(label_width, height, f"{role} #{row.id}", fill=True)
+        pdf.cell(label_width, 5.5, f"{role} #{row.id}", fill=True, new_x="LEFT", new_y="NEXT")
+        pdf.set_font("DejaVu", "", 8)
+        pdf.cell(label_width, 5.5, stamp, fill=True)
+        pdf.set_xy(pdf.l_margin + label_width, top + (height - 5 * len(lines)) / 2)
         pdf.set_font("DejaVu", "", 9)
         pdf.multi_cell(width, 5, "\n".join(lines), align="L")
         pdf.set_xy(pdf.l_margin, top + height)

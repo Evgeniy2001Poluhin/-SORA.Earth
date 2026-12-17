@@ -48,6 +48,9 @@ Opening the comparison never recalculates or saves an evaluation. **Save conclus
 writes a separate note on the variant.
 
 In the downloaded brief, match each project name to the saved ID beside it.
+Check the save time below each ID. Confirmed times are displayed in UTC to
+the second. An older clock with no confirmed timezone is labelled **timezone
+unknown**. An absent time is never replaced with the export date.
 Long names wrap to two lines. An ellipsis indicates omitted text. Open the
 corresponding saved record to check the full name.
 

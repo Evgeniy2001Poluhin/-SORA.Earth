@@ -135,6 +135,10 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
    const briefText = pdfText(Buffer.concat(briefChunks));
    expect(briefText).toContain(before.body.name);
    expect(briefText).toContain(stored.body.name);
+   for (const record of [before.body, stored.body]) {
+    const savedUTC = new Date(record.saved_at_utc).toISOString().slice(0, 19).replace('T', ' ');
+    expect(briefText).toContain('Saved ' + savedUTC + ' UTC');
+   }
    expect(briefText).toContain('Specialist conclusion');
    expect(briefText).toContain(conclusion);
    expect(briefText).toContain(Number(before.body.budget).toLocaleString('en-US') + ' USD');
