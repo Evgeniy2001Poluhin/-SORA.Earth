@@ -96,12 +96,13 @@ It must be revised, not quietly followed, if any of these becomes true:
 - the retrain lifecycle contract in #199 is settled differently from phases 1–5;
 - a phase's exit criterion is found to be unreachable, as happened to M2.
 
-## Closed ESG pilot engineering track — verified 16 December 2026
+## ESG project assessment and closed pilot — 17 December 2026
 
-The owner is continuing the technical pilot while supervisor review and real
-specialist sessions are deferred. This track implements the specialist workspace
-and evidence-pack phases below. It does not declare the scientific phases done,
-start a new research/data collection run, or authorise model training/promotion.
+SORA.Earth supports decisions about real projects. Specialists need to trace
+inputs to their sources, understand assumptions, compare alternatives and
+reopen the decision with its original evidence. The closed pilot tests that
+workflow. Its training example is only for isolated rehearsal and usability
+checks. Independent outcome validation remains a separate scientific task.
 
 | Order | Work | Measured state | Next acceptance |
 |---|---|---|---|
@@ -115,7 +116,8 @@ start a new research/data collection run, or authorise model training/promotion.
 | Done | Integrate the pilot stack into main | [PR540](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/540) merged by owner authorization as `8033cd123c5a53d53424428b3776f13aa188acc1`; 42 commits/100 files. Post-merge CI47204102017: all 11 jobs passed; secret-scan47204102667 passed | Source integration does not itself deploy production |
 | Done locally — P1 | Specialist browser journey acceptance | Nine real-stack browser tests passed again on16December with desktop1280/mobile390. Correct control passed; wrong PDF, hidden extra save and empty saved-day response were rejected at the intended assertions. Independent narrow review found no remaining concrete issue; temporary services stopped | Preserve the stored original/variant, PDF content, no-write and access-isolation assertions |
 | Done | Integrate the specialist browser checks and roadmap | [PR541](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/541) merged as `4d31c9e7fe07fb00a1f797dd23c80abe9d1fee3a`. All 11 PR jobs passed, including nine browser tests | Use the merged checks as the regression suite for the pilot |
-| Ready for owner review | First specialist round | The [pilot guide](pilot/README.md) contains a synthetic case, participant tasks, observation templates, and criteria for deciding whether to expand the pilot | Confirm the round, assign an operator and observer, and recruit 3–5 specialists |
+| Release blocked | Saved comparison and conclusion PDF | The [candidate CI run](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/actions/runs/49896886678) at `b490b4de` failed while pulling Docker Hub images. The pilot still had `c7243893` at last verification | Require all checks on the release source and verify the isolated pilot before using the comparison card |
+| Done locally | [Round observations](pilot/README.md) | The comparison card includes the original PDF in step 4. The summary distinguishes technical rehearsals from specialists and separates the origin of project data | Record specialist observations only after an actual session |
 | Owner decision before private projects | Data operator, retention and concrete cleanup targets | Cleanup tooling exists; no real participant cleanup was executed | Name the responsible operator and exact data/retention decision |
 | Separate scientific track | Independent outcome definition and validation | Predictive validity remains unconfirmed | Reviewed scientific protocol and admissible independent data before training or quality claims |
 
@@ -162,14 +164,15 @@ must be recorded under a canonical run to be aggregatable at all.
 
 ## Now
 
-The [pilot guide](pilot/README.md) is the brief for the first round. The
-technical work above has been integrated. The owner has deferred live sessions
-and scientific review.
+The [pilot guide](pilot/README.md) distinguishes operator rehearsals, specialist
+observations and the origin of the case data. No specialist sessions have been
+recorded.
 
 | Priority | Task | Result |
 |---|---|---|
-| P1 | Agree the synthetic pilot round and assign responsibility | The owner records the participants, observer, access operator and person who decides whether to continue |
-| P2 | Agree data handling before allowing private projects | The data owner records what can be stored, retention periods and who handles access withdrawal, export and deletion |
+| P0 | Clear the container registry obstacle and verify the candidate | All required jobs pass for the correct source. The isolated pilot preserves existing records and reproduces the saved conclusion in the comparison PDF |
+| P1 | Prepare a real project for review in an approved environment | Identify permitted data, dated sources, units, assumptions, retention, access and deletion responsibilities before any private inputs |
+| P1 | Agree the specialist round and assign responsibility | The owner records the participants, observer, access operator and person who decides whether to continue |
 
 ## Research engineering queue — paused
 
@@ -272,12 +275,12 @@ seven call sites turned out to exist where one was assumed.
 ## Immediate sequence
 
 ```
-approve the first synthetic pilot round
+verify the comparison release and agree the scope of the first specialist round
 → observe 3–5 specialist sessions and resolve blocking findings
 → record the decision to expand, repeat or stop the pilot
 ```
 
-The sequence starts when the owner approves the round. The first decision
+Specialist sessions start once the owner approves the round. The first decision
 is about whether the ESG workflow is usable by specialists. For regular use
 with private projects, the operator also needs approved data handling and
 acceptance of access, recovery and release procedures in the intended

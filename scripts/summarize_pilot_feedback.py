@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize a synthetic pilot round without emitting participant notes or identifiers."""
+"""Summarize one ESG pilot round without emitting participant notes or identifiers."""
 
 import argparse
 import csv
@@ -12,7 +12,9 @@ from pathlib import Path
 from statistics import median
 
 STEPS = frozenset(range(1, 8))
-CORE_STEPS = (1, 3, 4, 5)
+# The comparison card combines history and original PDF in step 4.
+CORE_STEPS = {'original-v1': (1, 3, 4, 5), 'comparison-v1': (1, 3, 4)}
+ROUND_FIELDS = {'scenario', 'session_kind', 'project_kind'}
 FEEDBACK_FIELDS = frozenset({
     'participant_code', 'role', 'release_sha', 'utc_date', 'step',
     'completed_without_help', 'elapsed_seconds', 'hints_count', 'observation',
@@ -34,12 +36,14 @@ class Step:
     probability_understood: bool | None
 
 
-def records(path, required, optional=()):
+def records(path, required, optional=(), *, together=frozenset()):
     with path.open(encoding='utf-8-sig', newline='') as stream:
         reader = csv.DictReader(stream, strict=True)
         fields = reader.fieldnames or []
         if len(set(fields)) != len(fields) or not required <= set(fields) <= required.union(optional):
             raise ValueError(f'{path.name}: unexpected CSV header')
+        if together.intersection(fields) and not together.issubset(fields):
+            raise ValueError(f'{path.name}: incomplete round metadata header')
         for row in reader:
             location = f'{path.name}:{reader.line_num}'
             if None in row or any(value is None for value in row.values()):
@@ -67,7 +71,21 @@ def flag(value, location, field):
 def read_feedback(path):
     people = {}
     releases = set()
-    for loc, row in records(path, FEEDBACK_FIELDS, EVIDENCE_FIELDS):
+    context = None
+    for loc, row in records(path, FEEDBACK_FIELDS, EVIDENCE_FIELDS | ROUND_FIELDS, together=ROUND_FIELDS):
+        if 'scenario' in row:
+            scenario, session, project = row['scenario'], row['session_kind'], row['project_kind']
+            current = (scenario, session, project)
+            if (scenario != 'comparison-v1' or session not in {'specialist', 'rehearsal'}
+                    or project not in {'synthetic', 'real'}):
+                raise ValueError(f'{loc}: invalid scenario, session_kind or project_kind')
+            if context is not None and current != context:
+                raise ValueError(f'{loc}: report different kinds of sessions and projects separately')
+            if not row.get('step_result'):
+                raise ValueError(f'{loc}: comparison-v1 requires an explicit step_result')
+            context = current
+        else:
+            context = ('original-v1', None, None)
         code, release = row['participant_code'], row['release_sha'].lower()
         number = nonnegative(row['step'], loc, 'step')
         if not code or number not in STEPS:
@@ -106,7 +124,7 @@ def read_feedback(path):
         attempted = (outcome != 'skipped') if outcome else (True if independent else None)
         steps[number] = Step(completed, bool(independent), attempted, elapsed, understood)
         releases.add(release)
-    return people, releases
+    return people, releases, context or (None, None, None)
 
 
 def read_issues(path):
@@ -127,8 +145,27 @@ def read_issues(path):
     return open_count, blockers
 
 
+def comparison_summary(people):
+    def completed(steps, number):
+        return number in steps and steps[number].completed is True
+
+    chain = [steps for steps in people.values() if all(completed(steps, n) for n in (5, 6, 7))]
+    return {
+        'linked_variant_completed': sum(completed(s, 5) for s in people.values()),
+        'conclusion_saved': sum(completed(s, 6) for s in people.values()),
+        'comparison_pdf_verified': sum(completed(s, 7) for s in people.values()),
+        'chain_completed': len(chain),
+        'chain_completed_without_help': sum(all(s[n].independent for n in (5, 6, 7)) for s in chain),
+    }
+
+
 def summarize(feedback, issues, invited):
-    people, releases = read_feedback(feedback)
+    people, releases, (scenario, session_kind, project_kind) = read_feedback(feedback)
+    rehearsals = 0
+    if session_kind == 'rehearsal':
+        rehearsals = len(people)
+        people = {}
+    core_steps = CORE_STEPS[scenario] if scenario else ()
     open_count, blockers = read_issues(issues)
     started = len(people)
     if invited is not None and invited < started:
@@ -143,10 +180,10 @@ def summarize(feedback, issues, invited):
         completed_all += int(steps.keys() == STEPS and all(step.completed for step in steps.values()))
         understood += int(2 in steps and steps[2].probability_understood is True)
         probability_recorded += int(2 in steps and steps[2].probability_understood is not None)
-        if all(n in steps and steps[n].completed for n in CORE_STEPS):
+        if all(n in steps and steps[n].completed for n in core_steps):
             completed_chains += 1
-            independent_chains += int(all(steps[n].independent for n in CORE_STEPS))
-            durations = [steps[n].elapsed for n in CORE_STEPS]
+            independent_chains += int(all(steps[n].independent for n in core_steps))
+            durations = [steps[n].elapsed for n in core_steps]
             if all(seconds is not None for seconds in durations):
                 chain_totals.append(sum(durations))
 
@@ -165,6 +202,9 @@ def summarize(feedback, issues, invited):
         status = 'criteria_not_met'
     return {
         'status': status, 'release_sha': next(iter(releases)) if len(releases) == 1 else None,
+        'scenario': scenario, 'session_kind': session_kind, 'project_kind': project_kind,
+        'rehearsals': rehearsals,
+        'comparison': comparison_summary(people) if scenario == 'comparison-v1' and started else None,
         'invited': invited, 'started': started, 'participants_all_steps_observed': fully_observed,
         'participants_all_steps_attempted': attempted_all, 'participants_all_steps_completed': completed_all,
         'core_chain_completed': completed_chains, 'core_chain_completed_without_help': independent_chains,
