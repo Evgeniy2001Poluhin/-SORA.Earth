@@ -4,6 +4,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceDot, Re
 import { evaluateApi } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateProjectRequest } from "@/api/types";
 import { ApiError } from "@/api/client";
+import { isEsgScore } from "@/lib/format";
 import { isSessionEnded, session } from "@/lib/session";
 
 /** The evaluate form and the last scored run, both possibly incomplete. */
@@ -142,7 +143,7 @@ export function WhatIf({ form, lastRun }: Props) {
         // Other failures leave this input without a score.
       }
       if (!live()) return stop();
-      points.push({ x, total: isNum(score) ? score : null });
+      points.push({ x, total: isEsgScore(score) ? score : null });
     }
     setSweepData(points);
     if (points.every(point => point.total === null)) setSweepError("No valid scores were returned for this sweep.");
@@ -262,7 +263,7 @@ export function WhatIf({ form, lastRun }: Props) {
                 formatter={(v: unknown)=>[`${Number(v).toFixed(1)}`,"Total"]}
                 labelFormatter={(v: unknown)=>`${param.label}: ${param.fmt(Number(v))}`}/>
               <Line type="monotone" dataKey="total" connectNulls={false} stroke="#2FE0A6" strokeWidth={2} dot={{r:3,fill:"#2FE0A6"}} animationDuration={400}/>
-              {isNum(baseX) && isNum(baseScore) && (
+              {isNum(baseX) && isEsgScore(baseScore) && (
                 <ReferenceDot x={baseX} y={baseScore} r={6} fill="#fff" stroke="#2FE0A6" strokeWidth={2}/>
               )}
             </LineChart>

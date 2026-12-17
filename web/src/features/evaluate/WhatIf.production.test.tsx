@@ -319,6 +319,33 @@ describe("the baseline dot on the production path", () => {
     expect(callsOf(fetchStub).filter(call => call.url === "/api/v1/evaluate")).toHaveLength(12);
   });
 
+  it("breaks the sweep at out-of-range scores and keeps both valid boundaries", async () => {
+    const scores = [0, 10, 20, -0.01, 40, 50, 60, 100.01, 70, 80, 90, 100];
+    let point = 0;
+    const evaluate = vi.spyOn(evaluateApi, "evaluate").mockImplementation(async () => scored(scores[point++]));
+    stubJson(SERVER_WHATIF);
+    const { container } = renderWithQuery(<WhatIf form={FORM} lastRun={FORM} />);
+    await runSweep(container);
+
+    expect(evaluate).toHaveBeenCalledTimes(12);
+    expect(screen.getByText("10 of 12 points scored. Gaps mark unavailable scores.")).toBeVisible();
+    await waitFor(() => {
+      const curve = container.querySelector(".recharts-line-curve")?.getAttribute("d");
+      expect(curve?.match(/M/g)).toHaveLength(3);
+      expect(container.querySelectorAll(".recharts-line-dot")).toHaveLength(10);
+    }, { timeout: 3000 });
+  });
+
+  it("does not draw a sweep if every score is out of range", async () => {
+    const evaluate = vi.spyOn(evaluateApi, "evaluate").mockResolvedValue(scored(100.001));
+    stubJson(SERVER_WHATIF);
+    const { container } = renderWithQuery(<WhatIf form={FORM} lastRun={FORM} />);
+    await userEvent.click(screen.getByRole("button", { name: "Run sweep" }));
+    expect(await screen.findByText("No valid scores were returned for this sweep.")).toHaveAttribute("role", "alert");
+    expect(evaluate).toHaveBeenCalledTimes(12);
+    expect(container.querySelector(".recharts-line")).toBeNull();
+  });
+
   it("draws no baseline dot when no run has been scored, rather than one at 50", async () => {
     // The old fallback was `base?.total_score ?? 50`: a dot at 50 presented as
     // the baseline score, with no evaluation behind it.
