@@ -1,3 +1,4 @@
+import hashlib
 import logging
 from typing import Optional
 from typing import List
@@ -595,10 +596,21 @@ def save_comparison_note(eval_id: int, update: ComparisonNoteUpdate, response: R
 def saved_comparison_pdf(eval_id: int, request: Request, response: Response,
                          actor: UserInfo = Depends(require_auth)):
     original, variant, note, _ = _comparison_pair(eval_id, request, actor)
+    # Check only after both access checks. Compare and render the very same
+    # read, so a later write cannot change what goes into this response.
+    revision_header = "X-Sora-Comparison-Revision"
+    expected = request.headers.getlist(revision_header)
+    headers = {**NO_STORE, "Content-Disposition": f'attachment; filename="SORA_Comparison_{eval_id}.pdf"'}
+    if expected:
+        data = f"{original.id}:{variant.id}:{note or ''}".encode("utf-8")
+        revision = hashlib.sha256(data).hexdigest()
+        if expected != [revision]:
+            raise HTTPException(status_code=409, detail="Reload the saved comparison", headers=NO_STORE)
+        headers[revision_header] = revision
+        headers["Access-Control-Expose-Headers"] = revision_header
     from app.services.evaluation_report import render_saved_comparison
     return Response(render_saved_comparison(original, variant, note), media_type="application/pdf",
-                    headers={**NO_STORE,
-                             "Content-Disposition": f'attachment; filename="SORA_Comparison_{eval_id}.pdf"'})
+                    headers=headers)
 
 
 @router.delete("/history/{eval_id}", response_model=HistoryDeleted)

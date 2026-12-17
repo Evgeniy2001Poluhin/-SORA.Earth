@@ -250,6 +250,30 @@ describe("saved comparison", () => {
     ]);
   });
 
+  it.each([409, 200])("requires a reload if the server does not confirm the displayed conclusion (%s)", async status => {
+    const user = userEvent.setup();
+    let note = "First version";
+    let revision = "";
+    const fetches = routeFetch([
+      ["GET", PATH, () => jsonResponse({ ...PAIR, note })],
+      ["GET", PATH + ".pdf", ({ init }) => {
+        revision = new Headers(init?.headers).get("X-Sora-Comparison-Revision") ?? "";
+        return status === 409 ? jsonResponse({}, 409) : new Response("%PDF-other", {status: 200});
+      }],
+    ]);
+    openComparison();
+    await screen.findByDisplayValue(note);
+    note = "Changed in another tab";
+    const download = screen.getByRole("button", {name: "Download comparison PDF"});
+    await user.click(download);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Reload the comparison/);
+    expect(download).toBeDisabled();
+    expect(revision).toMatch(/^[a-f0-9]{64}$/);
+    await user.click(screen.getByRole("button", {name: "Reload comparison"}));
+    expect(await screen.findByDisplayValue(note)).toBeVisible();
+    expect(callsOf(fetches).map(call => call.url)).toEqual([PATH, PATH + ".pdf", PATH]);
+  });
+
   it("keeps the draft on a concurrent-write conflict and reloads only when asked", async () => {
     const user = userEvent.setup();
     let latest = "Initial note";

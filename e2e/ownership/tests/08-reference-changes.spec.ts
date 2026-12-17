@@ -48,15 +48,39 @@ test('country references match both saved snapshots on desktop, mobile and in th
     expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   }
 
-  const downloaded = page.waitForEvent('download');
-  await page.getByRole('button', {name: 'Download comparison PDF', exact: true}).click();
-  const stream = await (await downloaded).createReadStream();
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
-  const text = pdfText(Buffer.concat(chunks)).replace(/\s+/gu, ' ');
+  const download = page.getByRole('button', {name: 'Download comparison PDF', exact: true});
+  const readBrief = async () => {
+    const downloaded = page.waitForEvent('download');
+    await download.click();
+    const stream = await (await downloaded).createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+    return pdfText(Buffer.concat(chunks)).replace(/\s+/gu, ' ');
+  };
+  const text = await readBrief();
   expect(text).toContain(originalName);
   expect(text).toContain(variantName);
   expect(text).toContain('Benchmark country Germany France');
   expect(text).toContain(['CO₂ per capita · Value', original.co2, variant.co2].join(' '));
   expect(text).toContain('These differences alone do not establish why a score changed.');
+
+  // A second writer updates the stored conclusion while this tab still shows no note.
+  const path = API + '/history/' + variant.id + '/comparison';
+  const revised = 'Сверить период справочных данных';
+  const write = await page.request.put(path + '-note', {
+    headers: apiHeaders(token, true), data: {note: revised, previous_note: null},
+  });
+  expect(write.status()).toBe(200);
+  let downloads = 0;
+  page.on('download', () => { downloads += 1; });
+  const refused = page.waitForResponse(r => new URL(r.url()).pathname === path + '.pdf');
+  await download.click();
+  expect((await refused).status()).toBe(409);
+  await expect(page.getByRole('alert')).toContainText('Reload the comparison');
+  await expect(download).toBeDisabled();
+  expect(downloads).toBe(0);
+  await page.getByRole('button', {name: 'Reload comparison', exact: true}).click();
+  await expect(page.getByLabel('Specialist conclusion', {exact: true})).toHaveValue(revised);
+  expect(await readBrief()).toContain(revised);
+  expect(downloads).toBe(1);
 });

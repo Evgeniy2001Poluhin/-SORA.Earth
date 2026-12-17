@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "@/api/client";
-import { reportApi } from "@/api/endpoints/report";
+import { reportApi, UnconfirmedComparison } from "@/api/endpoints/report";
 import { usePdfDownload } from "@/lib/usePdfDownload";
 import { COMPARISON_NOTE_LIMIT, historyApi, linkedOriginalId, type HistoryItem, type SavedComparison } from "@/api/endpoints/history";
 import { isSessionEnded } from "@/lib/session";
@@ -53,6 +53,18 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   const { original, variant, evidence, can_edit_note: canEdit } = comparison;
   const { download, pending, error } = usePdfDownload();
   const [storedNote, setStoredNote] = useState(comparison.note);
+  const [reloadRequired, setReloadRequired] = useState(false);
+  async function loadBrief(signal: AbortSignal) {
+    try {
+      return await reportApi.comparisonPdf(variant.id, original.id, storedNote, signal);
+    } catch (reason) {
+      if (!signal.aborted && (reason instanceof UnconfirmedComparison ||
+          (reason instanceof ApiError && reason.status === 409))) {
+        setReloadRequired(true);
+      }
+      throw reason;
+    }
+  }
   const [draft, setDraft] = useState(comparison.note ?? "");
   const [updated, setUpdated] = useState(false);
   const save = useMutation({
@@ -80,13 +92,16 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   return (
     <>
       <div className="cmp-report-actions">
-        <button type="button" className="btn-primary" disabled={pending || dirty || save.isPending}
-          onClick={() => void download(signal => reportApi.comparisonPdf(variant.id, { signal }),
+        <button type="button" className="btn-primary" disabled={pending || dirty || save.isPending || conflict || reloadRequired}
+          onClick={() => void download(loadBrief,
             "SORA_Comparison_" + variant.id + ".pdf")}>
           {pending ? "Preparing report…" : "Download comparison PDF"}
         </button>
         {dirty && <p>Save or discard the draft conclusion before downloading.</p>}
-        {error && <p role="alert">{error}</p>}
+        {reloadRequired ? <>
+          <p role="alert">Could not verify the displayed conclusion. Reload the comparison before downloading.</p>
+          <button type="button" className="btn-secondary" onClick={reload}>Reload comparison</button>
+        </> : error && <p role="alert">{error}</p>}
       </div>
       <section className="card cmp-col cmp-decision" aria-labelledby="saved-comparison-summary">
         <h2 id="saved-comparison-summary">Decision summary</h2>
@@ -115,11 +130,11 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
         </a></p>}
         {canEdit ? <form className="cmp-conclusion" onSubmit={(event) => {
           event.preventDefault();
-          if (dirty && !save.isPending && !pending && !conflict) save.mutate(cleanDraft);
+          if (dirty && !save.isPending && !pending && !conflict && !reloadRequired) save.mutate(cleanDraft);
         }}>
           <label htmlFor="saved-comparison-conclusion">Specialist conclusion</label>
           <textarea id="saved-comparison-conclusion" rows={3} maxLength={COMPARISON_NOTE_LIMIT}
-            aria-describedby="saved-comparison-note-length" value={draft} disabled={save.isPending}
+            aria-describedby="saved-comparison-note-length" value={draft} disabled={save.isPending || pending || reloadRequired}
             onChange={(event) => {
               setDraft(event.currentTarget.value);
               setUpdated(false);
@@ -127,14 +142,14 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
             }} />
           <small id="saved-comparison-note-length">{draft.length}/{COMPARISON_NOTE_LIMIT} characters</small>
           <div className="cmp-conclusion-actions">
-            <button type="submit" className="btn-primary" disabled={!dirty || save.isPending || pending || conflict}>
+            <button type="submit" className="btn-primary" disabled={!dirty || save.isPending || pending || conflict || reloadRequired}>
               {save.isPending ? "Saving…" : "Save conclusion"}
             </button>
             {dirty && !conflict && <button className="btn-secondary" type="button" disabled={save.isPending}
               onClick={() => { setDraft(storedNote ?? ""); setUpdated(false); save.reset(); }}>Discard draft</button>}
             {conflict && <button className="btn-secondary" type="button" onClick={reload}>Discard draft and reload</button>}
           </div>
-          {updated && <p role="status">{storedNote ? "Conclusion saved." : "Conclusion removed."}</p>}
+          {updated && !reloadRequired && <p role="status">{storedNote ? "Conclusion saved." : "Conclusion removed."}</p>}
           {save.isError && !isSessionEnded(save.error) && <p role="alert">{conflict
             ? "A different conclusion was saved in another tab. Copy your draft before reloading."
             : "Could not save your conclusion. Your draft is still here."}</p>}

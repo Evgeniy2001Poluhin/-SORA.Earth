@@ -47,6 +47,15 @@ records again. A missing original link or a failed read leaves the pair unavaila
 Opening the comparison never recalculates or saves an evaluation. **Save conclusion**
 writes a separate note on the variant.
 
+The browser requests the PDF for the original ID, variant ID and saved
+conclusion currently on screen. It sends a SHA-256 digest of those values
+in `X-Sora-Comparison-Revision` over HTTPS or loopback. The server verifies
+access to both records before checking the digest against the exact data used
+for the PDF. A mismatch returns HTTP 409. Choose **Reload comparison** to
+review the latest conclusion before downloading. The browser also refuses
+an unconfirmed response. Direct authorized GET requests without the header
+still return the current saved version.
+
 In the downloaded brief, match each project name to the saved ID beside it.
 Check the save time below each ID. Confirmed times are displayed in UTC to
 the second. An older clock with no confirmed timezone is labelled **timezone

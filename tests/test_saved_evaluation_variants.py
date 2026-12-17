@@ -400,6 +400,51 @@ def test_comparison_pdf_explains_differing_methods_and_defaulted_input(client, m
     assert "Formula-based estimate" in text
 
 
+def test_comparison_pdf_refuses_a_stale_conclusion_before_rendering(client, make_account, monkeypatch):
+    from hashlib import sha256
+    from app.services import evaluation_report
+
+    owner = make_account(prefix="two-tabs")
+    stranger = make_account(prefix="unrelated")
+    headers = bearer(owner.username)
+    source = save(client, owner).json()["evaluation_id"]
+    variant = save(client, owner, source=source).json()["evaluation_id"]
+    path = f"/api/v1/history/{variant}/comparison"
+    field = "X-Sora-Comparison-Revision"
+
+    def revision(note):
+        return sha256(f"{source}:{variant}:{note or ''}".encode()).hexdigest()
+
+    def update(before, after):
+        response = client.put(path + "-note", headers=headers, json={"note": after, "previous_note": before})
+        assert response.status_code == 200
+
+    first, second = "Проверить бюджет", "Обновлённое заключение"
+    update(None, first)
+    displayed = client.get(path, headers=headers).json()["note"]
+    assert displayed == first
+    update(first, second)
+    pdf = path + ".pdf"
+    with monkeypatch.context() as blocked:
+        blocked.setattr(evaluation_report, "render_saved_comparison",
+                        lambda *args: pytest.fail("A stale request must not produce a PDF"))
+        for old in [revision(displayed), revision(None), "invalid", ""]:
+            refused = client.get(pdf, headers={**headers, field: old})
+            assert refused.status_code == 409
+            assert refused.headers["cache-control"] == "private, no-store"
+            assert field not in refused.headers and second not in refused.text
+        assert client.get(pdf, headers={field: revision(first)}).status_code == 401
+        assert client.get(pdf, headers={**bearer(stranger.username), field: revision(first)}).status_code == 404
+
+    fresh = client.get(pdf, headers={**headers, field: revision(second)})
+    assert fresh.status_code == 200 and fresh.headers[field] == revision(second)
+    page = PdfReader(BytesIO(fresh.content)).pages[0]
+    assert second in page.extract_text() and first not in page.extract_text()
+    update(second, None)
+    assert client.get(pdf, headers={**headers, field: revision(second)}).status_code == 409
+    assert client.get(pdf, headers={**headers, field: revision(None)}).status_code == 200
+
+
 def test_comparison_summary_and_conclusion_are_private_and_reopen_unchanged(client, make_account):
     owner = make_account(prefix="conclusion-owner")
     specialist = make_account(prefix="conclusion-other")
