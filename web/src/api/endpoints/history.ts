@@ -36,6 +36,8 @@ export type HistoryItem = {
 /** Navigation follows the live pointer only when it agrees with the recorded relation. */
 export function linkedOriginalId(item: HistoryItem): number | null {
   const source = item.source_evaluation_id;
+  const marker = item.calculation_provenance?.variant_of;
+  if (marker != null && marker.evaluation_id !== source) return null;
   return typeof source === "number" && Number.isSafeInteger(source) && source > 0
     && source !== item.id && source === item.variant_of_evaluation_id ? source : null;
 }

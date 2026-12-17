@@ -20,7 +20,11 @@ function serve(row: unknown = ROW, requestedId = 7) {
  return routeFetch([["GET","/api/v1/history/" + requestedId,()=>jsonResponse(row)],
  ["GET","/api/v1/countries",()=>jsonResponse({Germany:"Europe",Sweden:"Europe"})],
  ["POST","/api/v1/evaluate",()=>jsonResponse({})],
- ["POST",/\/api\/v1\/evaluate\?save=true/,()=>jsonResponse({total_score:60,environment_score:55,social_score:65,economic_score:60,success_probability:60,risk_level:"Medium",recommendations:[],region:"Europe",saved:true,evaluation_id:8,variant_of_evaluation_id:7},201)]],()=>jsonResponse({}));
+ ["POST",/\/api\/v1\/evaluate\?save=true/,({url})=>jsonResponse({
+   total_score:60,environment_score:55,social_score:65,economic_score:60,success_probability:60,risk_level:"Medium",
+   recommendations:[],region:"Europe",saved:true,evaluation_id:8,
+   variant_of_evaluation_id: url.endsWith("&variant_of=7") ? 7 : null,
+ },201)]],()=>jsonResponse({}));
 }
 function render(path = "/evaluate?snapshot=7") { return renderWithQuery(<MemoryRouter initialEntries={[path]}><EvaluatePage/></MemoryRouter>); }
 // The source is loaded asynchronously; allow bounded cold-render time when
@@ -119,11 +123,11 @@ describe("linked variants",()=>{
   serve();render();await link();await act(async()=>{ await useAuth.getState().logout(); });
   await waitFor(()=>expect(screen.queryByRole("region",{name:"Variant source"})).not.toBeInTheDocument());
  });
- it.each([7,null])("shows the original link only when available: %s",async source=>{
+ it.each([7, null, 9, 8, "7", 0])("shows the original link only when available: %j",async source=>{
   serve({...ROW,id:8,variant_of_evaluation_id:7,source_evaluation_id:source}, 8);
   render("/evaluate?snapshot=8");
   await screen.findByText("Peat restoration");
-  if (source) {
+  if (source === 7) {
     expect(screen.getByRole("link", { name: "Open original evaluation" })).toHaveAttribute("href", "/evaluate?snapshot=7");
     expect(screen.getByRole("link", { name: "Compare with original" })).toHaveAttribute("href", "/compare/saved/8");
   } else {
@@ -131,6 +135,28 @@ describe("linked variants",()=>{
     expect(screen.queryByRole("link", { name: "Compare with original" })).not.toBeInTheDocument();
     expect(screen.getByText(/Original link is unavailable/)).toBeInTheDocument();
   }
+ });
+ it("offers neither original nor comparison when the recorded provenance disagrees", async () => {
+  const stub = serve({
+    ...ROW, id: 8, variant_of_evaluation_id: 7, source_evaluation_id: 7,
+    calculation_provenance: { ...ROW.calculation_provenance, variant_of: {evaluation_id: 9} },
+  }, 8);
+  render("/evaluate?snapshot=8");
+  await screen.findByText("Peat restoration");
+  expect(screen.queryByRole("link", {name: "Open original evaluation"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", {name: "Compare with original"})).not.toBeInTheDocument();
+  expect(screen.getByText(/Original link is unavailable/)).toBeVisible();
+  expect(callsOf(stub).filter(c => c.url.includes("/history/")).map(c => c.url)).toEqual(["/api/v1/history/8"]);
+ });
+ it.each([
+   ["self-reference", 7, {evaluation_id: 7, variant_of_evaluation_id: 7}],
+   ["unrequested original", undefined, {evaluation_id: 8, variant_of_evaluation_id: 7}],
+   ["conflicting snapshot", 7, {evaluation_id: 8, variant_of_evaluation_id: 7,
+     calculation_provenance: {variant_of: {evaluation_id: 9}}}],
+   ["snapshot on independent save", undefined, {evaluation_id: 8, variant_of_evaluation_id: null,
+     calculation_provenance: {variant_of: {evaluation_id: 7}}}],
+ ] as const)("does not announce a save with %s", (_, expected, response) => {
+   expect(() => confirmSaved(201, {...response, saved: true}, expected)).toThrow(/not confirmed/);
  });
  it.each([undefined,null,6])("does not confirm a save with an unconfirmed parent %s",source=>{
   expect(()=>confirmSaved(201,{saved:true,evaluation_id:8,variant_of_evaluation_id:source},7)).toThrow(/not confirmed/);

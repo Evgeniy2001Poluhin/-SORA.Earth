@@ -566,6 +566,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
   const actor = useAuth((s) => s.user);
   const { download, pending: pdfPending, error: pdfError } = usePdfDownload();
   const it = query.data;
+  const originalId = it ? linkedOriginalId(it) : null;
   const { formula, identity } = probabilitySource(it?.calculation_provenance);
   const probabilityLabel = formula
     ? FORMULA_PROBABILITY_LABEL
@@ -599,11 +600,11 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
         {!recordedCountry(it) && " Country was not recorded; choose one for the new calculation."}
       </p>
       {it.variant_of_evaluation_id != null && <p className="ev-save-note">
-        Variant of evaluation #{it.variant_of_evaluation_id}. {it.source_evaluation_id != null
-          ? <Link to={`/evaluate?snapshot=${it.source_evaluation_id}`}>Open original evaluation</Link>
+        Variant of evaluation #{it.variant_of_evaluation_id}. {originalId !== null
+          ? <Link to={`/evaluate?snapshot=${originalId}`}>Open original evaluation</Link>
           : "Original link is unavailable. The historical source id is retained."}
       </p>}
-      {linkedOriginalId(it) !== null && (
+      {originalId !== null && (
         <p className="ev-save-note"><Link to={"/compare/saved/" + it.id}>Compare with original</Link></p>
       )}
       <CalculationProvenancePanel provenance={it.calculation_provenance} />

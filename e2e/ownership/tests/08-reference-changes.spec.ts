@@ -168,6 +168,7 @@ test('country references match both saved snapshots on desktop, mobile and in th
       // Remove only the trailer from one real response. Preserve the revision
       // so refusing a stale conclusion cannot accidentally satisfy this check.
       const pdf = (url: URL) => url.pathname === path + '.pdf';
+      let cutLength = 0;
       await page.route(pdf, async route => {
         const response = await route.fetch({ maxRedirects: 0 });
         expect(response.status()).toBe(200);
@@ -175,10 +176,11 @@ test('country references match both saved snapshots on desktop, mobile and in th
         expect(revision).toMatch(/^[a-f0-9]{64}$/);
         expect(revision).toBe(route.request().headers()['x-sora-comparison-revision']);
         const body = await response.body();
-        const trailer = body.lastIndexOf('startxref');
-        expect(trailer).toBeGreaterThan(5);
+        expect(body.subarray(0, 5).toString()).toBe('%PDF-');
+        cutLength = body.lastIndexOf('startxref');
+        expect(cutLength).toBeGreaterThan(5);
         await route.fulfill({
-          status: 200, contentType: 'application/pdf', body: body.subarray(0, trailer),
+          status: 200, contentType: 'application/pdf', body: body.subarray(0, cutLength),
           headers: { 'X-Sora-Comparison-Revision': revision, 'Cache-Control': 'no-store' },
         });
       }, { times: 1 });
@@ -186,7 +188,9 @@ test('country references match both saved snapshots on desktop, mobile and in th
       await download.click();
       const cut = await received;
       expect(cut.status()).toBe(200);
-      expect((await cut.body()).subarray(0, 5).toString()).toBe('%PDF-');
+      // Chromium may omit the body from DevTools when fetch consumes it as a Blob.
+      expect(cut.headers()['content-length']).toBe(String(cutLength));
+      expect(cut.headers()['x-sora-comparison-revision']).toBe(cut.request().headers()['x-sora-comparison-revision']);
       await expect(page.getByRole('alert')).toContainText('Could not download the saved report');
       await expect(download).toBeEnabled();
       await expect(editor).toHaveValue(words);

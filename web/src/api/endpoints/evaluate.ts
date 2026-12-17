@@ -106,8 +106,12 @@ export function confirmSaved(status: number, body: unknown, expectedVariantOf?: 
   if (!b || typeof b !== "object" || b.saved !== true) throw new SaveNotConfirmedError("the answer does not say saved");
   const id = b.evaluation_id;
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) throw new SaveNotConfirmedError("the answer carries no evaluation id");
-  if (expectedVariantOf !== undefined && b.variant_of_evaluation_id !== expectedVariantOf) {
-    throw new SaveNotConfirmedError("the selected original was not confirmed; check your history before trying again");
+  // An independent save may omit the parent. A linked save must create
+  // a distinct record, with the same parent everywhere it is recorded.
+  const marker = b.calculation_provenance?.variant_of;
+  if (id === expectedVariantOf || (b.variant_of_evaluation_id ?? undefined) !== expectedVariantOf ||
+      (marker != null && (expectedVariantOf === undefined || marker.evaluation_id !== expectedVariantOf))) {
+    throw new SaveNotConfirmedError("the original link was not confirmed; check your history before trying again");
   }
   return b as SavedEvaluation;
 }

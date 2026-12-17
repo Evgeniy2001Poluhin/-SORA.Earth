@@ -468,7 +468,8 @@ describe("saved comparison", () => {
     ["wrong variant", jsonResponse({ ...PAIR, note: "Unrelated note", variant: { ...VARIANT, id: 9 } })],
     ["broken link", jsonResponse({ ...PAIR, note: "Unrelated note", variant: { ...VARIANT, source_evaluation_id: 9 } })],
     ["different pair", jsonResponse({ ...PAIR, note: "Unrelated note", original: { ...ORIGINAL, id: 9 },
-      variant: { ...VARIANT, source_evaluation_id: 9, variant_of_evaluation_id: 9 } })],
+      variant: { ...VARIANT, source_evaluation_id: 9, variant_of_evaluation_id: 9,
+        calculation_provenance: { ...PROVENANCE, variant_of: { evaluation_id: 9 } } } })],
   ] as const)("keeps a conflicted draft safe on %s and lets the user retry without a write", async (_, failure) => {
     const user = userEvent.setup();
     const reads = [jsonResponse(PAIR), failure, jsonResponse({ ...PAIR, note: "Current note" })];
