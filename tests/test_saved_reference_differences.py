@@ -134,6 +134,36 @@ def test_one_page_brief_discloses_overflow_without_losing_conclusion_or_warning(
     assert "Probability estimates are unvalidated" in text
 
 
+@pytest.mark.parametrize("suffix", ["", " — " + "одинаковая часть " * 7], ids=["end", "middle"])
+def test_brief_keeps_distinct_categories_and_forecast_sources_in_their_own_columns(suffix):
+    a, b = _assessment(), _assessment()
+    for row, phase, version in ((a, "А-117", "model-71"), (b, "Б-218", "model-83")):
+        row.calculation_provenance["inputs"] = [
+            dict(name="category", value="Инфраструктура распределённой солнечной генерации, очередь " + phase + suffix)
+        ]
+        row.calculation_provenance["model"] = {
+            "status": "confirmed", "identity": "registered:solar_generation_model_revision_2026_12_" + version + suffix,
+        }
+    pages = PdfReader(BytesIO(render_saved_comparison(a, b))).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert text.index("Category") < text.index("А-117") < text.index("Б-218") < text.index("Checks before deciding")
+    assert text.index("Probability source") < text.index("model-71") < text.index("model-83") < text.index("Success probability")
+    assert "Probability estimates are unvalidated" in text
+
+
+def test_brief_keeps_a_long_method_id_extension_visible():
+    a, b = _assessment(), _assessment()
+    prefix = "rating-method-v1-" * 5
+    a.calculation_provenance["methodology"]["id"] = prefix
+    b.calculation_provenance["methodology"]["id"] = prefix + "supplement"
+    pages = PdfReader(BytesIO(render_saved_comparison(a, b))).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert text.index("Recorded methodology") < text.index("supplement") < text.index("Probability source")
+    assert "Score changes are withheld" in text
+
+
 def test_pdf_distinguishes_long_series_with_identical_prefixes():
     a, b = _assessment(), _assessment()
     prefix = "CO2.COUNTRY.BENCHMARK." * 2

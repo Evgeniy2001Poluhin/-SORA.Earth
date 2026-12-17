@@ -179,16 +179,33 @@ def _fit(pdf, text, width):
     if pdf.get_string_width(text) <= width - 2:
         return text
     # Keep unusually long stored labels and entries in their own column.
-    while text and pdf.get_string_width(text + "…") > width - 2:
-        text = text[:-1]
-    return text.rstrip() + "…"
+    low, high = 0, len(text)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if pdf.get_string_width(text[:mid] + "…") <= width - 2:
+            low = mid
+        else:
+            high = mid - 1
+    return text[:low].rstrip() + "…"
 
 
 def _brief_row(pdf, cells, widths, *, header=False):
     pdf.set_x(pdf.l_margin)
     pdf.set_font("DejaVu", "B" if header else "", 9)
-    for cell, width in zip(cells, widths):
-        pdf.cell(width, 6, _fit(pdf, cell, width), border="B", fill=header)
+    visible = [_fit(pdf, cell, width) for cell, width in zip(cells, widths)]
+    if not header and len(cells) == 3 and visible[1] == visible[2] and cells[1] != cells[2]:
+        # A shared prefix can hide a change of category, methodology or model.
+        # Show the first difference in context, including a suffix added on one side.
+        left, right = (" ".join(str(cell).split()) for cell in cells[1:])
+        if left != right:
+            difference = next((i for i, (a, b) in enumerate(zip(left, right)) if a != b),
+                              min(len(left), len(right)))
+            start = max(0, difference - 8)
+            for column, value in enumerate((left, right), start=1):
+                if visible[column] != value:
+                    visible[column] = _fit(pdf, "…" + value[start:], widths[column])
+    for cell, width in zip(visible, widths):
+        pdf.cell(width, 6, cell, border="B", fill=header)
     pdf.ln(6)
 
 
