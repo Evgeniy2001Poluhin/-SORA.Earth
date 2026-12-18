@@ -311,6 +311,60 @@ describe("analysis uses the submitted evaluation", () => {
 describe("country ranking failures", () => {
   beforeEach(() => vi.restoreAllMocks());
 
+  it("recovers after malformed partial and duplicate rankings using the saved run", async () => {
+    const rankingUrl = "/api/v1/evaluate/ranking";
+    let attempts = 0;
+    const stub = serve(() => jsonResponse(SAVED(42), 201), [
+      ["POST", rankingUrl, () => {
+        attempts += 1;
+        if (attempts === 1) return jsonResponse({ count: 27, ranking: [
+          { country: "Sweden", total_score: 72, risk_level: "Low" },
+          { country: "France", total_score: 68, risk_level: "Medium" },
+        ] });
+        if (attempts === 2) return jsonResponse({ count: 2, ranking: [
+          { country: "Sweden", total_score: 72, risk_level: "Low" },
+          { country: " sweden ", total_score: 69, risk_level: "Medium" },
+        ] });
+        return jsonResponse({ count: 2, ranking: [
+          { country: "Sweden", total_score: 72, risk_level: "Low" },
+          { country: "France", total_score: 68, risk_level: "Medium" },
+        ] });
+      }],
+    ]);
+    const { container } = renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await user.click(screen.getByRole("button", { name: "Country Ranking" }));
+
+    expect(await screen.findByText(/Country count does not match/)).toHaveAttribute("role", "alert");
+    expect(container.querySelector(".cr-row")).toBeNull();
+    expect(attempts).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    const projectName = screen.getByLabelText(/project name/i);
+    await user.clear(projectName);
+    await user.type(projectName, "Edited after save");
+    await user.click(screen.getByRole("button", { name: "Country Ranking" }));
+    await user.click(screen.getByRole("button", { name: "Retry country ranking" }));
+
+    expect(await screen.findByText(/country more than once/)).toHaveAttribute("role", "alert");
+    expect(attempts).toBe(2);
+    expect(container.querySelector(".cr-row")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Retry country ranking" }));
+    expect(await screen.findByRole("button", { name: /Sweden.*72\.0/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /France.*68\.0/ })).toBeVisible();
+    expect(screen.queryByText(/country count does not match|country more than once/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry country ranking" })).toBeNull();
+
+    const rankings = callsOf(stub).filter(call => call.url === rankingUrl);
+    expect(rankings).toHaveLength(3);
+    expect(rankings[1].body).toEqual(rankings[0].body);
+    expect(rankings[2].body).toEqual(rankings[0].body);
+    expect(rankings[0].body).toMatchObject({ project_name: "Solar Farm", country: "Sweden" });
+    expect(callsOf(stub).filter(call => call.url === CALC_URL)).toHaveLength(0);
+    expect(saves(stub)).toHaveLength(1);
+  });
+
   it("retries the same submitted country ranking without repeating or saving the evaluation", async () => {
     const rankingUrl = "/api/v1/evaluate/ranking";
     let attempts = 0;

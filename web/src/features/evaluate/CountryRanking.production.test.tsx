@@ -118,6 +118,50 @@ describe("CountryRanking on the production path", () => {
     expect(scoreLikeNumbersIn(data)).toEqual([]);
   });
 
+  it.each([27, 1, 0, -1, 2.5, "2", null, true])("rejects a conflicting country count %j", async count => {
+    stubJson({ ...SERVER_RANKING, count });
+    const data = await evaluateApi.ranking(REQUEST);
+    const retry = vi.fn();
+    renderWithQuery(
+      <CountryRanking data={data} status="success" currentCountry="Narnia" onPickCountry={vi.fn()} onRetry={retry} />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/country count/i);
+    expect(screen.queryByText(/countries scored/)).toBeNull();
+    expect(screen.queryByText("Narnia")).toBeNull();
+    screen.getByRole("button", { name: "Retry country ranking" }).click();
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { country: "New Zealand", total_score: 3 },
+    { country: " new  ZEALAND ", total_score: 90 },
+    { country: "NEW ZEALAND", error: "No score" },
+  ])("detects repeated countries even after the visible rows or in errors %#", async duplicate => {
+    const ranking = [
+      { country: "New Zealand", total_score: 92 },
+      ...Array.from({ length: 15 }, (_, i) => ({ country: `Country ${i + 1}`, total_score: 80 - i })),
+      duplicate,
+    ];
+    stubJson({ count: ranking.length, ranking });
+    const data = await evaluateApi.ranking(REQUEST);
+    renderWithQuery(
+      <CountryRanking data={data} status="success" currentCountry="Narnia" onPickCountry={vi.fn()} />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/more than once/i);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/countries scored/)).toBeNull();
+  });
+
+  it("still ranks distinct countries when a legacy response omits count", async () => {
+    stubJson({ ranking: SERVER_RANKING.ranking });
+    const data = await evaluateApi.ranking(REQUEST);
+    renderWithQuery(
+      <CountryRanking data={data} status="success" currentCountry="Narnia" onPickCountry={vi.fn()} />,
+    );
+    expect(screen.getByText("2 of 2 countries scored.")).toBeVisible();
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+  });
+
   it("distinguishes scored countries from attempted countries and the display limit", async () => {
     stubJson({
       count: 20,

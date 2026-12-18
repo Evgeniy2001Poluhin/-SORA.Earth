@@ -10,6 +10,23 @@ const MAX_VISIBLE_COUNTRIES = 15;
 const isScored = (r: EvaluateRankingEntry | null): r is ScoredRow =>
   typeof r?.country === "string" && r.country.trim() !== "" && r.error == null && isEsgScore(r.total_score);
 
+// Every attempted country gets a row, including those without a score.
+// Check the entire response before filtering errors or selecting the top 15.
+function rankingIssue(data: EvaluateRankingResponse | undefined, entries: EvaluateRankingEntry[]) {
+  if (data?.count !== undefined && data.count !== entries.length) {
+    return "Country count does not match the returned results.";
+  }
+  const countries = new Set<string>();
+  for (const entry of entries) {
+    if (typeof entry?.country !== "string") continue;
+    const name = entry.country.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+    if (!name) continue;
+    if (countries.has(name)) return "The ranking lists a country more than once.";
+    countries.add(name);
+  }
+  return null;
+}
+
 type Props = {
   data: EvaluateRankingResponse | undefined;
   status: "idle" | "pending" | "error" | "success";
@@ -20,17 +37,13 @@ type Props = {
 
 export default function CountryRanking(props: Props) {
   const { data, status, currentCountry, onPickCountry, onRetry } = props;
-  // /evaluate/ranking emits {country, error} for countries that failed to score;
-  // those rows have no total_score to render.
-  const { rows, attempted } = useMemo(() => {
+  const { rows, attempted, issue } = useMemo(() => {
     const entries = Array.isArray(data?.ranking) ? data.ranking : [];
-    return { rows: entries.filter(isScored), attempted: entries.length };
+    const issue = rankingIssue(data, entries);
+    return { rows: issue ? [] : entries.filter(isScored), attempted: entries.length, issue };
   }, [data]);
   const coverage = `${rows.length} of ${attempted} countries scored.`;
 
-  // No count while loading. The number was typed into this string, so it read
-  // 27 whatever the server was about to score. The server's own `count` arrives
-  // with the response, not before it.
   if (status === "pending") {
     return <div className="cr-empty" role="status">Scoring countries...</div>;
   }
@@ -38,11 +51,12 @@ export default function CountryRanking(props: Props) {
     return <div className="cr-empty">Run an evaluation first to see country ranking.</div>;
   }
   if (status === "error" || rows.length === 0) {
+    const problem = status === "error" ? "Country ranking is unavailable." : issue;
     return (
       <div className="cr-empty">
         <p role="alert">
-          {status === "error" ? "Country ranking is unavailable." : "No country scores were returned."}
-          {status === "success" && attempted > 0 && ` ${coverage}`}
+          {problem ?? "No country scores were returned."}
+          {!problem && attempted > 0 && ` ${coverage}`}
         </p>
         {onRetry && <button type="button" className="ev-tab" onClick={onRetry}>Retry country ranking</button>}
       </div>
