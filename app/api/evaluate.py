@@ -1012,8 +1012,10 @@ def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depends(opti
                 "success_probability": r["success_probability"],
                 "risk_level": r["risk_level"],
             })
-        except Exception as e:
-            out.append({"country": country, "error": str(e)})
+        except Exception:
+            # A failed country still counts as attempted. Keep internal
+            # diagnostics out of the public, per-country response.
+            out.append({"country": country, "error": "Score unavailable"})
     out.sort(key=lambda x: x.get("total_score", -1), reverse=True)
 
     # The third sweep, and the one the issue did not name (#258): twenty-seven
