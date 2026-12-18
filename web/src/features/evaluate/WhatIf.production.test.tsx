@@ -155,6 +155,21 @@ describe("WhatIf on the production path", () => {
     expect(screen.getByText("Social +1")).toBeInTheDocument();
   });
 
+  it.each([
+    [24, 18, -1.5, "Duration -6 mo", "-1.50"],
+    [2, 1, 0.2, "Duration -1 mo", "+0.20"],
+    [1, 1, 0, "Duration 0 mo", "+0.00"],
+  ] as const)("shows the applied change from %i months", async (duration, next, delta, label, value) => {
+    const stub = stubJson({ base: { total_score: 50 }, variations: {
+      duration_months: variation(next, delta),
+    } });
+    renderWithQuery(<WhatIf form={FORM} lastRun={{ ...FORM, project_duration_months: duration, total_score: 50 }} />);
+    await waitFor(() => expect(screen.queryByText(/Calculating sensitivity/)).not.toBeInTheDocument());
+    expect(callsOf(stub)[0].body).toMatchObject({ duration_months: duration });
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByText(value)).toBeVisible();
+  });
+
   it("shows a fractional increase at the CO2 limit", async () => {
     const nearLimit = { ...FORM, co2_reduction_tons_per_year: 9999.8 };
     stubJson({ base: { total_score: 50 }, variations: { co2_reduction: variation(10000, 0.1) } });

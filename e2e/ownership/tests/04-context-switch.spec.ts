@@ -1,7 +1,7 @@
 import {
   test, expect,
   getAdminToken, createSpecialist, uniqueName, SPECIALIST_PASSWORD, signInUI, signOutUI,
-  saveThroughUI, projectNameInput, isCalculateRequest, getHistoryIds, sessionToken,
+  saveThroughUI, projectNameInput, isCalculateRequest, isSaveRequest, getHistoryIds, sessionToken,
 } from './helpers';
 
 /**
@@ -17,12 +17,35 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
 
   await signInUI(page, userA, SPECIALIST_PASSWORD, '/history');
   const nameA = `SpecialistA-Unique-${Date.now()}`;
-  await saveThroughUI(page, nameA);
+  const [saved] = await Promise.all([
+    page.waitForResponse(response => isSaveRequest(response.request())),
+    saveThroughUI(page, nameA),
+  ]);
+  const assessment = await saved.json();
   await expect(page.locator('.ev-result h2')).toHaveText(nameA);
 
   // What-If is a tab of the result card (WhatIf.tsx), not a page of its own.
-  await page.getByRole('button', { name: 'What-If', exact: true }).click();
-  await expect(page.getByRole('heading', { level: 2, name: 'What-If Sensitivity' })).toBeVisible();
+  await test.step('all four effects agree with the saved baseline and the returned scenario scores', async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/what-if'),
+      page.getByRole('button', { name: 'What-If', exact: true }).click(),
+    ]);
+    await expect(page.getByRole('heading', { level: 2, name: 'What-If Sensitivity' })).toBeVisible();
+    expect(response.status()).toBe(200);
+    const { base, variations } = await response.json();
+    expect(base.total_score).toBe(assessment.total_score);
+    const rows = page.locator('.wi-row');
+    await expect(rows).toHaveCount(4);
+    for (const [key, label] of Object.entries({
+      budget: 'Budget', co2_reduction: 'CO2', social_impact: 'Social', duration_months: 'Duration',
+    })) {
+      const scenario = variations[key];
+      const delta = scenario.new_score - assessment.total_score;
+      expect(scenario.score_change).toBeCloseTo(delta, 8);
+      const row = rows.filter({ has: page.locator('.wi-lbl', { hasText: label }) });
+      await expect(row.locator('.wi-val')).toHaveText((delta >= 0 ? '+' : '') + delta.toFixed(2));
+    }
+  });
 
   let heldAndAborted = 0;
   // Each sweep point is a real POST /evaluate, held 1.5 s on its way out so

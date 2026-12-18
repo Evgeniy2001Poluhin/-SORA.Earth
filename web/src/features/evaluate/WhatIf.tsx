@@ -28,7 +28,7 @@ const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFin
 const signed = (d: number, body: string) => (d > 0 ? "+" : d < 0 ? "-" : "") + body;
 
 /**
- * The three perturbations /what-if computes, keyed as the response keys them.
+ * The four perturbations /what-if computes, keyed as the response keys them.
  * Each row's amount is formatted from the change the server applied (see the
  * tornado memo below), never from a percentage written into this table.
  */
@@ -36,6 +36,7 @@ const TORNADO_ROWS = [
   { key: "budget",        name: "Budget", amount: (d: number) => signed(d, "$" + Math.abs(d).toLocaleString("en-US", { maximumFractionDigits: 2 })) },
   { key: "co2_reduction", name: "CO2",    amount: (d: number) => signed(d, Math.abs(d).toLocaleString("en-US") + " t/yr") },
   { key: "social_impact", name: "Social", amount: (d: number) => signed(d, Math.abs(d).toLocaleString("en-US")) },
+  { key: "duration_months", name: "Duration", amount: (d: number) => signed(d, Math.abs(d).toLocaleString("en-US") + " mo") },
 ] as const;
 
 export function WhatIf({ form, lastRun }: Props) {
@@ -165,6 +166,9 @@ export function WhatIf({ form, lastRun }: Props) {
         if (!Object.hasOwn(variations, row.key)) continue;
         const variation = variations[row.key];
         const before = wi.variables?.[row.key];
+        // An omitted duration can be defaulted by the service. There is no
+        // submitted value to compare that default with.
+        if (row.key === "duration_months" && before === undefined) continue;
         const after = variation?.new_value;
         const score = variation?.new_score;
         const delta = variation?.score_change;
