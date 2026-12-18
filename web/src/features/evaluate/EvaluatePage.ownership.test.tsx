@@ -189,6 +189,48 @@ describe("analysis uses the submitted evaluation", () => {
     });
   });
 
+  const largerSample = {
+    ...SIMULATION, n: 500, histogram: { edges: [10, 30], counts: [500] },
+  };
+  const partialSample = {
+    ...SIMULATION, n: 90, requested: 100, failed: 10, status: "ok", reason_code: "partial_sample",
+    histogram: { edges: [10, 30], counts: [90] },
+  };
+
+  it.each([
+    ["a larger sample", { ...largerSample, status: "ok", requested: 500, failed: 0, reason_code: null }, 200],
+    ["a larger legacy sample", largerSample, 200],
+    ["a conflicting status", { ...partialSample, status: "unavailable" }, 200],
+    ["a conflicting reason", { ...partialSample, reason_code: "no_successful_runs" }, 200],
+    ["a pending response", partialSample, 202],
+    ["an empty response", null, 204],
+  ] as const)("rejects %s and accepts the matching partial sample on manual retry", async (_, body, status) => {
+    let calls = 0;
+    const stub = serve(() => jsonResponse(SAVED(42), 201), [
+      ["POST", SIM_URL, () => {
+        if (++calls > 1) return jsonResponse(partialSample);
+        return status === 204 ? new Response(null, { status }) : jsonResponse(body, status);
+      }],
+    ]);
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await user.click(screen.getByRole("button", { name: "Monte Carlo" }));
+    await user.click(screen.getByRole("button", { name: "Run 100" }));
+    expect(await screen.findByText(/No usable simulation distribution|Simulation results could not be confirmed/))
+      .toHaveAttribute("role", "alert");
+    expect(screen.queryByText("MEAN")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Simulations by ESG score" })).toBeNull();
+    expect(calls).toBe(1);
+
+    await user.click(screen.getByRole("button", { name: "Run 100" }));
+    expect(await screen.findByText("90 / 100")).toBeVisible();
+    expect(screen.getByText("22.2")).toBeVisible();
+    expect(calls).toBe(2);
+    expect(saves(stub)).toHaveLength(1);
+  });
+
   const noScores = {
     status: "unavailable", requested: 100, n: 0, failed: 100, reason_code: "no_successful_runs",
   };

@@ -174,6 +174,9 @@ describe("MonteCarlo on the production path", () => {
     { ...SERVER_RUN, histogram: { ...SERVER_RUN.histogram, counts: [1, 1, 1, 1, 1] } },
     { ...SERVER_RUN, histogram: { ...SERVER_RUN.histogram, edges: [11, 12] } },
     { ...SERVER_RUN, requested: 10, failed: 1 },
+    { ...SERVER_RUN, status: "ok", requested: 7, failed: 0, reason_code: "partial_sample" },
+    { ...SERVER_RUN, status: "ok", requested: 10, failed: 3, reason_code: null },
+    { ...SERVER_RUN, status: "unavailable" },
   ])("reports an unusable distribution instead of drawing it %#", (data) => {
     renderWithQuery(<MonteCarlo data={data as never} loading={false} onRun={vi.fn()} />);
 
@@ -242,6 +245,21 @@ describe("MonteCarlo on the production path", () => {
     expect(screen.queryByText("MEAN")).not.toBeInTheDocument();
   });
 
+  it("checks legacy and current results against the selected run size", () => {
+    const { rerender } = renderWithQuery(
+      <MonteCarlo data={SERVER_RUN} expectedRuns={7} loading={false} onRun={vi.fn()} />,
+    );
+    expect(screen.getByText("13.5")).toBeVisible();
+    rerender(<MonteCarlo data={SERVER_RUN} expectedRuns={100} loading={false} onRun={vi.fn()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("No usable simulation distribution");
+    expect(screen.queryByText("MEAN")).toBeNull();
+    const partial = { ...SERVER_RUN, requested: 100, failed: 93 };
+    rerender(<MonteCarlo data={partial} expectedRuns={100} loading={false} onRun={vi.fn()} />);
+    expect(screen.getByText("7 / 100")).toBeVisible();
+    rerender(<MonteCarlo data={partial} expectedRuns={500} loading={false} onRun={vi.fn()} />);
+    expect(screen.queryByText("MEAN")).toBeNull();
+  });
+
   it("shows n out of requested when part of the sample failed", () => {
     // `n` counted successful runs while reading as the number asked for, so a
     // mean over 50 of 1000 samples looked like a mean over 50 of 50.
@@ -251,7 +269,7 @@ describe("MonteCarlo on the production path", () => {
           status: "ok", requested: 1000, n: 50, failed: 950, reason_code: "partial_sample",
           mean: 61.25, stdev: 4.75, p10: 55.5, p50: 61.5, p90: 67.25, min: 48.5, max: 74.5,
           histogram: { counts: [8, 34, 8], edges: [48, 57, 66, 75] },
-        } as never}
+        }}
         loading={false}
         onRun={() => {}}
       />,
@@ -267,7 +285,7 @@ describe("MonteCarlo on the production path", () => {
           status: "ok", requested: 500, n: 500, failed: 0, reason_code: null,
           mean: 61.25, stdev: 4.75, p10: 55.5, p50: 61.5, p90: 67.25, min: 48.5, max: 74.5,
           histogram: { counts: [80, 340, 80], edges: [48, 57, 66, 75] },
-        } as never}
+        }}
         loading={false}
         onRun={() => {}}
       />,

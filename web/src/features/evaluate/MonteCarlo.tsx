@@ -1,34 +1,22 @@
 import { useMemo } from "react";
 import { isEsgScore } from "@/lib/format";
 import { isMock } from "@/api/mock";
+import type { MonteCarloResponse } from "@/api/types";
 
-type MCData = {
-  /** Simulations that produced a score -- the meaning it always had. */
-  n: number;
-  /** Simulations asked for, after the endpoint's own clamping. Optional so a
-   *  caller still on the pre-contract shape type-checks. */
-  requested?: number;
-  /** Simulations that raised. `requested === n + failed`. */
-  failed?: number;
-  mean: number;
-  stdev: number;
-  min: number;
-  max: number;
-  p10: number;
-  p50: number;
-  p90: number;
-  histogram: { edges: number[]; counts: number[] };
-};
+// Older responses reported only n, the number of successful scores.
+type SampleFields = "status" | "requested" | "failed" | "reason_code";
+type MCData = Omit<MonteCarloResponse, SampleFields> & Partial<Pick<MonteCarloResponse, SampleFields>>;
 
 type Props = {
   data: MCData | undefined;
   loading: boolean;
+  expectedRuns?: number;
   /** Only a matching service response establishes that every simulation failed. */
   failure?: "no_scores" | "unconfirmed";
   onRun: (n: number) => void;
 };
 
-function isUsableDistribution(data: MCData | undefined): data is MCData {
+function isUsableDistribution(data: MCData | undefined, expectedRuns?: number): data is MCData {
   if (!data || !Number.isSafeInteger(data.n) || data.n < 1) return false;
 
   const { mean, min, max, stdev, p10, p50, p90, histogram, requested, failed } = data;
@@ -53,14 +41,20 @@ function isUsableDistribution(data: MCData | undefined): data is MCData {
   while (last > first && counts[last] === 0) last--;
   if (!contains(first, min) || !contains(last, max)) return false;
 
-  if (requested === undefined && failed === undefined) return true;
-  return Number.isSafeInteger(requested) && typeof failed === "number" &&
-    Number.isSafeInteger(failed) && failed >= 0 && requested === data.n + failed;
+  if (expectedRuns !== undefined && (requested ?? data.n) !== expectedRuns) return false;
+  if (requested === undefined && failed === undefined) {
+    return data.status === undefined && data.reason_code == null;
+  }
+  if (data.status !== undefined && data.status !== "ok") return false;
+  if (!Number.isSafeInteger(requested) || typeof failed !== "number" ||
+      !Number.isSafeInteger(failed) || failed < 0 || requested !== data.n + failed) return false;
+  if (failed === 0) return data.reason_code == null;
+  return data.reason_code === "partial_sample" || (data.status === undefined && data.reason_code == null);
 }
 
 export default function MonteCarlo(props: Props) {
   const { data: raw, loading, failure, onRun } = props;
-  const data = !loading && !failure && isUsableDistribution(raw) ? raw : undefined;
+  const data = !loading && !failure && isUsableDistribution(raw, props.expectedRuns) ? raw : undefined;
   const problem = failure === "no_scores" ? "Simulation failed — no run produced a score."
     : failure === "unconfirmed" ? "Simulation results could not be confirmed."
     : raw !== undefined && !data ? "No usable simulation distribution was returned."

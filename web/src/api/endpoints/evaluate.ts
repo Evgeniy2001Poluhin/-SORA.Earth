@@ -146,6 +146,13 @@ export const evaluateApi = {
   },
   explain:  (b: EvaluateRequest) => isMock ? delay(mockExplain(b)) : api<ExplainResponse>("/predict/explain", { method:"POST", body: JSON.stringify(b) }),
   ranking:  (b: EvaluateProjectRequest) => isMock ? delay(mockRanking(b)) : api<EvaluateRankingResponse>("/evaluate/ranking", { method:"POST", body: JSON.stringify(b) }),
-  monteCarlo: (b: EvaluateProjectRequest & { n?: number }) => isMock ? delay(mockMonteCarlo(b)) : api<MonteCarloResponse>("/evaluate/monte-carlo", { method:"POST", body: JSON.stringify(b) }),
+  monteCarlo: async (b: EvaluateProjectRequest & { n?: number }) => {
+    if (isMock) return delay(mockMonteCarlo(b));
+    const { status, data } = await apiWithStatus<MonteCarloResponse>("/evaluate/monte-carlo", {
+      method: "POST", body: JSON.stringify(b), cache: "no-store",
+    });
+    if (status !== 200) throw new Error("Simulation result not confirmed");
+    return data;
+  },
   whatIf: (b: WhatIfRequest) => isMock ? delay(mockWhatIf(b)) : api<WhatIfResponse>("/what-if", { method:"POST", body: JSON.stringify(b) }),
 };

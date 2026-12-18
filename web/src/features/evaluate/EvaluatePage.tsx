@@ -467,6 +467,7 @@ export function EvaluatePage() {
               {activeTab === "mc" ? (
                 <MonteCarlo
                   data={mcMut.data}
+                  expectedRuns={mcMut.variables?.n}
                   loading={mcMut.isPending}
                   failure={mcMut.isError ? simulationFailure(mcMut.error, mcMut.variables?.n) : undefined}
                   onRun={(n)=>mcMut.mutate({ ...run.inputs, n })}
