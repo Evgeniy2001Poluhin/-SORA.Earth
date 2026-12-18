@@ -10,7 +10,7 @@ import MonteCarlo from "./MonteCarlo";
 import { WhatIf } from "./WhatIf";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { historyApi, linkedOriginalId } from "@/api/endpoints/history";
+import { historyApi, IncompleteHistoryError, linkedOriginalId } from "@/api/endpoints/history";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -30,7 +30,6 @@ import { useServiceSnapshot } from "./useServiceHealth";
 import { HealthPill } from "./HealthPill";
 import { fmtNum, fmtMoney, clamp, isEsgScore, recordedScore } from "@/lib/format";
 import "./evaluate.css";
-import { errorMessage } from "@/lib/errors";
 import type { HistoryItem, ProvenanceValue } from "@/api/endpoints/history";
 
 const PRESETS: { id:string; label:string; body:EvaluateRequest & { category: string } }[] = [
@@ -55,6 +54,7 @@ const PRESETS: { id:string; label:string; body:EvaluateRequest & { category: str
   },
 ];
 const riskTone: Record<RiskLevel,string> = { Low:"low", Medium:"med", High:"high" };
+class EvaluationIdMismatchError extends Error {}
 const MISSING_TOTAL_SCORE = "The response did not include a usable ESG score.";
 
 function useCountUp(target:number, duration=900) {
@@ -137,7 +137,7 @@ export function EvaluatePage() {
     queryFn: async ({ signal }) => {
       if (snapshotId == null) throw new Error("Invalid evaluation ID");
       const item = await historyApi.getById(snapshotId, { signal });
-      if (item?.id !== snapshotId) throw new Error("Could not verify the saved evaluation ID.");
+      if (item?.id !== snapshotId) throw new EvaluationIdMismatchError("Could not verify the saved evaluation ID.");
       return item;
     },
     enabled: phase === "ready" && snapshotId != null,
@@ -600,7 +600,8 @@ function snapshotFailure(e: unknown): string {
   if (status === 401) return "Sign in to open this evaluation.";
   if (status === 403) return "Saved evaluations are not available for your role.";
   if (status === 404) return "Evaluation not found or not available.";
-  return "Could not load the evaluation: " + errorMessage(e);
+  if (e instanceof EvaluationIdMismatchError || e instanceof IncompleteHistoryError) return e.message;
+  return "Could not load the evaluation. Try again later.";
 }
 
 const shown = (v: number | null | undefined, digits = 1) =>
@@ -611,7 +612,7 @@ const shown = (v: number | null | undefined, digits = 1) =>
  * recalculate anything, and a missing column is shown as missing.
  */
 function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }: {
-  query: { data?: HistoryItem; error: unknown; isPending: boolean; fetchStatus: string };
+  query: { data?: HistoryItem; error: unknown; refetch: () => Promise<unknown>; fetchStatus: string };
   invalid: boolean;
   onClose: () => void;
   onUseInputs: (it: HistoryItem) => void;
@@ -630,7 +631,15 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
   const complete = !!it && it.budget != null && it.co2_reduction != null && it.social_impact != null && it.duration_months != null;
   let body: React.ReactNode;
   if (invalid) body = <p role="alert" className="ev-snapshot-error">Evaluation not found or not available.</p>;
-  else if (query.error) body = <p role="alert" className="ev-snapshot-error">{snapshotFailure(query.error)}</p>;
+  else if (query.error) body = (
+    <>
+      <p role="alert" className="ev-snapshot-error">{snapshotFailure(query.error)}</p>
+      {query.error instanceof IncompleteHistoryError && (
+        <button type="button" className="ev-tab" disabled={query.fetchStatus === "fetching"}
+          onClick={() => void query.refetch()}>Retry saved evaluation</button>
+      )}
+    </>
+  );
   else if (!it) body = <p className="ev-snapshot-loading">Loading the saved evaluation…</p>;
   else body = (
     <>

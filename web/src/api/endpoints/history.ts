@@ -1,4 +1,5 @@
-import { api, apiBlob, apiWithStatus } from "../client";
+import { api, apiBlob, apiStream, apiWithStatus, IncompleteResponseError } from "../client";
+import { session } from "@/lib/session";
 import { isEsgScore } from "@/lib/format";
 import { isMock } from "../mock";
 
@@ -163,6 +164,30 @@ const ITEMS: HistoryItem[] = Array.from({ length: 546 }, (_, i) => {
 /** Reads of project rows are private: never from, or into, the HTTP cache. */
 const PRIVATE: RequestInit = { cache: "no-store" };
 
+export class IncompleteHistoryError extends IncompleteResponseError {
+  constructor() {
+    super("History response is incomplete or unreadable.");
+    this.name = "IncompleteHistoryError";
+  }
+}
+
+// A pending or partial response may contain a well-formed record, even
+// with the correct ID. Never put it in the account's query cache.
+async function readHistory<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const { res, epoch } = await apiStream(path, { ...PRIVATE, signal });
+  if (res.status !== 200 || res.headers.has("Content-Range")) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new IncompleteHistoryError();
+  }
+  const data = await res.json().catch(error => {
+    session.assertCurrent(epoch);
+    if (error instanceof SyntaxError) throw new IncompleteHistoryError();
+    throw error;
+  });
+  session.assertCurrent(epoch);
+  return data;
+}
+
 export class UnconfirmedConclusion extends Error {}
 
 export const historyApi = {
@@ -189,7 +214,7 @@ export const historyApi = {
     if (!isMock) {
       const q = new URLSearchParams();
       Object.entries(p).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "") q.set(k, String(v)); });
-      return api<HistoryPage>("/history" + (q.toString() ? "?" + q : ""), { ...PRIVATE, signal: opts.signal });
+      return readHistory<HistoryPage>("/history" + (q.toString() ? "?" + q : ""), opts.signal);
     }
     let f = ITEMS.slice();
     if (p.region) f = f.filter((x) => x.region === p.region);
@@ -200,7 +225,7 @@ export const historyApi = {
     return delay({ items: f.slice(off, off + lim), total: f.length, limit: lim, offset: off });
   },
   getById: (id: number, opts: { signal?: AbortSignal } = {}): Promise<HistoryItem> => {
-    if (!isMock) return api<HistoryItem>("/history/" + id, { ...PRIVATE, signal: opts.signal });
+    if (!isMock) return readHistory<HistoryItem>("/history/" + id, opts.signal);
     const found = ITEMS.find((x) => x.id === id);
     return found ? delay(found) : Promise.reject(new Error("API 404: Evaluation not found"));
   },

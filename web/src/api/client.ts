@@ -1,5 +1,8 @@
 import { anySignal, session } from "@/lib/session";
 
+/** A reply that cannot be used as a complete result. Retry only on request. */
+export class IncompleteResponseError extends Error {}
+
 const BASE = "/api/v1";
 let token: string | null = null;
 let apiKey: string | null = null;

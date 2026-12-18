@@ -82,6 +82,34 @@ describe("stored risk evidence", () => {
   });
 });
 
+describe("a saved evaluation requires a complete response", () => {
+  it.each([202, 206, 204, 200])("blocks reuse, linked variants and PDF until a complete retry (%i)", async status => {
+    let calls = 0;
+    const fetches = routeFetch([
+      ["GET", "/api/v1/history/7", () => ++calls === 1
+        ? new Response(status === 204 ? null : JSON.stringify(ROW), {
+          status, headers: status === 200 ? { "Content-Range": "bytes 0-200/300" } : {},
+        })
+        : jsonResponse(ROW)],
+    ], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const saved = within(card());
+    await waitFor(() => expect(saved.queryByText(/Loading the saved evaluation/)).toBeNull());
+    expect(card()).not.toHaveTextContent(ROW.name);
+    expect(saved.getByRole("alert")).toHaveTextContent(/incomplete/i);
+    expect(saved.queryByRole("button", { name: /PDF|inputs|variant/i })).toBeNull();
+    expect(calls).toBe(1);
+
+    await userEvent.click(saved.getByRole("button", { name: "Retry saved evaluation" }));
+    expect(await saved.findByText(ROW.name)).toBeVisible();
+    for (const name of ["Download saved PDF", "Create linked variant", "Use these inputs in the form"]) {
+      expect(saved.getByRole("button", { name })).toBeEnabled();
+    }
+    expect(calls).toBe(2);
+    expect(callsOf(fetches).filter(call => call.method === "POST")).toHaveLength(0);
+  });
+});
+
 describe("a failed load is said as a failure", () => {
 
   it.each([8, "7", null, undefined])("rejects a history response with a mismatched or unverified id (%s)", async id => {
@@ -108,10 +136,11 @@ describe("a failed load is said as a failure", () => {
     [404, "Evaluation not found or not available."],
     [503, "Could not load the evaluation"],
   ])("%i", async (status, message) => {
-    routeFetch([["GET", "/api/v1/history/7", () => new Response("no", { status })]], () => jsonResponse({}));
+    routeFetch([["GET", "/api/v1/history/7", () => new Response("private diagnostic", { status })]], () => jsonResponse({}));
     renderAt("/evaluate?snapshot=7");
 
     await waitFor(() => expect(within(card()).getByRole("alert")).toHaveTextContent(message));
+    expect(card()).not.toHaveTextContent("private diagnostic");
     // Nothing from a preset stands in for the record.
     expect(card().textContent).not.toContain("Solar Farm");
     expect(card().textContent).not.toMatch(/\d+\.\d/);

@@ -3,7 +3,7 @@ import { formatSavedAt } from "@/lib/formatSavedAt";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { historyApi } from "../../api/endpoints/history";
+import { historyApi, IncompleteHistoryError } from "../../api/endpoints/history";
 import type { HistoryParams } from "../../api/endpoints/history";
 import { errorMessage } from "@/lib/errors";
 import { ApiError } from "@/api/client";
@@ -51,7 +51,8 @@ export default function HistoryPage() {
     items.some(item => !Number.isSafeInteger(item?.id) || item.id <= 0) ||
     new Set(items.map(item => item.id)).size !== items.length);
   const err = invalidIds ? "Could not verify the evaluation IDs. Reload history."
-    : query.error ? errorMessage(query.error) : null;
+    : query.error instanceof IncompleteHistoryError ? query.error.message
+    : query.error ? "History is unavailable. Try again later." : null;
   const data = err ? { items: [], total: undefined } : { items: items ?? [], total: query.data?.total };
   const loading = query.isPending;
   const status = query.error instanceof ApiError ? query.error.status : null;
@@ -154,7 +155,7 @@ export default function HistoryPage() {
         Dates include the whole UTC day. Older records with an unknown save time appear when date filters are cleared.
       </p>
 
-      {(err || csvError) && <div className="hist-error">
+      {(err || csvError) && <div className="hist-error" role="alert">
         {status === 401
           ? "Sign in to view evaluation history"
           : status === 403
@@ -162,6 +163,10 @@ export default function HistoryPage() {
           : status === 422
           ? "Choose a valid UTC date range: the start must not follow the end."
           : csvError || `Failed to load: ${err}`}
+        {query.error instanceof IncompleteHistoryError && (
+          <button type="button" className="hist-reset" disabled={query.isFetching}
+            onClick={() => void query.refetch()}>Retry history</button>
+        )}
       </div>}
 
       <div className="hist-table">

@@ -27,8 +27,10 @@ vi.mock("@/api/mock", async (importOriginal) => {
 
 import HistoryPage from "./HistoryPage";
 import { isMock } from "@/api/mock";
-import { ADMIN, ANALYST, SPECIALIST_A, renderWithQuery, seedSession } from "@/test/utils";
+import { ADMIN, ANALYST, SPECIALIST_A, deferred, renderWithQuery, seedSession } from "@/test/utils";
 import { stubJson, stubStatus } from "@/test/http";
+import { historyApi } from "@/api/endpoints/history";
+import { session, SessionChangedError } from "@/lib/session";
 
 const renderPage = () => renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
 
@@ -80,6 +82,53 @@ describe("HistoryPage when the request fails", () => {
     const { container } = renderPage();
     await waitFor(() => expect(container.textContent).toContain("Failed to load"));
     expect(container.textContent).not.toContain("No evaluations match the current filters.");
+  });
+});
+
+describe("history requires a completed reply", () => {
+  it.each(["list", "detail"])("discards the %s JSON if the account changed during parsing", async kind => {
+    const body = deferred<unknown>();
+    const pending = new Response(null);
+    const read = vi.spyOn(pending, "json").mockReturnValue(body.promise);
+    globalThis.fetch = vi.fn(async () => pending);
+    const request = kind === "list" ? historyApi.list() : historyApi.getById(3);
+    const check = expect(request).rejects.toBeInstanceOf(SessionChangedError);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    session.advance();
+    body.resolve(kind === "list" ? { items: [row(3, 73)], total: 1 } : row(3, 73));
+    await check;
+  });
+
+  it.each([200, 503])("keeps a diagnostic in HTTP %i out of the history screen", async status => {
+    stubStatus(status, "private diagnostic");
+    const { container } = renderPage();
+    await waitFor(() => expect(container.querySelector(".hist-skel")).toBeNull());
+    expect(screen.getByRole("alert")).toHaveTextContent(/Failed to load/);
+    expect(screen.getByRole("alert")).not.toHaveTextContent("private diagnostic");
+    expect(container.querySelector(".cr-empty")).toBeNull();
+  });
+
+
+  it.each([202, 206, 204, 200])("keeps unavailable rows and totals hidden until a complete retry (%i)", async status => {
+    const data = { total: 1, items: [row(3, 73)], limit: 20, offset: 0 };
+    const stub = stubJson(data);
+    stub.mockResolvedValueOnce(new Response(status === 204 ? null : JSON.stringify(data), {
+      status, headers: status === 200 ? { "Content-Range": "bytes 0-127/900" } : {},
+    }));
+    const { container } = renderPage();
+    await waitFor(() => expect(container.querySelector(".hist-skel")).toBeNull());
+    expect(container.querySelector(".hist-item")).toBeNull();
+    expect(header(container)).toContain("— evaluations");
+    expect(header(container)).toContain("page average score —");
+    expect(container.querySelector(".cr-empty")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(/incomplete/i);
+    expect(stub).toHaveBeenCalledOnce();
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry history" }));
+    expect(await screen.findByText("Evaluation #3")).toBeVisible();
+    expect(header(container)).toContain("page average score 73.0");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(stub).toHaveBeenCalledTimes(2);
   });
 });
 
