@@ -43,6 +43,37 @@ def _example_record(value):
     )
 
 
+@pytest.mark.parametrize("conflicts", [(), ("original",), ("variant",), ("original", "variant")])
+def test_risk_conflicts_are_visible_in_the_brief_even_with_other_review_points(conflicts):
+    original, variant = _example_record(60), _example_record(65)
+    variant.id, variant.name = 2, "Variant"
+    # Several method changes already fill the three visible lines in the brief.
+    for row, weights in ((original, [0.4, 0.3, 0.3]), (variant, [0.5, 0.4, 0.1])):
+        row.calculation_provenance = {
+            "schema_version": 1,
+            "methodology": {
+                "id": "test", "calculation_kind": "project",
+                "weights": dict(zip(("environment", "social", "economic"), weights)),
+            },
+        }
+    before = comparison_evidence(original, variant)
+    assert len(before.review_points) > 3
+    original.risk_advice_conflict = "original" in conflicts
+    variant.risk_advice_conflict = "variant" in conflicts
+    after = comparison_evidence(original, variant)
+    assert after.scores == before.scores
+    assert after.method_status == before.method_status == "different"
+    messages = [f"Review the {side}. Stored risk and recommendation disagree." for side in conflicts]
+    assert after.review_points == messages + before.review_points
+    pages = PdfReader(BytesIO(render_saved_comparison(original, variant))).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert text.count("Stored risk and recommendation disagree.") == len(messages)
+    for message in messages:
+        assert message in text
+    assert "See the saved comparison for all checks." in text
+
+
 @pytest.mark.parametrize("status, identity, source", [
     ("not_applicable", "seed:wrong", "unknown"),
     ("confirmed", "formula:macro", "unknown"),

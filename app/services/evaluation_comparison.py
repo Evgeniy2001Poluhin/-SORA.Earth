@@ -249,8 +249,15 @@ def comparison_evidence(original, variant) -> ComparisonEvidence:
             change=_difference(a, b, same_method),
         ))
     reference_changes, review_points = _reference_evidence(original, variant)
+    # The one-page brief shows only the first three checks. Name both affected
+    # sides before listing method or reference differences.
+    risk_checks = [
+        f"Review the {side}. Stored risk and recommendation disagree."
+        for side, row in (("original", original), ("variant", variant))
+        if getattr(row, "risk_advice_conflict", False) is True
+    ]
     return ComparisonEvidence(
         method_status="matching" if same_method else "unavailable" if not (a_method and b_method) else "different",
         scores=scores, changes=changes, reference_changes=reference_changes,
-        review_points=_method_review_points(a_method, b_method) + review_points,
+        review_points=risk_checks + _method_review_points(a_method, b_method) + review_points,
     )
