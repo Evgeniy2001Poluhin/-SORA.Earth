@@ -153,38 +153,34 @@ export function WhatIf({ form, lastRun }: Props) {
   const sweepScoredCount = sweepData.filter(point => point.total !== null).length;
   const baseScore = base?.total_score;
   const sensitivityBase = wi.data?.base?.total_score;
-  const baselineMismatch = isNum(baseScore) && isNum(sensitivityBase) && baseScore !== sensitivityBase;
+  const baselineMismatch = isEsgScore(baseScore) && isEsgScore(sensitivityBase) && baseScore !== sensitivityBase;
 
-  const tornado = useMemo(()=>{
-    const v = wi.data?.variations;
-    if (!v || baselineMismatch) return [];
-    // The label states the change the server applied: its `new_value` against
-    // the value this request sent (`wi.variables`). A label written in advance
-    // ("+20%", "+1") described what the code was meant to do, and the server
-    // does something else (CO2 is +20 t/yr, and social is clamped at 10).
-    const sent = wi.variables;
-    const rows = TORNADO_ROWS.map(row => {
-      const variation = v[row.key];
-      const before = sent?.[row.key];
-      const after = variation?.new_value;
-      const change = isNum(before) && isNum(after) ? after - before : null;
-      const delta = variation?.score_change;
-      return {
-        key: row.key,
-        label: change === null ? row.name : `${row.name} ${row.amount(change)}`,
-        delta,
-        abs: Math.abs(isNum(delta) ? delta : 0),
-      };
-    });
-    // "Every parameter changes the score by exactly zero" is a claim, not an
-    // empty state (#236). `{variations:{}}` from the server used to draw all
-    // three bars reading +0.00 — a sensitivity result nobody computed. Rows
-    // the server did not answer for are dropped.
-    const answered = rows.filter(r => isNum(r.delta));
-    return answered
-      .map(r => ({ ...r, delta: r.delta as number }))
-      .sort((a,b)=>b.abs-a.abs);
-  },[wi.data, wi.variables, baselineMismatch]);
+  const { tornado, invalidEffects } = useMemo(() => {
+    const variations = wi.data?.variations;
+    const rows: { key: string; label: string; delta: number; abs: number }[] = [];
+    let invalidEffects = false;
+    if (variations && isEsgScore(sensitivityBase) && !baselineMismatch) {
+      for (const row of TORNADO_ROWS) {
+        // An omitted scenario has no measured effect to display, even as zero.
+        if (!Object.hasOwn(variations, row.key)) continue;
+        const variation = variations[row.key];
+        const before = wi.variables?.[row.key];
+        const after = variation?.new_value;
+        const score = variation?.new_score;
+        const delta = variation?.score_change;
+        // The API reports scores and changes to two decimals. Only allow
+        // floating point noise in the subtraction, never a change of 0.01 points.
+        if (!isNum(before) || !isNum(after) || !isEsgScore(score) || !isNum(delta)
+            || Math.abs(score - sensitivityBase - delta) > 1e-9) {
+          invalidEffects = true;
+          continue;
+        }
+        // Label the applied change, including any clamping by the server.
+        rows.push({ key: row.key, label: `${row.name} ${row.amount(after - before)}`, delta, abs: Math.abs(delta) });
+      }
+    }
+    return { tornado: rows.sort((a, b) => b.abs - a.abs), invalidEffects };
+  }, [wi.data, wi.variables, sensitivityBase, baselineMismatch]);
 
   const maxAbs = Math.max(0.5, ...tornado.map(t=>t.abs));
   // The baseline dot is the base form's own score at the base form's own value.
@@ -193,7 +189,9 @@ export function WhatIf({ form, lastRun }: Props) {
   // it at an x the form never had.
   const baseX = base?.[paramKey];
   const sensitivityProblem = wi.isError ? "Sensitivity calculation failed."
+    : wi.isSuccess && !isEsgScore(sensitivityBase) ? "Sensitivity did not return a valid ESG baseline."
     : baselineMismatch ? "Sensitivity returned a different ESG baseline. Retry or calculate the project again."
+    : invalidEffects ? "Some score changes could not be verified and are hidden."
     : wi.isSuccess && tornado.length === 0 ? "No sensitivity results were returned."
     : null;
 

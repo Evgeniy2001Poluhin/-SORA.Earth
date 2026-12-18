@@ -50,7 +50,7 @@ const variation = (newValue: number, change: number) => ({
  *  to 10. Score changes no canned run produces, ordered so the tornado's sort
  *  is observable: CO2 must come first. */
 const SERVER_WHATIF = {
-  base: {},
+  base: { total_score: 50 },
   variations: {
     budget: variation(180000, 1.5),
     co2_reduction: variation(140, 9.25),
@@ -130,7 +130,7 @@ describe("WhatIf on the production path", () => {
     // Social 4 raised by 2 to 6. A label written in advance said "Social +1",
     // which is what the code once said, not what was sent or returned.
     const social4 = { ...FORM, social_impact_score: 4 };
-    stubJson({ base: {}, variations: { social_impact: variation(6, 2.5) } });
+    stubJson({ base: { total_score: 50 }, variations: { social_impact: variation(6, 2.5) } });
 
     const { container } = renderWithQuery(<WhatIf form={social4} lastRun={social4} />);
 
@@ -145,7 +145,7 @@ describe("WhatIf on the production path", () => {
     // Social 9 cannot rise by 2: the server clamps it to 10, so the change it
     // applied is +1. The label follows the response, so it says +1 here.
     const social9 = { ...FORM, social_impact_score: 9 };
-    stubJson({ base: {}, variations: { social_impact: variation(10, 0.5) } });
+    stubJson({ base: { total_score: 50 }, variations: { social_impact: variation(10, 0.5) } });
 
     const { container } = renderWithQuery(<WhatIf form={social9} lastRun={social9} />);
 
@@ -157,7 +157,7 @@ describe("WhatIf on the production path", () => {
 
   it("shows a fractional increase at the CO2 limit", async () => {
     const nearLimit = { ...FORM, co2_reduction_tons_per_year: 9999.8 };
-    stubJson({ base: {}, variations: { co2_reduction: variation(10000, 0.1) } });
+    stubJson({ base: { total_score: 50 }, variations: { co2_reduction: variation(10000, 0.1) } });
 
     renderWithQuery(<WhatIf form={nearLimit} lastRun={nearLimit} />);
 
@@ -194,7 +194,7 @@ describe("WhatIf on the production path", () => {
     // truthy and each row fell back to `?? 0`, so the page drew three bars
     // claiming every parameter changes the score by exactly zero — a
     // sensitivity result nobody computed, presented as one.
-    stubJson({ base: {}, variations: {} });
+    stubJson({ base: { total_score: 50 }, variations: {} });
 
     const { container } = renderWithQuery(<WhatIf form={FORM} lastRun={FORM} />);
 
@@ -207,7 +207,7 @@ describe("WhatIf on the production path", () => {
     // Dropping the unanswered rows rather than zero-filling them: the two
     // the server did compute are real and must still be shown.
     stubJson({
-      base: {},
+      base: { total_score: 50 },
       variations: {
         co2_reduction: variation(140, 4.5),
         budget: variation(180000, -1.25),
@@ -251,10 +251,10 @@ describe("WhatIf on the production path", () => {
     let calls = 0;
     const fetch = routeFetch([
       ["POST", "/api/v1/what-if", () =>
-        jsonResponse({ ...SERVER_WHATIF, base: { total_score: ++calls === 1 ? 50 : 71.5 } })],
+        jsonResponse({ ...SERVER_WHATIF, base: { total_score: ++calls === 1 ? 71.5 : 50 } })],
     ]);
     const { container } = renderWithQuery(
-      <WhatIf form={{ ...FORM, budget_usd: 250000 }} lastRun={{ ...FORM, total_score: 71.5 }} />,
+      <WhatIf form={{ ...FORM, budget_usd: 250000 }} lastRun={{ ...FORM, total_score: 50 }} />,
     );
     const user = userEvent.setup();
 
@@ -269,6 +269,57 @@ describe("WhatIf on the production path", () => {
     expect(requests).toHaveLength(2);
     expect(requests[0].body).toMatchObject({ budget: 150000 });
     expect(requests[1].body).toEqual(requests[0].body);
+  });
+
+  it.each([undefined, null, "50", -1, 100.001])("rejects an unusable comparison baseline %s", async total_score => {
+    stubJson({ ...SERVER_WHATIF, base: { total_score } });
+    const { container } = renderWithQuery(<WhatIf form={FORM} lastRun={{ ...FORM, total_score: 50 }} />);
+    await waitFor(() => expect(screen.queryByText(/Calculating sensitivity/)).not.toBeInTheDocument());
+    expect(container.querySelectorAll(".wi-row")).toHaveLength(0);
+    expect(screen.getByRole("alert")).toHaveTextContent(/valid ESG baseline/);
+    expect(screen.getByRole("button", { name: "Retry sensitivity" })).toBeVisible();
+  });
+
+  it("keeps the verified zero and retries only on request if other effects are inconsistent", async () => {
+    let calls = 0;
+    const fetch = routeFetch([
+      ["POST", "/api/v1/what-if", () => jsonResponse(++calls === 1 ? {
+        base: { total_score: 50 },
+        variations: {
+          budget: { ...variation(180000, 1.5), new_score: 48.5 },
+          co2_reduction: { ...variation(140, 50), new_score: 100.001 },
+          social_impact: variation(10, 0),
+        },
+      } : SERVER_WHATIF)],
+    ]);
+    const { container } = renderWithQuery(
+      <WhatIf form={{ ...FORM, budget_usd: 250000 }} lastRun={{ ...FORM, total_score: 50 }} />,
+    );
+    expect(await screen.findByText("Social +2")).toBeVisible();
+    expect(container.querySelectorAll(".wi-row")).toHaveLength(1);
+    expect(screen.getByText("+0.00")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not be verified/);
+    expect(callsOf(fetch)).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Retry sensitivity" }));
+    expect(await screen.findByText("CO2 +20 t/yr")).toBeVisible();
+    expect(container.querySelectorAll(".wi-row")).toHaveLength(3);
+    expect(screen.queryByRole("alert")).toBeNull();
+    const requests = callsOf(fetch);
+    expect(requests).toHaveLength(2);
+    expect(requests[0].body).toMatchObject({ budget: 150000 });
+    expect(requests[1].body).toEqual(requests[0].body);
+  });
+
+  it("accepts fractional score changes despite floating point subtraction and rejects missing scores", async () => {
+    stubJson({ base: { total_score: 50.1 }, variations: {
+      budget: { ...variation(180000, 0.2), new_score: 50.3 },
+      co2_reduction: { new_value: 140, score_change: 2 },
+      social_impact: { ...variation(10, 0.3), new_score: 50.39 },
+    } });
+    const { container } = renderWithQuery(<WhatIf form={FORM} lastRun={{ ...FORM, total_score: 50.1 }} />);
+    expect(await screen.findByText("+0.20")).toBeVisible();
+    expect(container.querySelectorAll(".wi-row")).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not be verified/);
   });
 
   it("asks for the missing inputs before making a sensitivity request", () => {
