@@ -56,6 +56,28 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
     expect(await getHistoryIds(baseURL!, (await sessionToken(page))!)).toEqual([assessment.evaluation_id]);
   });
 
+  await test.step('the country ranking matches the returned scores without saving another evaluation', async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/evaluate/ranking'),
+      page.getByRole('button', { name: 'Country Ranking', exact: true }).click(),
+    ]);
+    expect(response.status()).toBe(200);
+    const { count, ranking } = await response.json();
+    expect(count).toBeGreaterThan(0);
+    expect(ranking).toHaveLength(count);
+    const ranked = ranking.filter((r: { error?: string }) => r.error == null);
+    expect(ranked.length).toBeGreaterThan(0);
+    for (const row of ranked) {
+      expect(row.total_score).toBeGreaterThanOrEqual(0);
+      expect(row.total_score).toBeLessThanOrEqual(100);
+    }
+    await expect(page.locator('.cr-summary')).toContainText(`${ranked.length} of ${count} countries scored.`);
+    const visible = ranked.slice(0, 15);
+    await expect(page.locator('.cr-row .cr-name')).toHaveText(visible.map((r: { country: string }) => r.country));
+    await expect(page.locator('.cr-row .cr-score')).toHaveText(visible.map((r: { total_score: number }) => r.total_score.toFixed(1)));
+    expect(await getHistoryIds(baseURL!, (await sessionToken(page))!)).toEqual([assessment.evaluation_id]);
+  });
+
   // What-If is a tab of the result card (WhatIf.tsx), not a page of its own.
   await test.step('all four effects agree with the saved baseline and the returned scenario scores', async () => {
     const [response] = await Promise.all([

@@ -137,6 +137,52 @@ describe("CountryRanking on the production path", () => {
     expect(screen.queryByText("First unavailable")).not.toBeInTheDocument();
   });
 
+  it("keeps only successful scores in range and uses a fixed 0–100 scale", async () => {
+    stubJson({
+      count: 6,
+      ranking: [
+        { country: "Above", total_score: 100.001 },
+        { country: "Maximum", total_score: 100 },
+        { country: "Failed", total_score: 92, error: "No score" },
+        { country: "Middle", total_score: 54.5 },
+        { country: "Minimum", total_score: 0 },
+        { country: "Below", total_score: -0.001 },
+      ],
+    });
+    const data = await evaluateApi.ranking(REQUEST);
+    const onPick = vi.fn();
+    renderWithQuery(
+      <CountryRanking data={data} status="success" currentCountry="Middle" onPickCountry={onPick} />,
+    );
+    expect(screen.getByText("3 of 6 countries scored.")).toBeVisible();
+    const rows = screen.getAllByRole("button");
+    expect(rows.map(row => row.querySelector(".cr-name")?.textContent)).toEqual(["Maximum", "Middle", "Minimum"]);
+    expect(rows.map(row => row.querySelector<HTMLElement>(".cr-fill")?.style.width)).toEqual(["100%", "54.5%", "0%"]);
+    rows[2].click();
+    expect(onPick).toHaveBeenCalledWith("Minimum");
+  });
+
+  it("makes a ranking with only out-of-range scores retryable", () => {
+    const onRetry = vi.fn();
+    const data = { count: 2, ranking: [{ country: "Above", total_score: 101 }, { country: "Below", total_score: -1 }] };
+    renderWithQuery(
+      <CountryRanking data={data} status="success" currentCountry="Above" onPickCountry={vi.fn()} onRetry={onRetry} />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("0 of 2 countries scored.");
+    screen.getByRole("button", { name: "Retry country ranking" }).click();
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it("distinguishes an invalid component from a missing component in ranking details", () => {
+    const row = { country: "Test", total_score: 55, environment_score: 101, economic_score: 0 };
+    renderWithQuery(
+      <CountryRanking data={{ count: 1, ranking: [row] }} status="success" currentCountry="Test" onPickCountry={vi.fn()} />,
+    );
+    expect(screen.getByRole("button", { name: /Test/ })).toHaveAttribute(
+      "title", "Environment Invalid score · Social — · Economic 0.0",
+    );
+  });
+
   it("states the attempted count after every country has failed to score", async () => {
     stubJson({ count: 1, ranking: [{ country: "Sweden", error: "No score" }] });
     const data = await evaluateApi.ranking(REQUEST);

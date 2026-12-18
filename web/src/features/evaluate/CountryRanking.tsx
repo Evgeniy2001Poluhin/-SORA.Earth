@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { isEsgScore, recordedScore } from "@/lib/format";
 import type { EvaluateRankingEntry, EvaluateRankingResponse } from "@/api/types";
 
 /** A ranking entry that actually carries a score. */
@@ -7,7 +8,7 @@ type ScoredRow = EvaluateRankingEntry & { total_score: number };
 const MAX_VISIBLE_COUNTRIES = 15;
 
 const isScored = (r: EvaluateRankingEntry | null): r is ScoredRow =>
-  typeof r?.country === "string" && r.country.trim() !== "" && Number.isFinite(r.total_score);
+  typeof r?.country === "string" && r.country.trim() !== "" && r.error == null && isEsgScore(r.total_score);
 
 type Props = {
   data: EvaluateRankingResponse | undefined;
@@ -26,11 +27,6 @@ export default function CountryRanking(props: Props) {
     return { rows: entries.filter(isScored), attempted: entries.length };
   }, [data]);
   const coverage = `${rows.length} of ${attempted} countries scored.`;
-  const maxScore = useMemo(() => {
-    let m = 100;
-    for (const r of rows) if (r.total_score > m) m = r.total_score;
-    return m;
-  }, [rows]);
 
   // No count while loading. The number was typed into this string, so it read
   // 27 whatever the server was about to score. The server's own `count` arrives
@@ -64,11 +60,14 @@ export default function CountryRanking(props: Props) {
         <span>RISK</span>
       </div>
       {rows.slice(0, MAX_VISIBLE_COUNTRIES).map((r, i) => {
-        const pct = (r.total_score / maxScore) * 100;
         const me = r.country === currentCountry;
         const risk = typeof r.risk_level === "string" ? r.risk_level : "";
         const riskClass = "cr-risk " + risk.toLowerCase();
-        const title = "env " + r.environment_score + " soc " + r.social_score + " eco " + r.economic_score;
+        const title = [
+          `Environment ${recordedScore(r.environment_score)}`,
+          `Social ${recordedScore(r.social_score)}`,
+          `Economic ${recordedScore(r.economic_score)}`,
+        ].join(" · ");
         return (
           <button
             key={r.country}
@@ -79,7 +78,7 @@ export default function CountryRanking(props: Props) {
             <span className="cr-rank">{i + 1}</span>
             <span className="cr-name">{r.country}</span>
             <span className="cr-track">
-              <span className="cr-fill" style={{ width: pct + "%" }} />
+              <span className="cr-fill" style={{ width: r.total_score + "%" }} />
             </span>
             <span className="cr-score">{r.total_score.toFixed(1)}</span>
             <span className={riskClass}>{risk}</span>
