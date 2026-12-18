@@ -23,10 +23,8 @@ type MCData = {
 type Props = {
   data: MCData | undefined;
   loading: boolean;
-  /** The run failed outright -- every simulation raised, so the server
-   *  answered 503. Distinct from "not run yet", which is what an absent
-   *  `data` used to mean for both. */
-  failed?: boolean;
+  /** Only a matching service response establishes that every simulation failed. */
+  failure?: "no_scores" | "unconfirmed";
   onRun: (n: number) => void;
 };
 
@@ -61,9 +59,10 @@ function isUsableDistribution(data: MCData | undefined): data is MCData {
 }
 
 export default function MonteCarlo(props: Props) {
-  const { data: raw, loading, failed, onRun } = props;
-  const data = isUsableDistribution(raw) ? raw : undefined;
-  const problem = failed ? "Simulation failed — no run produced a score."
+  const { data: raw, loading, failure, onRun } = props;
+  const data = !loading && !failure && isUsableDistribution(raw) ? raw : undefined;
+  const problem = failure === "no_scores" ? "Simulation failed — no run produced a score."
+    : failure === "unconfirmed" ? "Simulation results could not be confirmed."
     : raw !== undefined && !data ? "No usable simulation distribution was returned."
     : null;
   const max = useMemo(() => {

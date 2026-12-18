@@ -189,6 +189,57 @@ describe("analysis uses the submitted evaluation", () => {
     });
   });
 
+  const noScores = {
+    status: "unavailable", requested: 100, n: 0, failed: 100, reason_code: "no_successful_runs",
+  };
+
+  it.each([
+    ["connection lost", () => { throw new TypeError("disconnected"); }],
+    ["upstream outage", () => new Response("unavailable", { status: 503 })],
+    ["wrong HTTP status", () => jsonResponse(noScores, 500)],
+    ["inconsistent counts", () => jsonResponse({ ...noScores, failed: 99 }, 503)],
+    ["another request size", () => jsonResponse({ ...noScores, requested: 500, failed: 500 }, 503)],
+    ["missing reason", () => jsonResponse({ ...noScores, reason_code: undefined }, 503)],
+  ] as const)("does not infer zero scores after %s", async (_, failure) => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201), [["POST", SIM_URL, failure]]);
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await user.click(screen.getByRole("button", { name: "Monte Carlo" }));
+    await user.click(screen.getByRole("button", { name: "Run 100" }));
+
+    expect(await screen.findByText(/Simulation (failed|results)/)).toHaveTextContent("Simulation results could not be confirmed.");
+    expect(screen.queryByText(/no run produced a score/i)).toBeNull();
+    expect(screen.queryByText("MEAN")).toBeNull();
+    expect(screen.getByText(/Saved as evaluation #42/)).toBeVisible();
+    expect(callsOf(stub).filter(c => c.url === SIM_URL)).toHaveLength(1);
+    expect(saves(stub)).toHaveLength(1);
+  });
+
+  it("confirms zero successful simulations only on a matching 503 and recovers on manual retry", async () => {
+    let calls = 0;
+    const stub = serve(() => jsonResponse(SAVED(42), 201), [
+      ["POST", SIM_URL, () => ++calls === 1 ? jsonResponse(noScores, 503) : jsonResponse(SIMULATION)],
+    ]);
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await user.click(screen.getByRole("button", { name: "Monte Carlo" }));
+    await user.click(screen.getByRole("button", { name: "Run 100" }));
+    expect(await screen.findByText(/no run produced a score/i)).toHaveAttribute("role", "alert");
+    expect(calls).toBe(1);
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    await user.click(screen.getByRole("button", { name: "Run 100" }));
+    expect(await screen.findByText("22.2")).toBeVisible();
+    expect(screen.queryByText(/no run produced a score/i)).toBeNull();
+    const attempts = callsOf(stub).filter(c => c.url === SIM_URL);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1].body).toEqual(attempts[0].body);
+    expect(saves(stub)).toHaveLength(1);
+  });
+
   it("discards a late simulation from the previous calculation", async () => {
     const simulation = deferred<Response>();
     const stub = serve(() => jsonResponse({}), [

@@ -282,11 +282,21 @@ describe("MonteCarlo on the production path", () => {
     // Without the flag the panel invited the user to press Run again on a
     // request that had just failed.
     const { container } = renderWithQuery(
-      <MonteCarlo data={undefined} loading={false} failed onRun={() => {}} />,
+      <MonteCarlo data={undefined} loading={false} failure="no_scores" onRun={() => {}} />,
     );
 
     expect(container.textContent ?? "").toContain("Simulation failed");
     expect(container.textContent ?? "").not.toContain("Click \"Run\"");
+  });
+
+  it("hides stale results during a new request and an unconfirmed response", () => {
+    const { rerender } = renderWithQuery(
+      <MonteCarlo data={SERVER_RUN} loading onRun={vi.fn()} />,
+    );
+    expect(screen.queryByText("MEAN")).toBeNull();
+    rerender(<MonteCarlo data={SERVER_RUN} loading={false} failure="unconfirmed" onRun={vi.fn()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Simulation results could not be confirmed.");
+    expect(screen.queryByText("MEAN")).toBeNull();
   });
 
   it("still invites a first run when nothing has been attempted", () => {

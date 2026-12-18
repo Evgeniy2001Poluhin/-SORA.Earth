@@ -86,6 +86,14 @@ function saveFailureText(e: unknown): string {
   return "Save not confirmed. Check your history before saving again." + detail;
 }
 
+function simulationFailure(error: unknown, requested?: number): "no_scores" | "unconfirmed" {
+  if (!(error instanceof ApiError) || error.status !== 503 || !requested) return "unconfirmed";
+  const body = error.body as Record<string, unknown> | null;
+  return body?.status === "unavailable" && body.reason_code === "no_successful_runs"
+    && body.requested === requested && body.n === 0 && body.failed === requested
+    ? "no_scores" : "unconfirmed";
+}
+
 export function EvaluatePage() {
   const { data: countries } = useQuery({ queryKey:["countries"], queryFn: evaluateApi.countries });
   const qc = useQueryClient();
@@ -460,7 +468,7 @@ export function EvaluatePage() {
                 <MonteCarlo
                   data={mcMut.data}
                   loading={mcMut.isPending}
-                  failed={mcMut.isError}
+                  failure={mcMut.isError ? simulationFailure(mcMut.error, mcMut.variables?.n) : undefined}
                   onRun={(n)=>mcMut.mutate({ ...run.inputs, n })}
                 />
               ) : activeTab === "whatif" ? (
