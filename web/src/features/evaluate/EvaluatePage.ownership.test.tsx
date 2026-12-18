@@ -365,6 +365,37 @@ describe("country ranking failures", () => {
     expect(saves(stub)).toHaveLength(1);
   });
 
+  it.each([
+    [{ country: "Sweden", total_score: 72 }],
+    [{ country: "Sweden", total_score: 72 }, { country: "Norway", total_score: 60 }],
+    [{ country: "Sweden", total_score: 72 }, { country: " france ", error: "No score" }],
+  ].map(ranking => ({ ranking })))("checks the returned country set against the loaded catalogue %#", async ({ ranking }) => {
+    const countries = "/api/v1/countries";
+    const rank = "/api/v1/evaluate/ranking";
+    let attempts = 0;
+    const stub = serve(() => jsonResponse(SAVED(42), 201), [
+      ["GET", countries, () => jsonResponse({ Sweden: "Europe", France: "Europe" })],
+      ["POST", rank, () => ++attempts === 1 ? jsonResponse({ count: ranking.length, ranking }) : jsonResponse({
+        ranking: [{ country: "Sweden", total_score: 72 }, { country: "France", error: "No score" }],
+      })],
+    ]);
+    const { container } = renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await user.click(screen.getByRole("button", { name: "Country Ranking" }));
+    expect(await screen.findByText(/list of supported countries/)).toHaveAttribute("role", "alert");
+    expect(container.querySelector(".cr-row")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Retry country ranking" }));
+    expect(await screen.findByText("1 of 2 countries scored.")).toBeVisible();
+    expect(container.querySelectorAll(".cr-row")).toHaveLength(1);
+    expect(screen.queryByText(/list of supported countries/)).toBeNull();
+    expect(callsOf(stub).filter(c => c.url === countries)).toHaveLength(1);
+    expect(attempts).toBe(2);
+    expect(saves(stub)).toHaveLength(1);
+  });
+
   it("retries the same submitted country ranking without repeating or saving the evaluation", async () => {
     const rankingUrl = "/api/v1/evaluate/ranking";
     let attempts = 0;

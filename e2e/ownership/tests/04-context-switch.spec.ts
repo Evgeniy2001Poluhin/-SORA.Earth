@@ -65,11 +65,29 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
     const { count, ranking } = await response.json();
     expect(count).toBeGreaterThan(0);
     expect(ranking).toHaveLength(count);
+    await test.step('all supported countries occur once and the original country matches the saved project', async () => {
+      const catalogue = await page.request.get('/api/v1/countries');
+      expect(catalogue.status()).toBe(200);
+      const names = Object.keys(await catalogue.json()).sort();
+      expect(ranking.map((r: { country: string }) => r.country).sort()).toEqual(names);
+      const original = saved.request().postDataJSON().country;
+      expect(names).toContain(original);
+      expect(ranking.find((r: { country: string }) => r.country === original)).toMatchObject({
+        total_score: assessment.total_score,
+        environment_score: assessment.environment_score,
+        social_score: assessment.social_score,
+        economic_score: assessment.economic_score,
+        risk_level: assessment.risk_level,
+        success_probability: assessment.success_probability,
+      });
+    });
     const ranked = ranking.filter((r: { error?: string }) => r.error == null);
     expect(ranked.length).toBeGreaterThan(0);
+    let previous = 100;
     for (const row of ranked) {
       expect(row.total_score).toBeGreaterThanOrEqual(0);
-      expect(row.total_score).toBeLessThanOrEqual(100);
+      expect(row.total_score).toBeLessThanOrEqual(previous);
+      previous = row.total_score;
     }
     await expect(page.locator('.cr-summary')).toContainText(`${ranked.length} of ${count} countries scored.`);
     const visible = ranked.slice(0, 15);

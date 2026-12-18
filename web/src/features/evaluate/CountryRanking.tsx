@@ -12,8 +12,8 @@ const isScored = (r: EvaluateRankingEntry | null): r is ScoredRow =>
 
 // Every attempted country gets a row, including those without a score.
 // Check the entire response before filtering errors or selecting the top 15.
-function rankingIssue(data: EvaluateRankingResponse | undefined, entries: EvaluateRankingEntry[]) {
-  if (data?.count !== undefined && data.count !== entries.length) {
+function rankingIssue(entries: EvaluateRankingEntry[], count?: number, supported?: readonly string[]) {
+  if (count !== undefined && count !== entries.length) {
     return "Country count does not match the returned results.";
   }
   const countries = new Set<string>();
@@ -24,6 +24,14 @@ function rankingIssue(data: EvaluateRankingResponse | undefined, entries: Evalua
     if (countries.has(name)) return "The ranking lists a country more than once.";
     countries.add(name);
   }
+  // The form already loads /countries. Its keys must match exactly because
+  // selecting a row sends that key back to the project validator.
+  if (supported?.length) {
+    const expected = new Set(supported);
+    if (expected.size !== entries.length || entries.some(row => !expected.has(row?.country))) {
+      return "The ranking does not match the list of supported countries.";
+    }
+  }
   return null;
 }
 
@@ -31,17 +39,18 @@ type Props = {
   data: EvaluateRankingResponse | undefined;
   status: "idle" | "pending" | "error" | "success";
   currentCountry: string;
+  supportedCountries?: readonly string[];
   onPickCountry: (c: string) => void;
   onRetry?: () => void;
 };
 
 export default function CountryRanking(props: Props) {
-  const { data, status, currentCountry, onPickCountry, onRetry } = props;
+  const { data, status, currentCountry, supportedCountries, onPickCountry, onRetry } = props;
   const { rows, attempted, issue } = useMemo(() => {
     const entries = Array.isArray(data?.ranking) ? data.ranking : [];
-    const issue = rankingIssue(data, entries);
+    const issue = rankingIssue(entries, data?.count, supportedCountries);
     return { rows: issue ? [] : entries.filter(isScored), attempted: entries.length, issue };
-  }, [data]);
+  }, [data, supportedCountries]);
   const coverage = `${rows.length} of ${attempted} countries scored.`;
 
   if (status === "pending") {

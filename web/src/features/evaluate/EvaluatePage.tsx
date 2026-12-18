@@ -485,6 +485,7 @@ export function EvaluatePage() {
               ) : activeTab === "ranking" ? (
                 <CountryRanking
                   data={ranking}
+                  supportedCountries={countryList}
                   status={rankingStatus === "idle" ? "pending" : rankingStatus}
                   onRetry={() => requestRanking(run.inputs)}
                   currentCountry={run.inputs.country}
