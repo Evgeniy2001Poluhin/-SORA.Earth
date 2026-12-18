@@ -5,7 +5,6 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { historyApi, IncompleteHistoryError } from "../../api/endpoints/history";
 import type { HistoryParams } from "../../api/endpoints/history";
-import { errorMessage } from "@/lib/errors";
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/store/auth";
 import { historyTitle } from "@/app/access";
@@ -19,6 +18,7 @@ const RISKS: Array<"LOW" | "MED" | "HIGH"> = ["LOW", "MED", "HIGH"];
 export default function HistoryPage() {
   const nav = useNavigate();
   const [params, setParams] = useState<HistoryParams>({ limit: PAGE, offset: 0 });
+  const [exporting, setExporting] = useState(false);
   const [csvError, setCsvError] = useState<string | null>(null);
   const user = useAuth((s) => s.user);
   const phase = useAuth((s) => s.phase);
@@ -80,6 +80,8 @@ export default function HistoryPage() {
   // aborted with the session; a Blob that arrives after the account changed is
   // refused before it can become a download.
   const downloadCSV = async () => {
+    if (exporting) return;
+    setExporting(true);
     setCsvError(null);
     const started = session.epoch();
     try {
@@ -94,11 +96,14 @@ export default function HistoryPage() {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch (e) {
-      if (isSessionEnded(e) || !mounted.current) return;
+      if (isSessionEnded(e) || !mounted.current || !session.isCurrent(started)) return;
       if (e instanceof ApiError && e.status === 401) setCsvError("Sign in to export CSV");
       else if (e instanceof ApiError && e.status === 403) setCsvError("CSV export is not available for your role");
       else if (e instanceof ApiError) setCsvError(`Failed to download CSV: ${e.status}`);
-      else setCsvError(`Could not download CSV: ${errorMessage(e)}`);
+      else if (e instanceof IncompleteHistoryError) setCsvError("CSV is incomplete or invalid. Try exporting again.");
+      else setCsvError("Could not download CSV. Try exporting again.");
+    } finally {
+      if (mounted.current) setExporting(false);
     }
   };
 
@@ -146,8 +151,8 @@ export default function HistoryPage() {
             onChange={(e) => set({ date_to: e.target.value || undefined })} />
         </label>
         <button className="hist-reset" onClick={() => setParams({ limit: PAGE, offset: 0 })}>Reset</button>
-        <button className="hist-export" onClick={downloadCSV} title="Every evaluation you can read, not only the filtered page">
-          Export CSV (all)
+        <button className="hist-export" disabled={exporting} onClick={downloadCSV} title="Every evaluation you can read, not only the filtered page">
+          {exporting ? "Exporting CSV…" : "Export CSV (all)"}
         </button>
       </div>
 

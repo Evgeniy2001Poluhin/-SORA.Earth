@@ -1,4 +1,4 @@
-import { api, apiBlob, apiStream, apiWithStatus, IncompleteResponseError } from "../client";
+import { api, apiStream, apiWithStatus, IncompleteResponseError } from "../client";
 import { session } from "@/lib/session";
 import { isEsgScore } from "@/lib/format";
 import { isMock } from "../mock";
@@ -188,6 +188,30 @@ async function readHistory<T>(path: string, signal?: AbortSignal): Promise<T> {
   return data;
 }
 
+const CSV_HEADER = "ID,Name,Budget,CO2 Reduction,Social Impact,Duration (months),ESG Score,Environment,Social,Economic,Success Probability,Risk Level,Region,Date,Saved at (UTC)";
+
+async function readHistoryCsv(signal?: AbortSignal): Promise<Blob> {
+  const { res, epoch } = await apiStream("/export/csv", { ...PRIVATE, signal });
+  const type = res.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+  if (res.status !== 200 || res.headers.has("Content-Range") || type !== "text/csv") {
+    void res.body?.cancel().catch(() => undefined);
+    throw new IncompleteHistoryError();
+  }
+  const file = await res.blob();
+  session.assertCurrent(epoch);
+  // export_csv uses csv.writer, including a final newline even for no rows.
+  // Read only the header (allow a UTF-8 BOM) and the last byte. These checks
+  // catch wrong files and mid-line truncation, not missing complete records.
+  const [start, end] = await Promise.all([
+    file.slice(0, CSV_HEADER.length + 5).text(), file.slice(-1).text(),
+  ]);
+  session.assertCurrent(epoch);
+  if (!(start.startsWith(CSV_HEADER + "\r\n") || start.startsWith(CSV_HEADER + "\n")) || end !== "\n") {
+    throw new IncompleteHistoryError();
+  }
+  return file;
+}
+
 export class UnconfirmedConclusion extends Error {}
 
 export const historyApi = {
@@ -242,8 +266,8 @@ export const historyApi = {
   /** Every evaluation the caller may read, whatever the page's filters (app/api/evaluate.py export_csv). */
   exportCsv: (opts: { signal?: AbortSignal } = {}) =>
     isMock
-      ? delay(new Blob(["ID,Name\n"], { type: "text/csv" }))
-      : apiBlob("/export/csv", { ...PRIVATE, signal: opts.signal }),
+      ? delay(new Blob([CSV_HEADER + "\r\n"], { type: "text/csv" }))
+      : readHistoryCsv(opts.signal),
   remove: (id: number) => isMock ? delay({ status: "deleted" }) : api<{ status: string }>("/history/" + id, { method: "DELETE" }),
   clear: () => isMock ? delay({ status: "cleared" }) : api<{ status: string }>("/history", { method: "DELETE" }),
 };

@@ -27,6 +27,12 @@ vi.setConfig({ testTimeout: 15_000 });
 
 const EMPTY = { items: [], total: 0, limit: 20, offset: 0 };
 const EXPORT = "/api/v1/export/csv";
+const HEADER = "ID,Name,Budget,CO2 Reduction,Social Impact,Duration (months),ESG Score,Environment,Social,Economic,Success Probability,Risk Level,Region,Date,Saved at (UTC)";
+const CSV = HEADER + "\r\n1,Wind,100000,120,7,24,76,80,74,72,65,MED,Europe,2026-01-02,2026-01-02T00:00:00+00:00\r\n";
+const csv = (body = CSV, status = 200, type = "text/csv; charset=utf-8", range = false) =>
+  new Response(status === 204 ? null : body, {
+    status, headers: { "Content-Type": type, ...(range ? { "Content-Range": "bytes 0-127/900" } : {}) },
+  });
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -39,7 +45,7 @@ describe("Export CSV", () => {
   it("asks for the whole readable history, whatever the page filters say", async () => {
     const stub = routeFetch([
       ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],
-      ["GET", EXPORT, () => new Response("ID,Name\n1,a\n", { status: 200, headers: { "content-type": "text/csv" } })],
+      ["GET", EXPORT, () => csv()],
     ]);
     renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
     const user = userEvent.setup();
@@ -54,22 +60,73 @@ describe("Export CSV", () => {
     expect((stub.mock.calls.find(([u]) => String(u) === EXPORT)![1] as RequestInit).cache).toBe("no-store");
   });
 
+  it.each([
+    ["pending", () => csv(CSV, 202)],
+    ["no content", () => csv("", 204)],
+    ["partial", () => csv(CSV, 206)],
+    ["ranged", () => csv(CSV, 200, "text/csv", true)],
+    ["wrong type", () => csv(CSV, 200, "text/html")],
+    ["empty", () => csv("")],
+    ["unexpected columns", () => csv("ID,Name\n1,Wind\n")],
+    ["HTML", () => csv("<html>sign in</html>\n")],
+    ["JSON", () => csv('{"detail":"sensitive"}\n')],
+    ["truncated", () => csv(CSV.slice(0, -4))],
+  ] as const)("blocks an invalid export (%s) and accepts a fresh empty report", async (_, invalid) => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const response = vi.fn().mockImplementationOnce(invalid).mockImplementation(() => csv("\uFEFF" + HEADER + "\n"));
+    routeFetch([
+      ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],
+      ["GET", EXPORT, response],
+    ]);
+    renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
+    const button = screen.getByRole("button", { name: /Export CSV/ });
+    await userEvent.click(button);
+    await waitFor(() => expect(screen.queryByRole("alert") || click.mock.calls.length).toBeTruthy());
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/incomplete|invalid/i);
+    await userEvent.click(button);
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:csv");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("starts just one export while the download is pending", async () => {
+    const pending = deferred<Response>();
+    const exportRequest = vi.fn(() => pending.promise);
+    routeFetch([
+      ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],
+      ["GET", EXPORT, exportRequest],
+    ]);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
+    const button = screen.getByRole("button", { name: /Export CSV/ });
+    await userEvent.dblClick(button);
+    expect(exportRequest).toHaveBeenCalledOnce();
+    expect(button).toBeDisabled();
+    await act(async () => { pending.resolve(csv()); });
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(button).toBeEnabled();
+  });
+
   it("does not download A's file when the response is in but its body finishes after A signed out", async () => {
     // fetch resolved inside A's session; only reading the body outlives it --
     // the case an abort cannot stop and a check after fetch does not see.
     const file = deferred<Blob>();
+    const response = csv();
+    const read = vi.spyOn(response, "blob").mockReturnValue(file.promise);
     routeFetch([
       ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],
-      ["GET", EXPORT, () => ({ ok: true, status: 200, blob: () => file.promise }) as unknown as Response],
+      ["GET", EXPORT, () => response],
     ]);
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
     await userEvent.click(screen.getByRole("button", { name: /Export CSV/ }));
-    await new Promise((r) => setTimeout(r, 10));
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
 
     await act(async () => { await useAuth.getState().logout(); });
     await act(async () => {
-      file.resolve(new Blob(["ID,Name\n1,A's row\n"], { type: "text/csv" }));
+      file.resolve(await csv().blob());
       await new Promise((r) => setTimeout(r, 20));
     });
 

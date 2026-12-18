@@ -1,3 +1,5 @@
+import { buffer } from 'node:stream/consumers';
+import type { Page } from '@playwright/test';
 import {
   test, expect, apiHeaders,
   API, ADMIN, getAdminToken, createSpecialist, uniqueName, SPECIALIST_PASSWORD, signInUI, signOutUI,
@@ -8,6 +10,15 @@ import {
  * Scenario 3: specialist B cannot reach specialist A's record, by History,
  * by id, by CSV or by PDF; the administrator can, and the read is audited.
  */
+
+async function downloadCsv(page: Page) {
+  const ready = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV (all)', exact: true }).click();
+  const download = await ready;
+  expect(await download.failure()).toBeNull();
+  expect(download.suggestedFilename()).toBe('sora_earth_projects.csv');
+  return buffer(await download.createReadStream());
+}
 
 async function auditDetailEvents(baseURL: string, adminToken: string, evalId: number) {
   const res = await fetch(`${baseURL}${API}/admin/project-access-log?action=detail&resource_id=${evalId}&limit=500`, {
@@ -34,6 +45,17 @@ test('isolation: B sees none of A\'s record; admin reads it and the read is audi
   const recordBefore = await getRecord(baseURL!, tokenA, evalId);
   expect(recordBefore.status).toBe(200); // positive control: the owner can read it
   expect(recordBefore.body.name).toBe(nameA);
+  await test.step('owner downloads exactly the saved CSV from the history page', async () => {
+    await page.goto('/history');
+    await expect(page.locator('.hist-item')).toHaveText(new RegExp(nameA));
+    const own = await fetch(baseURL! + API + '/export/csv', { headers: apiHeaders(tokenA) });
+    expect(own.status).toBe(200);
+    const downloaded = await downloadCsv(page);
+    expect(downloaded).toEqual(Buffer.from(await own.arrayBuffer()));
+    const rows = downloaded.toString('utf8').trimEnd().split(/\r?\n/);
+    expect(rows).toHaveLength(2);
+    expect(rows[1].startsWith(String(evalId) + ',' + nameA + ',')).toBe(true);
+  });
   const allBefore = await getHistoryIds(baseURL!, adminToken);
   expect(allBefore).toContain(evalId);
   expect(await auditDetailEvents(baseURL!, adminToken, evalId)).toEqual([]);
@@ -47,6 +69,7 @@ test('isolation: B sees none of A\'s record; admin reads it and the read is audi
   await expect(page.locator('.hist-item')).toHaveCount(0);
   await expect(page.getByText(nameA)).toHaveCount(0);
   expect(await getHistoryIds(baseURL!, tokenB)).toEqual([]);
+  const downloadedB = await test.step('after switching accounts the browser downloads only the CSV header', () => downloadCsv(page));
 
   // B by id: 404, through the API and through the UI's snapshot view.
   const byId = await getRecord(baseURL!, tokenB, evalId);
@@ -59,7 +82,9 @@ test('isolation: B sees none of A\'s record; admin reads it and the read is audi
   // B's CSV export: a header and no rows -- neither A's id nor A's name.
   const csvRes = await fetch(`${baseURL}${API}/export/csv`, { headers: apiHeaders(tokenB) });
   expect(csvRes.status).toBe(200);
-  const csv = await csvRes.text();
+  const bytes = Buffer.from(await csvRes.arrayBuffer());
+  expect(downloadedB).toEqual(bytes);
+  const csv = bytes.toString('utf8');
   const lines = csv.trim().split(/\r?\n/);
   expect(lines[0].startsWith('ID,Name,')).toBe(true);
   expect(lines.slice(1).map((l) => l.split(',')[0])).not.toContain(String(evalId));
