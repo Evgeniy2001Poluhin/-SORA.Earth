@@ -340,6 +340,36 @@ def test_non_vacuity_each_advice_kind_occurs_at_least_100_times(grid_records):
     assert len(failures) == 0, f"Non-vacuity failures: {failures}. All counts: {dict(counts)}"
 
 
+@pytest.mark.parametrize("score, probability, expected", [
+    (39.99, 90, "High"), (40, 90, "Medium"), (49.99, 50, "Medium"),
+    (50, 50, "Medium"), (74.99, 90, "Medium"),
+    (75, 69.99, "Medium"), (75, 70, "Low"),
+])
+def test_risk_advice_uses_the_returned_category(
+    monkeypatch, stub_model_for_grid, score, probability, expected
+):
+    """The advice cutoff of 50 is not the High/Medium cutoff of 40."""
+    from app import main
+
+    original = main._project_scores
+
+    def with_score(*args, **kwargs):
+        _, components, cb, factors = original(*args, **kwargs)
+        return score, components, cb, factors
+
+    monkeypatch.setattr(main, "_project_scores", with_score)
+    monkeypatch.setattr(_StubRandomForest, "predict_proba",
+                        lambda self, features: [[1 - probability / 100, probability / 100]])
+    result = calculate_esg(ProjectInput(country="Sweden"))
+    assert result["total_score"] == score
+    assert result["success_probability"] == probability
+    assert result["risk_level"] == expected
+    advice = " ".join(result["recommendations"])
+    labels = re.findall(r"\b(High|Medium|Low) risk\b", advice)
+    assert labels == ([expected] if score < 50 else [])
+    assert ("candidate for assessment against green bond standards" in advice) == (expected == "Low")
+
+
 def test_green_bond_sentence_new_text(real_model):
     """Green-bond sentence: old phrase gone, new text present when condition holds.
 

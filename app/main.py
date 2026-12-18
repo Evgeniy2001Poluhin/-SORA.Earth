@@ -882,19 +882,18 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
             country_name = getattr(project, "region", None) or "this country"
             recommendations.append(f"A Strong economic rating (70) is out of reach in {country_name}: at any budget the score is capped at {s_eco_max * 100:.1f}, set by the country's GDP per capita")
 
-    # Other recommendations unchanged
+    # Scores below 50 trigger extra advice. The High risk threshold is 40.
+    risk_level = "Low" if total >= 75 and success_prob >= 70 else ("Medium" if total >= 40 else "High")
     if project.duration_months > 36:
         recommendations.append(f"Duration of {project.duration_months} months applies a penalty. Consider splitting into phases under 36 months")
     elif project.duration_months < 6:
         recommendations.append("Very short timeline may limit impact. Consider extending to 6-12 months")
     if total < 50:
-        recommendations.append("⚠️ High risk: focus on CO2 reduction and social impact as priority improvements")
-    elif total >= 75 and success_prob >= 70:
+        recommendations.append(f"{risk_level} risk. Prioritize improvements to CO2 reduction and social impact.")
+    elif risk_level == "Low":
         recommendations.append("[OK] Strong ESG profile: a candidate for assessment against green bond standards")
     if not recommendations:
         recommendations.append("Strong project across all ESG dimensions — consider scaling up")
-
-    risk_level = "Low" if total >= 75 and success_prob >= 70 else ("Medium" if total >= 40 else "High")
 
     result = {
         "total_score": total,

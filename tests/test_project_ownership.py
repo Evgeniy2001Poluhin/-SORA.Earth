@@ -1331,6 +1331,33 @@ def test_saved_pdf_openapi_declares_binary_document(client):
 # ------------------------------------------------- history filter by risk
 
 
+@pytest.mark.parametrize("country, expected", [
+    ("Germany", "High"), ("Sweden", "Medium"), ("France", "Medium"),
+])
+def test_risk_agrees_across_advice_saved_assessment_and_pdf(client, world, country, expected):
+    from io import BytesIO
+    from pypdf import PdfReader
+
+    headers = H(world.people.a)
+    payload = dict(PROJECT, region=country, budget=100_000, co2_reduction=50, social_impact=5)
+    response = client.post("/api/v1/evaluate?save=true", json=payload, headers=headers)
+    assert response.status_code == 201
+    saved = response.json()
+    assert saved["total_score"] < 50
+    assert saved["risk_level"] == expected
+    path = f"/api/v1/history/{saved['evaluation_id']}"
+    detail = client.get(path, headers=headers)
+    assert detail.status_code == 200
+    record = detail.json()
+    assert record["risk_level"] == expected
+    pdf = client.get(path + "/report.pdf", headers=headers)
+    assert pdf.status_code == 200
+    text = " ".join(" ".join(page.extract_text() for page in PdfReader(BytesIO(pdf.content)).pages).split())
+    assert f"Risk: {expected}" in text
+    for advice in (text, record["recommendation"], " ".join(saved["recommendations"])):
+        assert re.findall(r"\b(High|Medium|Low) risk\b", advice) == [expected]
+
+
 def test_a_save_stores_one_of_the_three_risk_names(client, world, make_account):
     """The names the filter below maps to are the ones calculate_esg stores."""
     saver = make_account(prefix="risk-save", role="specialist")
