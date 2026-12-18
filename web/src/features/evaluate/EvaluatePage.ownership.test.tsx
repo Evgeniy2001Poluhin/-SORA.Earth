@@ -73,6 +73,61 @@ describe("Calculate computes and saves nothing", () => {
   });
 });
 
+describe("only a confirmed calculation can replace the displayed assessment", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it.each([
+    { status: 202 }, { status: 206 }, { status: 204 }, { status: 201 },
+    { status: 503 }, { status: 200, saved: true }, { status: 200, evaluation_id: 91 },
+    { status: 200, saved: "false" },
+  ])("keeps the previous run and warns before an explicit retry for %j", async ({ status, ...markers }) => {
+    let calls = 0;
+    const stub = routeFetch([
+      ["POST", SAVE_URL, () => jsonResponse(SAVED(42), 201)],
+      ["POST", CALC_URL, () => {
+        if (++calls === 1) return status === 204 ? new Response(null, { status }) : jsonResponse({
+          ...SCORED, total_score: 97, risk_level: "Low", detail: "internal example", ...markers,
+        }, status);
+        return jsonResponse({ ...SCORED, saved: false, evaluation_id: null });
+      }],
+    ], () => jsonResponse({}));
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    const calculate = screen.getByRole("button", { name: "Calculate" });
+    await user.click(calculate);
+    const warning = await screen.findByText(/Showing the previous assessment/);
+    expect(warning).toHaveAttribute("role", "alert");
+    expect(warning).not.toHaveTextContent(/internal example|97|91/);
+    if (status === 200 || status === 201) expect(warning).toHaveTextContent(/check.*history/i);
+    expect(screen.getByRole("heading", { name: "Solar Farm" })).toBeVisible();
+    expect(screen.getByText(/Saved as evaluation #42/)).toBeVisible();
+    expect(screen.queryByText("Low risk")).toBeNull();
+    expect(callsOf(stub).filter(c => c.url === "/api/v1/predict/explain")).toHaveLength(1);
+    expect(calls).toBe(1);
+
+    await user.click(calculate);
+    expect(await screen.findByRole("heading", { name: "Offshore Wind" })).toBeVisible();
+    expect(screen.queryByText(/Showing the previous assessment|Saved as evaluation/)).toBeNull();
+    expect(calls).toBe(2);
+    expect(saves(stub)).toHaveLength(1);
+  });
+
+  it("explains an initial failure without publishing a result or a server diagnostic", async () => {
+    const stub = routeFetch([
+      ["POST", CALC_URL, () => jsonResponse({ detail: "private example" }, 503)],
+    ], () => jsonResponse({}));
+    renderAs(SPECIALIST_A);
+    await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+    expect(await screen.findByText(/Calculation not confirmed/)).toHaveAttribute("role", "alert");
+    expect(screen.queryByText(/Showing the previous|private example|Print summary/)).toBeNull();
+    expect(screen.getByText(/No evaluation yet/i)).toBeVisible();
+    expect(callsOf(stub).filter(c => c.method === "POST")).toHaveLength(1);
+  });
+});
+
 describe("analysis uses the submitted evaluation", () => {
   const SIM_URL = "/api/v1/evaluate/monte-carlo";
   const UNCERTAINTY_URL = "/api/v1/predict/uncertainty";

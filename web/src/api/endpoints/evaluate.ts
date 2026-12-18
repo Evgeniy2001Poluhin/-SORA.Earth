@@ -1,4 +1,5 @@
-import { api, apiWithStatus } from "../client";
+import { api, apiStream, apiWithStatus } from "../client";
+import { session } from "@/lib/session";
 import type { EvaluateRequest, EvaluateResponse, ExplainResponse, CountriesMap, ShapFeature, EvaluateProjectRequest,
   MonteCarloResponse, EvaluateRankingResponse, SavedEvaluation, EvaluateRankingEntry, WhatIfResponse, WhatIfVariation, WhatIfRequest } from "../types";
 import { mockEvaluate, isMock } from "../mock";
@@ -129,13 +130,28 @@ export function confirmSaved(status: number, body: unknown, expectedVariantOf?: 
   return b as SavedEvaluation;
 }
 
+/** A calculation requested no save, but the reply suggests a possible write. */
+export class UnexpectedSaveError extends Error {
+  constructor() {
+    super("Unexpected save information. Check your history before trying again.");
+    this.name = "UnexpectedSaveError";
+  }
+}
+
 // These synchronous calculations return a final result only on 200.
 // In particular a 202 or 206 can still carry plausible project scores.
 async function completedCalculation<T>(path: string, inputs: unknown, message: string, signal?: AbortSignal): Promise<T> {
-  const { status, data } = await apiWithStatus<T>(path, {
+  const { res, epoch } = await apiStream(path, {
     method: "POST", body: JSON.stringify(inputs), cache: "no-store", signal,
   });
-  if (status !== 200) throw new Error(message);
+  // Inspect the status first, even if a 201 has no readable body.
+  if (res.status !== 200 || res.headers.has("Content-Range")) {
+    void res.body?.cancel().catch(() => undefined);
+    if (res.status === 201) throw new UnexpectedSaveError();
+    throw new Error(message);
+  }
+  const data = await res.json();
+  session.assertCurrent(epoch);
   return data;
 }
 
@@ -144,7 +160,16 @@ let mockSavedId = 1000;
 export const evaluateApi = {
   countries: () => isMock ? delay(COUNTRIES, 100) : api<CountriesMap>("/countries"),
   /** Computes and writes nothing. */
-  evaluate: (b: EvaluateRequest, opts: { signal?: AbortSignal } = {}) => isMock ? delay(mockEvaluate(b)) : api<EvaluateResponse>("/evaluate", { method:"POST", body: JSON.stringify(b), cache:"no-store", signal: opts.signal }),
+  evaluate: async (b: EvaluateRequest, opts: { signal?: AbortSignal } = {}) => {
+    if (isMock) return delay(mockEvaluate(b));
+    const data = await completedCalculation<EvaluateResponse>("/evaluate", b, "Calculation not confirmed", opts.signal);
+    // Older answers omit both fields. Explicit save information must agree
+    // with an unsaved calculation before a comparison or sweep can use it.
+    if ((data?.saved !== undefined && data.saved !== false) || data?.evaluation_id != null) {
+      throw new UnexpectedSaveError();
+    }
+    return data;
+  },
   /** Computes again and saves under the signed-in account (specialist, admin). */
   save: async (b: EvaluateRequest, opts: { variantOf?: number } = {}): Promise<SavedEvaluation> => {
     const source = opts.variantOf;
@@ -154,10 +179,12 @@ export const evaluateApi = {
     const { status, data } = await apiWithStatus<unknown>("/evaluate?save=true" + query, { method:"POST", body: JSON.stringify(b), cache:"no-store" });
     return confirmSaved(status, data, source);
   },
-  explain:  (b: EvaluateRequest) => isMock ? delay(mockExplain(b)) : api<ExplainResponse>("/predict/explain", { method:"POST", body: JSON.stringify(b) }),
+  explain: (b: EvaluateRequest) => isMock ? delay(mockExplain(b))
+    : completedCalculation<ExplainResponse>("/predict/explain", b, "Explanation not confirmed"),
   ranking: (b: EvaluateProjectRequest) => isMock ? delay(mockRanking(b))
     : completedCalculation<EvaluateRankingResponse>("/evaluate/ranking", b, "Country ranking not confirmed"),
   monteCarlo: (b: EvaluateProjectRequest & { n?: number }) => isMock ? delay(mockMonteCarlo(b))
     : completedCalculation<MonteCarloResponse>("/evaluate/monte-carlo", b, "Simulation result not confirmed"),
-  whatIf: (b: WhatIfRequest) => isMock ? delay(mockWhatIf(b)) : api<WhatIfResponse>("/what-if", { method:"POST", body: JSON.stringify(b) }),
+  whatIf: (b: WhatIfRequest) => isMock ? delay(mockWhatIf(b))
+    : completedCalculation<WhatIfResponse>("/what-if", b, "Sensitivity result not confirmed"),
 };

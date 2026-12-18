@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { evaluateApi } from "@/api/endpoints/evaluate";
+import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, EvaluateProjectRequest } from "@/api/types";
 import { SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
 import "./compare.css";
@@ -93,7 +93,9 @@ function usableResult(value: unknown): value is EvaluateResponse {
     && typeof r.risk_level === "string" && ["low", "med", "medium", "high"].includes(r.risk_level.toLowerCase());
 }
 function sideAnswer(answer: PromiseSettledResult<EvaluateResponse>): SideAnswer {
-  if (answer.status === "rejected") return { error: "Calculation failed. Run both again." };
+  if (answer.status === "rejected") {
+    return { error: answer.reason instanceof UnexpectedSaveError ? answer.reason.message : "Calculation failed. Run both again." };
+  }
   return usableResult(answer.value) ? { result: answer.value } : { error: "The calculation response is incomplete or invalid. Run both again." };
 }
 function validInputs(form: EvaluateRequest): boolean {
@@ -192,7 +194,7 @@ export function ComparePage() {
         <h1 className="display">Compare two ESG projects.</h1>
         <p>Run them side-by-side and see the gap on every axis. Each project is scored by its own request; the page does not check that both were scored by the same model.</p>
         <button className="btn-primary" onClick={runBoth} disabled={comparison.isPending}>Run both</button>
-        <p>These are unsaved calculations. Editing either project requires a new comparison.</p>
+        <p>This page requests calculations without saving. Editing either project requires a new comparison.</p>
         {inputProblem && <p role="alert">Check both projects: name and country are required; budget 1,000–100,000,000,000 USD, CO₂ 0–10,000 t/yr, social impact 1–10, duration 1–120 whole months.</p>}
         {comparison.isError && <p role="alert">Comparison failed. Run both again.</p>}
       </div>

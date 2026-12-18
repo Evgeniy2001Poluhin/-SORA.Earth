@@ -53,6 +53,33 @@ describe("comparison run consistency",()=>{
   expect(container.querySelector(".cmp-diff")).toBeNull();expect(screen.getByRole("alert")).toHaveTextContent(/Calculation failed/);
   expect(requests).toHaveLength(4);
  });
+ it.each([202, 206])("excludes unfinished HTTP %i calculations from a project pair", async status => {
+  const requests = pending();
+  const {container} = renderWithQuery(<ComparePage/>);
+  await finish(requests, 0, status);
+  await waitFor(() => expect(screen.queryAllByText("Running…")).toHaveLength(0));
+  expect(container.querySelector(".cmp-diff")).toBeNull();
+  expect(container.querySelector(".cmp-winner-badge")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent(/Calculation failed/);
+  expect(requests).toHaveLength(2);
+  await userEvent.click(screen.getByRole("button", {name: "Run both"}));
+  await finish(requests, 2);
+  await difference();
+ });
+ it("asks the reader to check history if a calculation unexpectedly reports a save", async () => {
+  const requests = pending();
+  const {container} = renderWithQuery(<ComparePage/>);
+  await waitFor(() => expect(requests).toHaveLength(2));
+  await act(async () => {
+   requests[0].resolve(json(answer(60)));
+   requests[1].resolve(json({...answer(70), saved: true, evaluation_id: 91}));
+  });
+  await waitFor(() => expect(screen.queryAllByText("Running…")).toHaveLength(0));
+  expect(container.querySelector(".cmp-diff")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent(/check.*history/i);
+  expect(screen.queryByText(/These are unsaved calculations/)).toBeNull();
+  expect(requests).toHaveLength(2);
+ });
  it("disables duplicate submissions until the entire pair settles",async()=>{
   const requests=pending();renderWithQuery(<ComparePage/>);await waitFor(()=>expect(requests).toHaveLength(2));
   expect(screen.getByRole("button",{name:"Run both"})).toBeDisabled();

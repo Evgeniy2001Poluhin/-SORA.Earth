@@ -72,6 +72,21 @@ beforeEach(() => {
   seedSession(SPECIALIST_A, "tok-a");
 });
 
+describe("a sweep must not continue after a possible unexpected write", () => {
+  it.each(["body", "status"])("stops at a save signal in the %s", async signal => {
+    const { held, sweepCalls } = serveSweep();
+    const { container } = renderWhatIf();
+    await userEvent.click(sweepButton());
+    await waitFor(() => expect(sweepCalls()).toHaveLength(2));
+    held.resolve(signal === "body" ? jsonResponse({ total_score: 83, saved: true }) : new Response(null, { status: 201 }));
+    await settle();
+    expect(sweepCalls()).toHaveLength(2);
+    expect(screen.getByRole("alert")).toHaveTextContent(/check.*history/i);
+    expect(sweepButton()).toBeEnabled();
+    expect(container.querySelector(".recharts-line")).toBeNull();
+  });
+});
+
 describe("a sweep stops when its session ends", () => {
   it("stops at a 401 and sends nothing without the Bearer (the session-expired notice is the boundary's)", async () => {
     const { held, sweepCalls } = serveSweep();

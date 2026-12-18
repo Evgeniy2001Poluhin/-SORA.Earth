@@ -14,7 +14,7 @@ import { historyApi, linkedOriginalId } from "@/api/endpoints/history";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
-import { evaluateApi, SaveNotConfirmedError } from "@/api/endpoints/evaluate";
+import { evaluateApi, SaveNotConfirmedError, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, ExplainResponse, RiskLevel } from "@/api/types";
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/store/auth";
@@ -279,7 +279,10 @@ export function EvaluatePage() {
         setRun(null);
         setSubmitProblem(saveFailureText(e));
       } else {
-        toast.error(errorMessage(e));
+        const message = e instanceof UnexpectedSaveError ? e.message
+          : e instanceof ApiError && e.status === 422 ? "Check the project inputs and calculate again."
+          : "Calculation not confirmed. Please try again.";
+        setSubmitProblem(result ? message + " Showing the previous assessment." : message);
       }
     } finally {
       inFlight.current = false;

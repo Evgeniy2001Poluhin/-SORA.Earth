@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceDot, ResponsiveContainer } from "recharts";
-import { evaluateApi } from "@/api/endpoints/evaluate";
+import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateProjectRequest } from "@/api/types";
 import { ApiError } from "@/api/client";
 import { isEsgScore } from "@/lib/format";
@@ -135,6 +135,10 @@ export function WhatIf({ form, lastRun }: Props) {
         score = response?.total_score;
       } catch (e) {
         if (!live() || isSessionEnded(e)) return stop();
+        if (e instanceof UnexpectedSaveError) {
+          setSweepError("Sweep stopped. " + e.message);
+          return stop();
+        }
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
           // The session or the role refused it: the remaining points would be
           // refused too, or sent under a different session. Stop, and say so.
