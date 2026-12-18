@@ -1235,6 +1235,56 @@ def test_save_time_is_explicit_in_history_pdf_and_csv(client, world):
         assert f"Saved at: {expected}" in content
 
 
+@pytest.mark.parametrize("risk, legacy_advice, conflict", [
+    ("MEDIUM", True, True),
+    (" med ", True, True),
+    ("Low", True, True),
+    ("High", True, False),
+    ("Medium", False, False),
+    (None, True, False),
+])
+def test_legacy_risk_warning_preserves_original_evidence(
+    client, world, monkeypatch, risk, legacy_advice, conflict
+):
+    from io import BytesIO
+    from pypdf import PdfReader
+    from app import main
+
+    def no_inference(*args, **kwargs):
+        raise AssertionError("an archived assessment must not be recalculated")
+
+    monkeypatch.setattr(main, "calculate_esg", no_inference)
+    recommendation = "Review budget; " + (
+        "High risk: focus on CO2 reduction and social impact as priority improvements"
+        if legacy_advice else "High risk: check supply chain delays"
+    )
+    with world.Session.begin() as session:
+        record = session.get(Evaluation, world.a_eval)
+        record.risk_level = risk
+        record.recommendation = recommendation
+
+    path = f"/api/v1/history/{world.a_eval}"
+    headers = H(world.people.a)
+    detail = client.get(path, headers=headers)
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["risk_level"] == risk
+    assert body["recommendation"] == recommendation
+    pdf = client.get(path + "/report.pdf", headers=headers)
+    assert pdf.status_code == 200
+    pages = PdfReader(BytesIO(pdf.content)).pages
+    text = " ".join(" ".join(page.extract_text() for page in pages).split())
+    assert recommendation in text
+    assert ("Stored risk and recommendation disagree" in text) is conflict
+    assert body.get("risk_advice_conflict", False) is conflict
+    if not conflict:
+        assert "risk_advice_conflict" not in body
+    assert client.get(path + "/report.pdf", headers=H(world.people.b)).status_code == 404
+    with world.session() as session:
+        record = session.get(Evaluation, world.a_eval)
+        assert (record.risk_level, record.recommendation) == (risk, recommendation)
+
+
 def test_saved_pdf_does_not_recompute_and_matches_history(client, world, monkeypatch):
     import app.main as main
     from pypdf import PdfReader

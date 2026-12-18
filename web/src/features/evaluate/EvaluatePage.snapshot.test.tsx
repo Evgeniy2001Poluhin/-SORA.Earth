@@ -65,6 +65,23 @@ beforeEach(() => {
   seedSession(SPECIALIST_A, "tok-a");
 });
 
+describe("stored risk evidence", () => {
+  it.each([true, false, undefined])("shows a verified warning only for a flagged record (%s)", async conflict => {
+    const fetches = routeFetch([
+      ["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, risk_advice_conflict: conflict })],
+    ], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    expect(await within(card()).findByText("MED")).toBeVisible();
+    if (conflict) {
+      expect(within(card()).getByRole("alert")).toHaveTextContent("Stored risk and recommendation disagree");
+    } else {
+      expect(within(card()).queryByText(/Stored risk and recommendation disagree/)).toBeNull();
+    }
+    expect(within(card()).getByRole("button", { name: "Download saved PDF" })).toBeEnabled();
+    expect(callsOf(fetches).filter(call => call.method === "POST")).toHaveLength(0);
+  });
+});
+
 describe("a failed load is said as a failure", () => {
 
   it.each([8, "7", null, undefined])("rejects a history response with a mismatched or unverified id (%s)", async id => {

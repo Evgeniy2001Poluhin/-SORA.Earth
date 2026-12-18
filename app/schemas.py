@@ -993,6 +993,10 @@ class EvaluationView(BaseModel):
     economic_score: Optional[float] = None
     success_probability: Optional[float] = None
     recommendation: Optional[str] = None
+    risk_advice_conflict: bool = Field(
+        default=False,
+        description="Present when the legacy high-risk advice contradicts the stored risk category.",
+    )
     risk_level: Optional[str] = None
     region: Optional[str] = None
     lat: Optional[float] = None

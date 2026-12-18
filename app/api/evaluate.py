@@ -337,7 +337,18 @@ async def evaluate_project(
 
 
 _EVALUATION_FIELDS = tuple(f for f in EvaluationView.model_fields
-                           if f not in ("owner_user_id", "data_scope"))
+                           if f not in ("owner_user_id", "data_scope", "risk_advice_conflict"))
+
+# The old scorer attached this exact sentence to every total below 50.
+# Only flag that known contradiction. Never infer risk from a historic score.
+_LEGACY_HIGH_RISK_ADVICE = "High risk: focus on CO2 reduction and social impact as priority improvements"
+
+
+def _risk_advice_conflict(row):
+    if (row.risk_level or "").strip().casefold() not in {"low", "med", "medium"}:
+        return False
+    return any(part.strip() == _LEGACY_HIGH_RISK_ADVICE
+               for part in (row.recommendation or "").split(";"))
 
 
 def _saved_at_utc(row):
@@ -358,6 +369,8 @@ def _evaluation_view(row, *, service: bool, include_provenance: bool = True) -> 
         # provenance through the audited detail route.
         fields.pop("calculation_provenance", None)
     fields["saved_at_utc"] = _saved_at_utc(row)
+    if _risk_advice_conflict(row):
+        fields["risk_advice_conflict"] = True
     if service:
         fields["owner_user_id"] = str(row.owner_user_id) if row.owner_user_id else None
         fields["data_scope"] = row.data_scope

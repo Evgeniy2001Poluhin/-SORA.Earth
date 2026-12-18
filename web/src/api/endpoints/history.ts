@@ -21,6 +21,7 @@ export type HistoryItem = {
   economic_score: number | null;
   success_probability: number | null;
   recommendation: string | null;
+  risk_advice_conflict?: boolean;
   risk_level: string | null;
   region: string | null;
   lat: number | null;

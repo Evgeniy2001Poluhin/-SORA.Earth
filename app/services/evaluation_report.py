@@ -102,8 +102,10 @@ def render_saved_evaluation(row):
         ("Environment score", score_text(row.environment_score)), ("Social score", score_text(row.social_score)),
         ("Economic score", score_text(row.economic_score)), ("Risk", row.risk_level),
         (probability_label, _probability_text(row.success_probability)),
-        ("Recommendations", row.recommendation),
     ]
+    if getattr(row, "risk_advice_conflict", False) is True:
+        fields.append(("Warning", "Stored risk and recommendation disagree. Review this assessment before using it."))
+    fields.append(("Recommendations", row.recommendation))
     variant = getattr(row, "variant_of_evaluation_id", None)
     if variant is not None:
         fields.append(("Variant of evaluation", variant))

@@ -646,6 +646,11 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
         <Row k="Duration (months)" v={it.duration_months ?? "—"}/>
         <Row k="Saved" v={formatSavedAt(it)}/>
       </div>
+      {it.risk_advice_conflict === true && (
+        <p role="alert" className="ev-snapshot-error">
+          Stored risk and recommendation disagree. Review this assessment before using it.
+        </p>
+      )}
       <p className="ev-save-note">
         As stored when it was saved; not recalculated. A new calculation uses the current settings.
         {!recordedCountry(it) && " Country was not recorded; choose one for the new calculation."}
