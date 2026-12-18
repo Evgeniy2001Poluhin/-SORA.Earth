@@ -3,7 +3,12 @@ import { useMutation } from "@tanstack/react-query";
 import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, EvaluateProjectRequest } from "@/api/types";
 import { isEsgScore } from "@/lib/format";
-import { isProbabilityPercent, SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
+import { calculationModelText, probabilitySource } from "../evaluate/calculationModel";
+import {
+  isProbabilityPercent, FORMULA_PROBABILITY_LABEL, FORMULA_PROBABILITY_NOTE,
+  SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE,
+  UNRECORDED_PROBABILITY_LABEL, UNRECORDED_PROBABILITY_NOTE,
+} from "../evaluate/successProbabilityNote";
 import "./compare.css";
 
 const PRESETS: { id: string; label: string; body: EvaluateRequest }[] = [
@@ -14,6 +19,13 @@ const PRESETS: { id: string; label: string; body: EvaluateRequest }[] = [
 ];
 
 type Side = "A" | "B";
+
+// The calculation returns scores to hundredths. Use the same precision
+// for the two cards, the signed B − A differences and the higher score.
+const hundredths = (n: number) => Math.round(n * 100);
+const change = (a: number, b: number) => (hundredths(b) - hundredths(a)) / 100;
+const points = (n: number) => (hundredths(n) / 100).toFixed(2).replace(/(\.\d)0$/, "$1");
+const signed = (n: number) => (n > 0 ? "+" : "") + points(n);
 
 function Field(props: { label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number }) {
   return (
@@ -40,7 +52,7 @@ function Bar(props: { label: string; v: number; tone: string }) {
   const w = Math.max(0, Math.min(100, props.v));
   return (
     <div className="cmp-bar">
-      <div className="cmp-bar-head"><span>{props.label}</span><span className="tabular">{props.v.toFixed(1)}</span></div>
+      <div className="cmp-bar-head"><span>{props.label}</span><span className="tabular">{points(props.v)}</span></div>
       <div className="cmp-bar-track"><span className={"cmp-bar-fill " + props.tone} style={{ width: w + "%" }} /></div>
     </div>
   );
@@ -53,6 +65,9 @@ function ResultCard(props: { side: Side; result: EvaluateResponse | undefined; l
   // `r.total_score.toFixed(1)` and take the page down (#236). Guarded on
   // the score itself: a comparison with no score is not a result.
   if (!r || r.total_score == null) return <div className="cmp-result empty">Press Run to evaluate.</div>;
+  const { formula, identity } = probabilitySource(r.calculation_provenance, r.model_identity);
+  const label = formula ? FORMULA_PROBABILITY_LABEL : identity ? SUCCESS_PROBABILITY_LABEL : UNRECORDED_PROBABILITY_LABEL;
+  const note = formula ? FORMULA_PROBABILITY_NOTE : identity ? SUCCESS_PROBABILITY_NOTE : UNRECORDED_PROBABILITY_NOTE;
   const risk = r.risk_level.toLowerCase();
   const tone = risk === "low" || risk === "high" ? risk : "med";
   return (
@@ -60,12 +75,17 @@ function ResultCard(props: { side: Side; result: EvaluateResponse | undefined; l
       {/* Higher ESG index is what this is: a weighted formula over the three
           axes and duration (app/main.py calculate_esg), not a forecast of which
           project succeeds, so it is not called a winner. */}
-      {props.isWinner && <span className="cmp-winner-badge">★ Higher ESG index · Δ {(Math.abs(props.delta||0)).toFixed(1)}</span>}
+      {props.isWinner && <span className="cmp-winner-badge">★ Higher ESG index · Δ (B − A) {signed(props.delta ?? 0)}</span>}
       <div className="cmp-score-row">
-        <div className="cmp-score tabular">{r.total_score.toFixed(1)}</div>
+        <div className="cmp-score tabular">{points(r.total_score)}</div>
         <span className={"cmp-risk " + tone}>{r.risk_level} risk</span>
       </div>
-      <div className="cmp-score-sub">/ 100 · ESG SCORE · <span title={SUCCESS_PROBABILITY_NOTE}>success {r.success_probability.toFixed(1)}% · unvalidated</span></div>
+      <div className="cmp-score-sub">/ 100 · ESG SCORE</div>
+      <div className="cmp-estimate">
+        <strong>{label} · {points(r.success_probability)}%</strong>
+        {identity && <div>{calculationModelText(identity)}</div>}
+        <p>{note}</p>
+      </div>
       <Bar label="Environment" v={r.environment_score} tone="env" />
       <Bar label="Social"      v={r.social_score}      tone="soc" />
       <Bar label="Economic"    v={r.economic_score}    tone="eco" />
@@ -153,10 +173,10 @@ export function ComparePage() {
   const diff = useMemo(() => {
     if (!ra || !rb) return null;
     return {
-      total: rb.total_score - ra.total_score,
-      env: rb.environment_score - ra.environment_score,
-      soc: rb.social_score - ra.social_score,
-      eco: rb.economic_score - ra.economic_score,
+      total: change(ra.total_score, rb.total_score),
+      env: change(ra.environment_score, rb.environment_score),
+      soc: change(ra.social_score, rb.social_score),
+      eco: change(ra.economic_score, rb.economic_score),
     };
   }, [ra, rb]);
 
@@ -187,9 +207,6 @@ export function ComparePage() {
     </section>
   );
 
-  const winner = diff && diff.total !== 0 ? (diff.total > 0 ? "B" : "A") : null;
-  const dsign = (n: number) => (n >= 0 ? "+" + n.toFixed(1) : n.toFixed(1));
-
   return (
     <div className="cmp-page">
       <div className="cmp-hero">
@@ -207,18 +224,18 @@ export function ComparePage() {
       </div>
 
       {diff && (
-        <div className={"cmp-diff " + (winner ? "winner-" + winner : "")}>
+        <div className={"cmp-diff " + (winnerSide ? "winner-" + winnerSide : "")}>
           <div className="cmp-diff-head">
             <span className="eyebrow">DIFFERENCE</span>
-            {winner ? (
-              <span>Higher ESG index: {winner === "A" ? batch?.inputs.A.project_name : batch?.inputs.B.project_name} by Δ {dsign(Math.abs(diff.total))}</span>
+            {winnerSide ? (
+              <span>Higher ESG index: {batch?.inputs[winnerSide].project_name} · Δ (B − A) {signed(diff.total)}</span>
             ) : <span>Tie on ESG index</span>}
           </div>
           <div className="cmp-diff-axes">
-            <div><span>Environment</span><b className={diff.env >= 0 ? "pos" : "neg"}>{dsign(diff.env)}</b></div>
-            <div><span>Social</span><b className={diff.soc >= 0 ? "pos" : "neg"}>{dsign(diff.soc)}</b></div>
-            <div><span>Economic</span><b className={diff.eco >= 0 ? "pos" : "neg"}>{dsign(diff.eco)}</b></div>
-            <div><span>Total</span><b className={diff.total >= 0 ? "pos" : "neg"}>{dsign(diff.total)}</b></div>
+            <div><span>Environment</span><b className={diff.env >= 0 ? "pos" : "neg"}>{signed(diff.env)}</b></div>
+            <div><span>Social</span><b className={diff.soc >= 0 ? "pos" : "neg"}>{signed(diff.soc)}</b></div>
+            <div><span>Economic</span><b className={diff.eco >= 0 ? "pos" : "neg"}>{signed(diff.eco)}</b></div>
+            <div><span>Total</span><b className={diff.total >= 0 ? "pos" : "neg"}>{signed(diff.total)}</b></div>
           </div>
           <div className="cmp-diff-note">Positive Δ means Project B has the higher ESG index.</div>
         </div>

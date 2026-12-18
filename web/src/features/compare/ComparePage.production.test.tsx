@@ -106,7 +106,7 @@ describe("ComparePage's difference is an ESG index, not a verdict", () => {
     await runBoth();
 
     await waitFor(
-      () => expect(screen.getByText("Higher ESG index: Offshore Wind by Δ +6.5")).toBeInTheDocument(),
+      () => expect(screen.getByText("Higher ESG index: Offshore Wind · Δ (B − A) +6.5")).toBeInTheDocument(),
       { timeout: 3000 },
     );
     const badge = container.querySelector(".cmp-winner-badge")?.textContent ?? "";

@@ -20,13 +20,16 @@
 .cmp-result.is-winner{background:linear-gradient(180deg,rgba(123,94,42,.10),var(--bg-3));border-color:rgba(123,94,42,.30);}
 .cmp-result.empty,.cmp-result.loading{color:var(--muted);text-align:center;padding:32px 16px;}
 .cmp-winner-badge{position:absolute;top:-10px;right:12px;background:var(--planet);color:#F5EDD8;font-size:11px;font-weight:700;letter-spacing:.08em;padding:4px 10px;border-radius:999px;box-shadow:0 4px 12px -2px rgba(123,94,42,.50);}
-.cmp-score-row{display:flex;align-items:baseline;gap:12px;margin-bottom:2px;}
+.cmp-score-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;margin-bottom:2px;}
 .cmp-score{font-size:42px;font-weight:700;letter-spacing:-.02em;color:var(--text);font-family:var(--f-display);}
 .cmp-risk{font-size:11px;font-weight:700;letter-spacing:.08em;padding:3px 8px;border-radius:6px;text-transform:uppercase;}
 .cmp-risk.low{background:rgba(60,140,80,.16);color:#2d6a3e;}
 .cmp-risk.med{background:rgba(180,130,30,.16);color:#7a5210;}
 .cmp-risk.high{background:rgba(180,60,40,.16);color:#8a2f20;}
 .cmp-score-sub{font-size:11px;color:var(--muted);letter-spacing:.06em;margin-bottom:14px;text-transform:uppercase;}
+
+.cmp-estimate{margin-bottom:14px;font-size:13px;line-height:1.5;overflow-wrap:anywhere;}
+.cmp-estimate p{margin:4px 0 0;color:var(--muted);}
 
 /* Bars */
 .cmp-bar{margin-bottom:10px;}

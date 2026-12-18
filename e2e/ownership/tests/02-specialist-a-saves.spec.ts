@@ -1,7 +1,7 @@
 import {
   test, expect, apiHeaders,
   getAdminToken, createSpecialist, uniqueName, SPECIALIST_PASSWORD, signInUI, signOutUI,
-  fillEvaluationForm, saveButton, isSaveRequest, getHistory, getHistoryIds, getRecord, sessionToken, pdfText,
+  fillEvaluationForm, saveButton, isCalculateRequest, isSaveRequest, getHistory, getHistoryIds, getRecord, sessionToken, pdfText,
 } from './helpers';
 
 /**
@@ -17,6 +17,43 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   await signInUI(page, username, SPECIALIST_PASSWORD, '/history');
   const tokenA = (await sessionToken(page))!;
   expect(await getHistoryIds(baseURL!, tokenA)).toEqual([]);
+
+  await test.step('the unsaved comparison matches both calculations and their signed difference', async () => {
+    const results = ['Solar Farm', 'Offshore Wind'].map(name =>
+      page.waitForResponse(r => isCalculateRequest(r.request()) && r.request().postDataJSON().project_name === name));
+    await page.getByRole('navigation').getByRole('link', { name: 'Compare', exact: true }).click();
+    const pair = await Promise.all(results);
+    const scores: number[] = [];
+    for (const [index, response] of pair.entries()) {
+      expect(response.status()).toBe(200);
+      const result = await response.json();
+      expect(result).toMatchObject({ saved: false, evaluation_id: null });
+      expect(result.calculation_provenance.model).toMatchObject({ status: 'confirmed', identity: result.model_identity });
+      expect(result.model_identity).toMatch(/^(seed|active):.+$/);
+      const card = page.locator('.cmp-result').nth(index);
+      await expect(card.locator('.cmp-estimate')).toContainText(result.model_identity);
+      await expect(card.locator('.cmp-estimate')).toContainText('ML success probability · unvalidated');
+      expect(Number(await card.locator('.cmp-score').textContent())).toEqual(result.total_score);
+      scores.push(result.total_score);
+    }
+    const signedDelta = Number((scores[1] - scores[0]).toFixed(2));
+    const total = page.locator('.cmp-diff-axes > div').filter({ hasText: 'Total' }).locator('b');
+    await expect(total).toBeVisible();
+    expect(Number(await total.textContent())).toBe(signedDelta);
+    if (signedDelta === 0) {
+      await expect(page.locator('.cmp-diff-head')).toContainText('Tie on ESG index');
+    } else {
+      const higher = pair[signedDelta > 0 ? 1 : 0].request().postDataJSON().project_name;
+      await expect(page.locator('.cmp-diff-head')).toContainText('Higher ESG index: ' + higher);
+    }
+    const original = page.viewportSize()!;
+    for (const viewport of [{ width: 390, height: 844 }, original]) {
+      await page.setViewportSize(viewport);
+      await expect(page.locator('.cmp-estimate')).toHaveCount(2);
+      expect(await page.locator('.cmp-page').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    }
+    expect(await getHistoryIds(baseURL!, tokenA)).toEqual([]);
+  });
 
   await page.goto('/evaluate');
   const projectName = `SpecialistA-Project-${Date.now()}`;

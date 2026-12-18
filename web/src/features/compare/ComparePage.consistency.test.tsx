@@ -17,7 +17,7 @@ async function finish(requests: ReturnType<typeof pending>, start=0, bStatus=200
  await waitFor(()=>expect(requests.length).toBe(start+2));
  await act(async()=>{requests[start].resolve(json(answer(60)));requests[start+1].resolve(json(answer(70),bStatus));});
 }
-async function difference() { await screen.findByText("Higher ESG index: Offshore Wind by Δ +10.0"); }
+async function difference() { await screen.findByText("Higher ESG index: Offshore Wind · Δ (B − A) +10.0"); }
 beforeEach(()=>vi.restoreAllMocks());
 describe("comparison run consistency",()=>{
  it("withdraws the comparison when an input changes, without issuing new requests",async()=>{
@@ -131,10 +131,60 @@ describe("comparison run consistency",()=>{
    requests[2].resolve(json({...answer(0), success_probability: 0, risk_level: "high"}));
    requests[3].resolve(json({...answer(100), success_probability: 100, risk_level: "LOW"}));
   });
-  expect(await screen.findByText("Higher ESG index: Offshore Wind by Δ +100.0")).toBeVisible();
+  expect(await screen.findByText("Higher ESG index: Offshore Wind · Δ (B − A) +100.0")).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(container.querySelector(".cmp-risk.high")).toHaveTextContent(/high risk/i);
   expect(container.querySelector(".cmp-risk.low")).toHaveTextContent(/low risk/i);
+  expect(requests).toHaveLength(4);
+ });
+ it.each([
+  {a: 60.01, b: 60.02, higher: "Offshore Wind", delta: "+0.01", side: 1},
+  {a: 60.02, b: 60.01, higher: "Solar Farm", delta: "-0.01", side: 0},
+ ])("shows hundredths and signed B minus A when $higher has a small advantage", async ({a, b, higher, delta, side}) => {
+  const requests = pending();
+  const {container} = renderWithQuery(<ComparePage/>);
+  await waitFor(() => expect(requests).toHaveLength(2));
+  await act(async () => {
+   requests[0].resolve(json(answer(a)));
+   requests[1].resolve(json(answer(b)));
+  });
+  await waitFor(() => expect(container.querySelector(".cmp-diff")).not.toBeNull());
+  expect(Array.from(container.querySelectorAll(".cmp-score"), el => el.textContent)).toEqual([String(a), String(b)]);
+  expect(container.querySelector(".cmp-diff-head")).toHaveTextContent(`Higher ESG index: ${higher} · Δ (B − A) ${delta}`);
+  expect(container.querySelectorAll(".cmp-result")[side].querySelector(".cmp-winner-badge")).toHaveTextContent("0.01");
+  expect(Array.from(container.querySelectorAll(".cmp-diff-axes b"), el => el.textContent)).toEqual(Array(4).fill(delta));
+  expect(container.querySelectorAll(".cmp-result")[side].querySelector(".cmp-bar .tabular")).toHaveTextContent("60.02");
+ });
+
+ it("keeps the probability source and limitations specific to each project", async () => {
+  const requests = pending();
+  const {container} = renderWithQuery(<ComparePage/>);
+  await waitFor(() => expect(requests).toHaveLength(2));
+  const model = {status: "confirmed", identity: "seed:pair-123"};
+  await act(async () => {
+   requests[0].resolve(json({...answer(60), calculation_provenance: {model: {status: "not_applicable"}}}));
+   requests[1].resolve(json({...answer(70), model_identity: model.identity, calculation_provenance: {model}}));
+  });
+  await waitFor(() => expect(container.querySelector(".cmp-diff")).not.toBeNull());
+  const [a, b] = container.querySelectorAll(".cmp-result");
+  expect(a).toHaveTextContent("Formula-based success probability · unvalidated");
+  expect(a).not.toHaveTextContent(/seed:|administrative proxy/);
+  expect(b).toHaveTextContent("ML success probability · unvalidated");
+  expect(b).toHaveTextContent("seed:pair-123");
+  expect(b).toHaveTextContent(/administrative proxy/);
+
+  await userEvent.click(screen.getByRole("button", {name: "Run both"}));
+  await waitFor(() => expect(requests).toHaveLength(4));
+  await act(async () => {
+   requests[2].resolve(json({...answer(65), model_identity: "seed:other", calculation_provenance: {model}}));
+   requests[3].resolve(json(answer(71)));
+  });
+  await waitFor(() => expect(container.querySelector(".cmp-diff")).not.toBeNull());
+  for (const card of container.querySelectorAll(".cmp-result")) {
+   expect(card).toHaveTextContent("Success probability · unvalidated");
+   expect(card).toHaveTextContent(/probability source could not be verified/);
+   expect(card).not.toHaveTextContent(/seed:|administrative proxy|Formula-based/);
+  }
   expect(requests).toHaveLength(4);
  });
  it("restores a valid comparison after rerunning the edited inputs",async()=>{
