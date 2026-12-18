@@ -78,10 +78,17 @@ describe("a sweep must not continue after a possible unexpected write", () => {
     const { container } = renderWhatIf();
     await userEvent.click(sweepButton());
     await waitFor(() => expect(sweepCalls()).toHaveLength(2));
+    // The independently debounced sensitivity request can finish before
+    // point two. Exercise both alerts deterministically, even on a fast run.
+    const sensitivity = await screen.findByText("Sensitivity did not return a valid ESG baseline.");
+    expect(sensitivity).toHaveAttribute("role", "alert");
     held.resolve(signal === "body" ? jsonResponse({ total_score: 83, saved: true }) : new Response(null, { status: 201 }));
     await settle();
     expect(sweepCalls()).toHaveLength(2);
-    expect(screen.getByRole("alert")).toHaveTextContent(/check.*history/i);
+    expect(screen.getByText("Sweep stopped. Unexpected save information. Check your history before trying again."))
+      .toHaveAttribute("role", "alert");
+    expect(sensitivity).toBeVisible();
+    expect(screen.getAllByRole("alert")).toHaveLength(2);
     expect(sweepButton()).toBeEnabled();
     expect(container.querySelector(".recharts-line")).toBeNull();
   });
@@ -141,7 +148,7 @@ describe("a sweep stops when the role is refused", () => {
     await waitFor(() => expect(sweepCalls()).toHaveLength(2));
 
     held.resolve(new Response("no", { status: 403 }));
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Sweep stopped: not available for your role."));
+    expect(await screen.findByText("Sweep stopped: not available for your role.")).toHaveAttribute("role", "alert");
 
     expect(sweepCalls()).toHaveLength(2);
     expect(sweepButton()).toHaveTextContent("Run sweep");
@@ -206,7 +213,7 @@ describe("a sweep with no scores", () => {
 
     expect(callsOf(stub).filter(call => call.url === EVALUATE)).toHaveLength(12);
     expect(container.querySelector(".recharts-responsive-container")).toBeNull();
-    expect(screen.getByRole("alert")).toHaveTextContent("No valid scores were returned for this sweep.");
+    expect(screen.getByText("No valid scores were returned for this sweep.")).toHaveAttribute("role", "alert");
   });
 });
 
