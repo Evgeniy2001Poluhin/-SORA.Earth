@@ -1,4 +1,4 @@
-import { api, apiStream, apiWithStatus, IncompleteResponseError } from "../client";
+import { api, ApiError, apiStream, IncompleteResponseError } from "../client";
 import { session } from "@/lib/session";
 import { isEsgScore } from "@/lib/format";
 import { isMock } from "../mock";
@@ -171,10 +171,10 @@ export class IncompleteHistoryError extends IncompleteResponseError {
   }
 }
 
-// A pending or partial response may contain a well-formed record, even
-// with the correct ID. Never put it in the account's query cache.
-async function readHistory<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const { res, epoch } = await apiStream(path, { ...PRIVATE, signal });
+// Even a well-formed partial response can carry the expected ID or note.
+// Only a complete response may enter the cache or confirm a write.
+async function historyJson<T>(path: string, init: RequestInit): Promise<T> {
+  const { res, epoch } = await apiStream(path, { ...init, ...PRIVATE });
   if (res.status !== 200 || res.headers.has("Content-Range")) {
     void res.body?.cancel().catch(() => undefined);
     throw new IncompleteHistoryError();
@@ -217,20 +217,24 @@ export class UnconfirmedConclusion extends Error {}
 export const historyApi = {
   async comparison(id: number, signal?: AbortSignal): Promise<SavedComparison | null> {
     if (isMock || !Number.isSafeInteger(id) || id <= 0) return null;
-    const { status, data } = await apiWithStatus<SavedComparison | null>("/history/" + id + "/comparison", { ...PRIVATE, signal });
-    return status === 200 && validComparison(data, id) ? data : null;
+    const data = await historyJson<SavedComparison | null>("/history/" + id + "/comparison", { signal });
+    return validComparison(data, id) ? data : null;
   },
   async saveComparisonNote(id: number, note: string | null, previousNote: string | null) {
     // A write can commit even if the acknowledgement is lost. Never replace
     // the editor's draft with an unchecked response or infer deletion from {}.
     try {
-      const { status, data } = await apiWithStatus<{ note?: unknown } | null>("/history/" + id + "/comparison-note", {
-        ...PRIVATE, method: "PUT", body: JSON.stringify({ note, previous_note: previousNote }),
+      const data = await historyJson<{ note?: unknown } | null>("/history/" + id + "/comparison-note", {
+        method: "PUT", body: JSON.stringify({ note, previous_note: previousNote }),
       });
-      if (status !== 200 || data?.note !== note) throw new UnconfirmedConclusion();
+      if (data?.note !== note) throw new UnconfirmedConclusion();
       return { note };
     } catch (error) {
-      if (error instanceof SyntaxError || error instanceof TypeError) throw new UnconfirmedConclusion();
+      // An intermediary may fail after the database has committed the note.
+      if (error instanceof IncompleteHistoryError || error instanceof TypeError ||
+          (error instanceof ApiError && (error.status === 408 || error.status >= 500))) {
+        throw new UnconfirmedConclusion();
+      }
       throw error;
     }
   },
@@ -238,7 +242,7 @@ export const historyApi = {
     if (!isMock) {
       const q = new URLSearchParams();
       Object.entries(p).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "") q.set(k, String(v)); });
-      const page = await readHistory<HistoryPage>("/history" + (q.toString() ? "?" + q : ""), opts.signal);
+      const page = await historyJson<HistoryPage>("/history" + (q.toString() ? "?" + q : ""), opts);
       // get_history echoes both parameters. A stale page or a short result
       // cannot support the displayed count, page average or destinations.
       const { offset = 0, limit = 50 } = p;
@@ -259,7 +263,7 @@ export const historyApi = {
     return delay({ items: f.slice(off, off + lim), total: f.length, limit: lim, offset: off });
   },
   getById: (id: number, opts: { signal?: AbortSignal } = {}): Promise<HistoryItem> => {
-    if (!isMock) return readHistory<HistoryItem>("/history/" + id, opts.signal);
+    if (!isMock) return historyJson<HistoryItem>("/history/" + id, opts);
     const found = ITEMS.find((x) => x.id === id);
     return found ? delay(found) : Promise.reject(new Error("API 404: Evaluation not found"));
   },

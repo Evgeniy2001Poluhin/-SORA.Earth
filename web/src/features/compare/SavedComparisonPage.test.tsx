@@ -63,6 +63,12 @@ const PAIR: SavedComparison = {
 const DIFFERENT: SavedComparison["evidence"] = {
   ...EVIDENCE, method_status: "different", scores: EVIDENCE.scores.map(row => ({ ...row, change: null })),
 };
+function ranged(data: unknown) {
+  const response = jsonResponse(data);
+  response.headers.set("Content-Range", "bytes 0-127/4096");
+  return response;
+}
+
 function serve(override: Partial<SavedComparison> = {}) {
   return routeFetch([["GET", PATH, () => jsonResponse({ ...PAIR, ...override })]]);
 }
@@ -304,6 +310,20 @@ describe("saved comparison", () => {
     expect(callsOf(fetches).map(({ method, url }) => [method, url])).toEqual([["GET", PATH]]);
   });
 
+  it("rejects a ranged comparison before rendering and recovers on an explicit read", async () => {
+    const reads = [ranged({ ...PAIR, note: "Incomplete note" }), jsonResponse({ ...PAIR, note: "Current note" })];
+    const fetches = routeFetch([["GET", PATH, () => reads.shift()!]]);
+    openComparison();
+    await waitFor(() => expect(screen.queryByText("Loading saved comparison…")).not.toBeInTheDocument());
+    expect(screen.queryByLabelText("Specialist conclusion")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Download comparison PDF" })).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not load/i);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByDisplayValue("Current note")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Download comparison PDF" })).toBeEnabled();
+    expect(callsOf(fetches).map(call => call.method)).toEqual(["GET", "GET"]);
+  });
+
   it("shows the same empty failure for a forbidden or missing pair", async () => {
     const fetches = routeFetch([["GET", PATH, () => jsonResponse({}, 404)]]);
     openComparison();
@@ -370,6 +390,8 @@ describe("saved comparison", () => {
   });
 
   it.each([
+    ["ranged acknowledgement", () => ranged({ note: "Check sources" })],
+    ["gateway timeout after commit", () => jsonResponse({}, 504)],
     ["missing note", () => jsonResponse({})],
     ["wrong text", () => jsonResponse({ note: "Unrelated response" })],
     ["wrong type", () => jsonResponse({ note: 123 })],
@@ -408,11 +430,15 @@ describe("saved comparison", () => {
     expect(callsOf(fetches).map(call => call.method)).toEqual(["GET", "PUT", "GET"]);
   });
 
-  it.each([true, false])("only confirms a removal on an explicit null note (%s)", async confirmed => {
+  it.each([
+    ["complete", () => jsonResponse({ note: null }), true],
+    ["missing", () => jsonResponse({}), false],
+    ["ranged", () => ranged({ note: null }), false],
+  ] as const)("only confirms a removal on an explicit null note (%s)", async (_, reply, confirmed) => {
     const user = userEvent.setup();
     const fetches = routeFetch([
       ["GET", PATH, () => jsonResponse({ ...PAIR, note: "Existing note" })],
-      ["PUT", NOTE_PATH, () => jsonResponse(confirmed ? { note: null } : {})],
+      ["PUT", NOTE_PATH, reply],
     ]);
     openComparison();
     const editor = await screen.findByLabelText("Specialist conclusion");
@@ -421,6 +447,10 @@ describe("saved comparison", () => {
     await waitFor(() => expect(editor).toBeEnabled());
     expect(editor).toHaveValue("");
     expect(!!screen.queryByText("Conclusion removed.")).toBe(confirmed);
+    if (!confirmed) {
+      expect(screen.getByRole("alert")).toHaveTextContent(/could not confirm/i);
+      expect(screen.getByRole("button", { name: "Save conclusion" })).toBeDisabled();
+    }
     expect(screen.getByRole("button", { name: "Download comparison PDF" })).toHaveProperty("disabled", !confirmed);
     expect(callsOf(fetches).map(call => call.method)).toEqual(["GET", "PUT"]);
   });
@@ -520,6 +550,7 @@ describe("saved comparison", () => {
     ["invalid value", jsonResponse({ ...PAIR, note: { text: "Unrelated note" } })],
     ["incomplete evidence", jsonResponse({ ...PAIR, note: "Unrelated note", evidence: { ...EVIDENCE, scores: [] } })],
     ["partial content", jsonResponse({ ...PAIR, note: "Unrelated note" }, 206)],
+    ["ranged review", ranged({ ...PAIR, note: "Unrelated note" })],
     ["wrong variant", jsonResponse({ ...PAIR, note: "Unrelated note", variant: { ...VARIANT, id: 9 } })],
     ["broken link", jsonResponse({ ...PAIR, note: "Unrelated note", variant: { ...VARIANT, source_evaluation_id: 9 } })],
     ["different pair", jsonResponse({ ...PAIR, note: "Unrelated note", original: { ...ORIGINAL, id: 9 },
