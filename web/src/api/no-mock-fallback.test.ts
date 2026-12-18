@@ -206,6 +206,13 @@ describe("the exported report", () => {
     expect(await blob.text()).not.toContain("72.3");
   });
 
+  it("refuses a preview with a non-PDF type despite complete outer markers", async () => {
+    globalThis.fetch = vi.fn(async () => new Response("%PDF-1.4\npreview\nstartxref\n9\n%%EOF\n", {
+      headers: { "Content-Type": "application/json" },
+    }));
+    await expect(reportApi.pdf({ ...BODY })).rejects.toThrow(/PDF/i);
+  });
+
   it("rejects a truncated preview even when it starts like a PDF", async () => {
     globalThis.fetch = vi.fn(async () => new Response("%PDF-1.4\ntruncated", {
       status: 200, headers: { "Content-Type": "application/pdf" },

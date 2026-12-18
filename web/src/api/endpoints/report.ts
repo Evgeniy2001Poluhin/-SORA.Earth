@@ -1,4 +1,4 @@
-import { apiStream, type ApiInit } from "../client";
+import { apiStream, hasDownloadHeaders, type ApiInit } from "../client";
 import { session } from "@/lib/session";
 import { isMock } from "../mock";
 import type { EvaluateProjectRequest } from "../types";
@@ -14,9 +14,9 @@ async function pdfBlob(path: string, init: ApiInit, revision?: string): Promise<
     void res.body?.cancel().catch(() => undefined);
     throw new UnconfirmedComparison();
   }
-  if (res.status !== 200 || res.headers.has("Content-Range")) {
+  if (!hasDownloadHeaders(res, "application/pdf")) {
     void res.body?.cancel().catch(() => undefined);
-    throw new Error("The server returned a partial PDF report");
+    throw new Error("The server returned an invalid or partial PDF report");
   }
   const blob = await res.blob();
   session.assertCurrent(epoch);

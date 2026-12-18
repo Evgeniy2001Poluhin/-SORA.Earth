@@ -146,6 +146,14 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   return (await apiWithStatus<T>(path, init)).data;
 }
 
+/** Our download endpoints send a single media type. Repeated headers can
+ * become a comma-separated list and give the Blob a different type. */
+export function hasDownloadHeaders(res: Response, expected: "application/pdf" | "text/csv"): boolean {
+  const type = res.headers.get("Content-Type");
+  return res.status === 200 && !res.headers.has("Content-Range") &&
+    type !== null && !type.includes(",") && type.split(";", 1)[0].trim().toLowerCase() === expected;
+}
+
 /** A binary answer (CSV, PDF, PNG), refused if the session changed while it was read. */
 export async function apiBlob(path: string, init: ApiInit = {}): Promise<Blob> {
   const { res, epoch } = await send(path, init);

@@ -929,7 +929,8 @@ describe("printing a completed assessment", () => {
 });
 
 describe("saved PDF download", () => {
-  it("refuses a partial PDF, then downloads the saved ID on explicit retry without recalculating", async () => {
+  it.each([[206, "application/pdf"], [200, "text/html"]] as const)(
+    "refuses an invalid PDF (%i %s), then retries without recalculating", async (status, type) => {
     const item = {id:42,name:"Persisted Solar",budget:250000,co2_reduction:120,
       social_impact:7,duration_months:24,total_score:61.5,environment_score:55.5,
       social_score:70.5,economic_score:58.5,success_probability:66.5,
@@ -939,8 +940,8 @@ describe("saved PDF download", () => {
     const stub=routeFetch([
       ["GET","/api/v1/history/42",()=>jsonResponse(item)],
       ["GET","/api/v1/history/42/report.pdf",()=> new Response("%PDF-1.4\npersisted\nstartxref\n9\n%%EOF\n", {
-        status: ++requests === 1 ? 206 : 200,
-        headers: { "Content-Type": "application/pdf" },
+        status: ++requests === 1 ? status : 200,
+        headers: { "Content-Type": requests === 1 ? type : "application/pdf" },
       })],
     ],()=>jsonResponse({}));
     const create=vi.fn(()=>"blob:saved-pdf"); const revoke=vi.fn();

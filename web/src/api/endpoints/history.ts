@@ -1,4 +1,4 @@
-import { api, ApiError, apiStream, IncompleteResponseError } from "../client";
+import { api, ApiError, apiStream, hasDownloadHeaders, IncompleteResponseError } from "../client";
 import { session } from "@/lib/session";
 import { isEsgScore } from "@/lib/format";
 import { isMock } from "../mock";
@@ -192,8 +192,7 @@ const CSV_HEADER = "ID,Name,Budget,CO2 Reduction,Social Impact,Duration (months)
 
 async function readHistoryCsv(signal?: AbortSignal): Promise<Blob> {
   const { res, epoch } = await apiStream("/export/csv", { ...PRIVATE, signal });
-  const type = res.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
-  if (res.status !== 200 || res.headers.has("Content-Range") || type !== "text/csv") {
+  if (!hasDownloadHeaders(res, "text/csv")) {
     void res.body?.cancel().catch(() => undefined);
     throw new IncompleteHistoryError();
   }

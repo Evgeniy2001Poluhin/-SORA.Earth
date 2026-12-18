@@ -56,17 +56,40 @@ describe("saved PDF content guard", () => {
     await expect(reportApi.savedPdf(42)).rejects.toThrow(/PDF/i);
   });
 
-  it.each([206, 200])("requires a complete comparison even after revision confirmation (%i)", async status => {
+  it.each([null, "text/html", "application/pdfx", "application/pdf, text/plain",
+    "application/pdf; version=1.4, text/html"])(
+    "refuses an ambiguous PDF type before reading any bytes (%s)", async type => {
+      const response = new Response(COMPLETE);
+      if (type === null) response.headers.delete("Content-Type");
+      else response.headers.set("Content-Type", type);
+      const read = vi.spyOn(response, "blob");
+      vi.stubGlobal("fetch", vi.fn(async () => response));
+      await expect(reportApi.savedPdf(42)).rejects.toThrow(/PDF/i);
+      expect(read).not.toHaveBeenCalled();
+      expect(response.bodyUsed).toBe(true);
+    },
+  );
+
+  it("accepts a PDF type with mixed case and parameters", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(COMPLETE, {
+      headers: { "Content-Type": "Application/PDF ; version=1.4" },
+    })));
+    expect(await (await reportApi.savedPdf(42)).text()).toBe(COMPLETE);
+  });
+
+  it.each([
+    [206, "application/pdf", false], [200, "text/plain", false], [200, "application/pdf", true],
+  ] as const)("requires a complete comparison even after revision confirmation (%i %s)", async (status, type, valid) => {
     const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const revision = new Headers(init?.headers).get("X-Sora-Comparison-Revision");
       expect(revision).toMatch(/^[a-f0-9]{64}$/);
       return new Response(COMPLETE, {
-        status, headers: { "Content-Type": "application/pdf", "X-Sora-Comparison-Revision": revision! },
+        status, headers: { "Content-Type": type, "X-Sora-Comparison-Revision": revision! },
       });
     });
     vi.stubGlobal("fetch", fetch);
     const result = reportApi.comparisonPdf(8, 7, "Checked", new AbortController().signal);
-    if (status === 206) await expect(result).rejects.toThrow(/PDF/i);
+    if (!valid) await expect(result).rejects.toThrow(/PDF/i);
     else expect(await (await result).text()).toBe(COMPLETE);
     expect(fetch).toHaveBeenCalledOnce();
   });

@@ -66,6 +66,7 @@ describe("Export CSV", () => {
     ["partial", () => csv(CSV, 206)],
     ["ranged", () => csv(CSV, 200, "text/csv", true)],
     ["wrong type", () => csv(CSV, 200, "text/html")],
+    ["conflicting types", () => csv(CSV, 200, "text/csv; charset=utf-8, text/html")],
     ["empty", () => csv("")],
     ["unexpected columns", () => csv("ID,Name\n1,Wind\n")],
     ["HTML", () => csv("<html>sign in</html>\n")],
