@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { isEsgScore } from "@/lib/format";
 
 type MCData = {
   /** Simulations that produced a score -- the meaning it always had. */
@@ -32,7 +33,8 @@ function isUsableDistribution(data: MCData | undefined): data is MCData {
   if (!data || !Number.isSafeInteger(data.n) || data.n < 1) return false;
 
   const { mean, min, max, stdev, p10, p50, p90, histogram, requested, failed } = data;
-  if (![mean, min, max, stdev, p10, p50, p90].every(Number.isFinite)) return false;
+  if (![mean, min, max, p10, p50, p90].every(isEsgScore) || !Number.isFinite(stdev)) return false;
+  if (mean < min || mean > max) return false;
   if (stdev < 0 || min > p10 || p10 > p50 || p50 > p90 || p90 > max) return false;
 
   const counts = histogram?.counts;
@@ -40,6 +42,9 @@ function isUsableDistribution(data: MCData | undefined): data is MCData {
   if (!Array.isArray(counts) || !Array.isArray(edges) || counts.length === 0 || edges.length !== counts.length + 1) return false;
   if (!counts.every(count => Number.isSafeInteger(count) && count >= 0)) return false;
   if (!edges.every((edge, index) => Number.isFinite(edge) && (index === 0 || edge > edges[index - 1]))) return false;
+  // The API pads very narrow distributions to 20 bins of width 0.01.
+  // Edges must cover the observed scores, but may extend beyond them.
+  if (edges[0] > min || edges[edges.length - 1] < max) return false;
   if (counts.reduce((sum, count) => sum + count, 0) !== data.n) return false;
 
   if (requested === undefined && failed === undefined) return true;

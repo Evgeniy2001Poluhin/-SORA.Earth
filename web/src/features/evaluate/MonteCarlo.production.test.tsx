@@ -165,6 +165,12 @@ describe("MonteCarlo on the production path", () => {
 
   it.each([
     { ...SERVER_RUN, p90: undefined },
+    { ...SERVER_RUN, mean: 10.999 },
+    { ...SERVER_RUN, mean: 16.001 },
+    { ...SERVER_RUN, min: -0.01, histogram: { edges: [-1, 16], counts: [7] } },
+    { ...SERVER_RUN, max: 100.01, histogram: { edges: [11, 101], counts: [7] } },
+    { ...SERVER_RUN, histogram: { edges: [12, 16], counts: [7] } },
+    { ...SERVER_RUN, histogram: { edges: [11, 15], counts: [7] } },
     { ...SERVER_RUN, histogram: { ...SERVER_RUN.histogram, counts: [1, 1, 1, 1, 1] } },
     { ...SERVER_RUN, histogram: { ...SERVER_RUN.histogram, edges: [11, 12] } },
     { ...SERVER_RUN, requested: 10, failed: 1 },
@@ -174,6 +180,20 @@ describe("MonteCarlo on the production path", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("No usable simulation distribution was returned.");
     expect(screen.queryByText("MEAN")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run 100" })).toBeEnabled();
+  });
+
+  it.each([0, 100])("keeps a constant score of %i even with the API's minimum bin width", score => {
+    const data = {
+      requested: 100, failed: 0, n: 100, mean: score, stdev: 0, min: score, max: score,
+      p10: score, p50: score, p90: score, histogram: {
+        edges: Array.from({ length: 21 }, (_, i) => score + i / 100),
+        counts: [100, ...Array(19).fill(0)],
+      },
+    };
+    const { container } = renderWithQuery(<MonteCarlo data={data} loading={false} onRun={vi.fn()} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("MEAN").parentElement).toHaveTextContent(score.toFixed(1));
+    expect(container.querySelector(".mc-bar")).toHaveStyle({ height: "100%" });
   });
 
   it("shows n out of requested when part of the sample failed", () => {

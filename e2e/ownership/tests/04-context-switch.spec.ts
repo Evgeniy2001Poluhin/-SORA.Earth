@@ -24,6 +24,26 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
   const assessment = await saved.json();
   await expect(page.locator('.ev-result h2')).toHaveText(nameA);
 
+  await test.step('the simulation matches the response and leaves one saved assessment', async () => {
+    await page.getByRole('button', { name: 'Monte Carlo', exact: true }).click();
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/evaluate/monte-carlo'),
+      page.getByRole('button', { name: 'Run 100', exact: true }).click(),
+    ]);
+    expect(response.status()).toBe(200);
+    const run = await response.json();
+    expect(run).toMatchObject({ requested: 100, n: 100, failed: 0 });
+    expect(run.min).toBeGreaterThanOrEqual(0);
+    expect(run.max).toBeLessThanOrEqual(100);
+    expect(run.mean).toBeGreaterThanOrEqual(run.min);
+    expect(run.mean).toBeLessThanOrEqual(run.max);
+    await expect(page.locator('.mc-stats .val')).toHaveText([
+      '100', run.mean.toFixed(1), run.stdev.toFixed(2), run.p10.toFixed(1), run.p50.toFixed(1), run.p90.toFixed(1),
+    ]);
+    await expect(page.getByText('How the score moves when inputs are perturbed, not a forecast interval.')).toBeVisible();
+    expect(await getHistoryIds(baseURL!, (await sessionToken(page))!)).toEqual([assessment.evaluation_id]);
+  });
+
   // What-If is a tab of the result card (WhatIf.tsx), not a page of its own.
   await test.step('all four effects agree with the saved baseline and the returned scenario scores', async () => {
     const [response] = await Promise.all([
