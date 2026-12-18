@@ -105,6 +105,31 @@ def post(client: TestClient, **overrides):
     return client.post("/api/v1/evaluate/monte-carlo", json={**REQUEST, **overrides})
 
 
+@pytest.mark.parametrize("scores", [
+    [0.10, 0.11, 0.12],  # decimal boundaries, minimum width
+    [11, 11.02, 11.41],  # width 0.0205, published first upper bound 11.02
+    [0, 5, 100],  # internal edge and inclusive final edge
+    [0, 0, 0], [100, 100, 100],
+])
+def test_histogram_uses_the_reported_intervals(client, monkeypatch, scores):
+    sample = scores * 20
+    draws = iter(sample)
+    monkeypatch.setattr(evaluate_module, "_simulate_once", lambda *_: next(draws))
+
+    response = post(client, n=len(sample))
+    assert response.status_code == 200
+    data = response.json()
+    edges = data["histogram"]["edges"]
+    counts = data["histogram"]["counts"]
+    assert len(edges) == 21 and len(counts) == 20
+    assert sum(counts) == data["n"] == len(sample)
+    assert (data["min"], data["max"]) == (min(sample), max(sample))
+    assert all(lo < hi for lo, hi in zip(edges, edges[1:]))
+    for i, count in enumerate(counts):
+        lo, hi = edges[i:i + 2]
+        assert count == sum(lo <= s < hi or (i == len(counts) - 1 and s == hi) for s in sample)
+
+
 def test_a_computed_distribution_states_both_counts(client):
     r = post(client)
 

@@ -1,5 +1,6 @@
 import hashlib
 import logging
+from bisect import bisect_right
 from typing import Optional
 from typing import List
 
@@ -1167,9 +1168,11 @@ async def evaluate_monte_carlo(req: _MCRequest,
     width = max((hi - lo) / nbins, 0.01)
     bins = [0] * nbins
     edges = [round(lo + i * width, 2) for i in range(nbins + 1)]
-    for s in scores:
-        idx = min(int((s - lo) / width), nbins - 1)
-        bins[idx] += 1
+    # Use the exact cutoffs published to the chart. Each internal boundary
+    # belongs to the bin on its right, and the final bin includes the maximum.
+    cutoffs = edges[1:-1]
+    for score in scores:
+        bins[bisect_right(cutoffs, score)] += 1
     if _failed:
         logger.warning(
             "monte-carlo %s: %d of %d simulations raised; first failure was %s",

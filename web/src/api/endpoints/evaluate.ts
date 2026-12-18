@@ -45,21 +45,34 @@ const mockRanking = (b: EvaluateProjectRequest): EvaluateRankingResponse => {
   return { count: ranking.length, ranking };
 };
 
-const mockMonteCarlo = (b: EvaluateProjectRequest): MonteCarloResponse => {
-  const r = mockEvaluate(b);
-  const scores = Array.from({length: 1000}, () => r.total_score + (Math.random()-0.5)*12).sort((x, y) => x - y);
-  const pct = (p: number) => +scores[Math.min(scores.length - 1, Math.floor((scores.length - 1) * p / 100))].toFixed(2);
-  const lo = scores[0], hi = scores[scores.length - 1];
-  const nbins = 20, width = Math.max((hi - lo) / nbins, 0.01);
-  const counts = new Array(nbins).fill(0);
-  for (const s of scores) counts[Math.min(Math.floor((s - lo) / width), nbins - 1)]++;
+const mockMonteCarlo = (b: EvaluateProjectRequest & { n?: number }): MonteCarloResponse => {
+  const { total_score } = mockEvaluate(b);
+  const n = typeof b.n === "number" && Number.isInteger(b.n) ? Math.max(50, Math.min(b.n, 5000)) : 500;
+  // A repeatable UI fixture within six points of the synthetic score.
+  // Only the service runs the project's input perturbations.
+  const scores = Array.from({ length: n }, (_, i) =>
+    +Math.max(0, Math.min(100, total_score - 6 + 12 * i / (n - 1))).toFixed(2));
+  const pct = (p: number) => {
+    const k = (n - 1) * p / 100;
+    const floor = Math.floor(k);
+    return +(scores[floor] + (scores[Math.ceil(k)] - scores[floor]) * (k - floor)).toFixed(2);
+  };
+  const min = scores[0], max = scores[n - 1];
+  const nbins = 20, width = Math.max((max - min) / nbins, 0.01);
+  const counts = new Array<number>(nbins).fill(0);
+  const edges = Array.from({ length: nbins + 1 }, (_, i) => +(min + i * width).toFixed(2));
+  let bin = 0;
+  for (const score of scores) {
+    while (bin < nbins - 1 && score >= edges[bin + 1]) bin++;
+    counts[bin]++;
+  }
+  const mean = scores.reduce((sum, score) => sum + score, 0) / n;
+  const variance = scores.reduce((sum, score) => sum + (score - mean) ** 2, 0) / n;
   return {
-status: "ok" as const, reason_code: null,
-    requested: scores.length, failed: 0,
-        n: scores.length, mean: +r.total_score.toFixed(2), stdev: 4.2,
-    min: +lo.toFixed(2), max: +hi.toFixed(2),
+    status: "ok", reason_code: null, requested: n, n, failed: 0,
+    mean: +mean.toFixed(2), stdev: +Math.sqrt(variance).toFixed(2), min, max,
     p10: pct(10), p50: pct(50), p90: pct(90),
-    histogram: { edges: Array.from({length: nbins + 1}, (_, i) => +(lo + i * width).toFixed(2)), counts },
+    histogram: { edges, counts },
   };
 };
 

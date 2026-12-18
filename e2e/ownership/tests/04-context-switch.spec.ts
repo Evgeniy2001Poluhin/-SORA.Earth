@@ -41,6 +41,18 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
       '100', run.mean.toFixed(1), run.stdev.toFixed(2), run.p10.toFixed(1), run.p50.toFixed(1), run.p90.toFixed(1),
     ]);
     await expect(page.getByText('How the score moves when inputs are perturbed, not a forecast interval.')).toBeVisible();
+    await expect(page.getByText(/Synthetic demo distribution/)).toHaveCount(0);
+    await test.step('histogram labels account for every returned simulation', async () => {
+      const bars = page.getByRole('group', { name: 'Simulations by ESG score' }).getByRole('img');
+      const labels = await bars.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')));
+      const nonzero = labels.filter(label => !label?.endsWith('· 0 simulations'));
+      const counts = nonzero.map(label => Number(label?.match(/· (\d+) simulations?$/)?.[1]));
+      expect(counts).toEqual(run.histogram.counts.filter((count: number) => count > 0));
+      expect(counts.reduce((sum, count) => sum + count, 0)).toEqual(run.n);
+      expect(nonzero[0]).toContain(run.min.toFixed(2));
+      expect(nonzero.at(-1)).toContain(run.max.toFixed(2));
+      await expect(page.locator('.mc-bar.in').first()).toBeVisible();
+    });
     expect(await getHistoryIds(baseURL!, (await sessionToken(page))!)).toEqual([assessment.evaluation_id]);
   });
 

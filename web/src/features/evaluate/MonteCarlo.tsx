@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { isEsgScore } from "@/lib/format";
+import { isMock } from "@/api/mock";
 
 type MCData = {
   /** Simulations that produced a score -- the meaning it always had. */
@@ -46,6 +47,13 @@ function isUsableDistribution(data: MCData | undefined): data is MCData {
   // Edges must cover the observed scores, but may extend beyond them.
   if (edges[0] > min || edges[edges.length - 1] < max) return false;
   if (counts.reduce((sum, count) => sum + count, 0) !== data.n) return false;
+  // Match the service's [lo, hi) bins. Only the last upper edge is included.
+  const contains = (i: number, score: number) =>
+    edges[i] <= score && (score < edges[i + 1] || (i === counts.length - 1 && score === edges[i + 1]));
+  const first = counts.findIndex(c => c > 0);
+  let last = counts.length - 1;
+  while (last > first && counts[last] === 0) last--;
+  if (!contains(first, min) || !contains(last, max)) return false;
 
   if (requested === undefined && failed === undefined) return true;
   return Number.isSafeInteger(requested) && typeof failed === "number" &&
@@ -67,6 +75,9 @@ export default function MonteCarlo(props: Props) {
 
   return (
     <div className="mc">
+      {isMock && (
+        <p className="muted" role="note">Synthetic demo distribution. These values illustrate the chart without running the project simulation.</p>
+      )}
       <div className="mc-controls">
         <span className="eyebrow">SIMULATIONS</span>
         {[100, 500, 1000, 2000].map(n => (
@@ -78,8 +89,9 @@ export default function MonteCarlo(props: Props) {
 
       {!data ? (
         <div className="mc-empty" role={!loading && problem ? "alert" : undefined}>
-          {loading ? "Running simulations..." : problem ??
-            "Click \"Run\" to simulate input uncertainty (+/- 15% triangular noise on budget, CO2, social impact and duration)."}
+          {loading ? "Running simulations..." : problem ?? (isMock
+            ? "Choose a sample size to display the demo."
+            : "Click \"Run\" to simulate input uncertainty (+/- 15% triangular noise on budget, CO2, social impact and duration).")}
         </div>
       ) : (
         <>
@@ -102,38 +114,52 @@ export default function MonteCarlo(props: Props) {
             <div className="hi"><span className="lbl">P90</span><span className="val tabular">{data.p90.toFixed(1)}</span></div>
           </div>
 
-          <div className="mc-hist">
-            {data.histogram.counts.map((c, i) => {
-              const h = (c / max) * 100;
-              const center = (data.histogram.edges[i] + data.histogram.edges[i+1]) / 2;
-              const inP10P90 = center >= data.p10 && center <= data.p90;
+          <div className="mc-hist" role="group" aria-label="Simulations by ESG score">
+            {data.histogram.counts.map((count, i, counts) => {
+              const { edges } = data.histogram;
+              const lo = Math.max(data.min, edges[i]);
+              const hi = Math.min(data.max, edges[i + 1]);
+              const inclusive = i === counts.length - 1 || data.max < edges[i + 1];
+              // Drop padding beyond the sample. Empty bins inside it remain gaps.
+              if (lo > hi || (lo === hi && !inclusive)) return null;
+              const overlaps = count > 0 && lo <= data.p90 && (hi > data.p10 || (inclusive && hi === data.p10));
+              const interval = lo === hi
+                ? `ESG score ${lo.toFixed(2)}`
+                : `${lo.toFixed(2)} ≤ ESG score ${inclusive ? "≤" : "<"} ${hi.toFixed(2)}`;
+              const label = `${interval} · ${count} ${count === 1 ? "simulation" : "simulations"}`;
               return (
                 <div
                   key={i}
-                  className={"mc-bar" + (inP10P90 ? " in" : "")}
-                  style={{ height: h + "%" }}
-                  title={"score " + center.toFixed(1) + "  count " + c}
+                  role="img"
+                  aria-label={label}
+                  className={"mc-bar" + (overlaps ? " in" : "")}
+                  style={{ height: (count / max) * 100 + "%" }}
+                  title={label}
                 />
               );
             })}
           </div>
 
           <div className="mc-axis">
-            <span>{data.min.toFixed(0)}</span>
-            <span>{data.p50.toFixed(0)}</span>
-            <span>{data.max.toFixed(0)}</span>
+            {data.min === data.max ? (
+              <span>{data.n === 1 ? "One simulation scored" : `All ${data.n} simulations scored`} {data.min.toFixed(2)}</span>
+            ) : (
+              <><span>Min {data.min.toFixed(2)}</span><span>Max {data.max.toFixed(2)}</span></>
+            )}
           </div>
 
           <div>
             <div className="mc-legend">
-              <span className="dot in"></span> P10–P90 input-sensitivity band
+              <span className="dot in"></span> Bars overlapping the {isMock ? "P10–P90 demo range" : "P10–P90 input-sensitivity band"}
               <span className="sep">  </span>
-              <span className="dot"></span> tails
+              <span className="dot"></span> Outside the band
             </div>
             {/* The band is percentiles of the score under perturbed inputs.
                 It is not a forecast interval, and it says so on the page. */}
             <div style={{ marginTop: 6, fontSize: 11, color: "var(--muted)" }}>
-              How the score moves when inputs are perturbed, not a forecast interval.
+              {isMock
+                ? "The sample uses evenly spaced values within six points of the demo score."
+                : "How the score moves when inputs are perturbed, not a forecast interval."}
             </div>
           </div>
         </>

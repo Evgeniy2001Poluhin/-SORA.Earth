@@ -74,8 +74,7 @@ describe("MonteCarlo on the production path", () => {
     const data = await evaluateApi.monteCarlo(REQUEST);
 
     expect(data).toEqual(SERVER_RUN);
-    // The mock always runs 1000 draws; the server here ran 7. If this reads
-    // 1000, the canned path answered.
+    // Seven draws identify this server response even below the usual minimum.
     expect(data.n).toBe(7);
   });
 
@@ -85,6 +84,7 @@ describe("MonteCarlo on the production path", () => {
 
     renderWithQuery(<MonteCarlo data={data} loading={false} onRun={vi.fn()} />);
 
+    expect(screen.queryByText(/Synthetic demo distribution/)).toBeNull();
     expect(screen.getByText("7")).toBeInTheDocument();       // n
     expect(screen.getByText("13.5")).toBeInTheDocument();    // mean
     expect(screen.getByText("1.25")).toBeInTheDocument();    // stdev
@@ -193,7 +193,53 @@ describe("MonteCarlo on the production path", () => {
     const { container } = renderWithQuery(<MonteCarlo data={data} loading={false} onRun={vi.fn()} />);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("MEAN").parentElement).toHaveTextContent(score.toFixed(1));
-    expect(container.querySelector(".mc-bar")).toHaveStyle({ height: "100%" });
+    const bars = container.querySelectorAll(".mc-bar");
+    expect(bars).toHaveLength(1);
+    expect(bars[0]).toHaveStyle({ height: "100%" });
+    expect(bars[0]).toHaveClass("in");
+    expect(bars[0]).toHaveAccessibleName(`ESG score ${score.toFixed(2)} · 100 simulations`);
+    expect(container.querySelector(".mc-axis")).toHaveTextContent(`All 100 simulations scored ${score.toFixed(2)}`);
+  });
+
+  it("uses the actual score intervals and includes both tails of the P10–P90 band", () => {
+    const { container } = renderWithQuery(
+      <MonteCarlo data={{ ...SERVER_RUN, p10: 11.9, p90: 15.1 }} loading={false} onRun={vi.fn()} />,
+    );
+    const bars = container.querySelectorAll(".mc-bar");
+    expect(bars).toHaveLength(5);
+    expect(bars[0]).toHaveAttribute("title", "11.00 ≤ ESG score < 12.00 · 1 simulation");
+    expect(bars[2]).toHaveAccessibleName("13.00 ≤ ESG score < 14.00 · 2 simulations");
+    expect(bars[4]).toHaveAttribute("title", "15.00 ≤ ESG score ≤ 16.00 · 1 simulation");
+    expect(container.querySelectorAll(".mc-bar.in")).toHaveLength(5);
+    expect(container.querySelector(".mc-axis")).not.toHaveTextContent("14.7");
+  });
+
+  it("includes the shared boundary only in the interval starting at that score", () => {
+    const { container } = renderWithQuery(
+      <MonteCarlo data={{ ...SERVER_RUN, p10: 12, p50: 13, p90: 14 }} loading={false} onRun={vi.fn()} />,
+    );
+    const flags = Array.from(container.querySelectorAll(".mc-bar"), bar => bar.classList.contains("in"));
+    expect(flags).toEqual([false, true, true, true, false]);
+  });
+
+  it("keeps a real maximum at an internal edge and drops empty API padding", () => {
+    const data = {
+      n: 3, min: 99.98, max: 100, p10: 99.98, p50: 99.99, p90: 100, mean: 99.99, stdev: 0.01,
+      histogram: { edges: [99.98, 99.99, 100, 100.01, 100.02], counts: [1, 1, 1, 0] },
+    };
+    const { container } = renderWithQuery(<MonteCarlo data={data} loading={false} onRun={vi.fn()} />);
+    const bars = container.querySelectorAll(".mc-bar");
+    expect(bars).toHaveLength(3);
+    expect(bars[2]).toHaveAccessibleName("ESG score 100.00 · 1 simulation");
+    expect(bars[2]).toHaveClass("in");
+    expect(container.querySelector(".mc-axis")).toHaveTextContent("99.98");
+  });
+
+  it.each([[0, 2, 2, 2, 1], [1, 1, 2, 3, 0]])("rejects histogram counts that exclude a reported extreme %#", (...counts) => {
+    const data = { ...SERVER_RUN, histogram: { ...SERVER_RUN.histogram, counts } };
+    renderWithQuery(<MonteCarlo data={data} loading={false} onRun={vi.fn()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("No usable simulation distribution was returned.");
+    expect(screen.queryByText("MEAN")).not.toBeInTheDocument();
   });
 
   it("shows n out of requested when part of the sample failed", () => {

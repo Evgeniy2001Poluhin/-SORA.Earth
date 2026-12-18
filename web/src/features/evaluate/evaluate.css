@@ -175,11 +175,13 @@
 .mc-stats .hi .val { color:var(--planet,#2FE0A6); }
 .mc-hist { display:flex; gap:2px; align-items:flex-end; height:160px; padding:0 2px; }
 .mc-bar { flex:1; background:rgba(255,255,255,.10); border-radius:2px 2px 0 0; transition:background .2s; }
+.mc-bar:only-child { max-width:44px; margin-inline:auto; }
+.mc-axis > span:only-child { margin-inline:auto; }
 .mc-bar.in { background:linear-gradient(180deg, rgba(47,224,166,.7), rgba(47,224,166,.35)); }
 .mc-bar:hover { background:rgba(255,255,255,.25); }
 .mc-bar.in:hover { background:linear-gradient(180deg, rgba(47,224,166,.9), rgba(47,224,166,.5)); }
 .mc-axis { display:flex; justify-content:space-between; color:var(--faint,#6a6a72); font-size:11px; font-variant-numeric:tabular-nums; }
-.mc-legend { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--muted); }
+.mc-legend { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:11px; color:var(--muted); }
 .mc-legend .dot { display:inline-block; width:10px; height:10px; border-radius:2px; background:rgba(255,255,255,.10); }
 .mc-legend .dot.in { background:rgba(47,224,166,.6); }
 .mc-legend .sep { width:10px; }
