@@ -210,11 +210,21 @@ export const historyApi = {
       throw error;
     }
   },
-  list(p: HistoryParams = {}, opts: { signal?: AbortSignal } = {}) {
+  async list(p: HistoryParams = {}, opts: { signal?: AbortSignal } = {}) {
     if (!isMock) {
       const q = new URLSearchParams();
       Object.entries(p).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "") q.set(k, String(v)); });
-      return readHistory<HistoryPage>("/history" + (q.toString() ? "?" + q : ""), opts.signal);
+      const page = await readHistory<HistoryPage>("/history" + (q.toString() ? "?" + q : ""), opts.signal);
+      // get_history echoes both parameters. A stale page or a short result
+      // cannot support the displayed count, page average or destinations.
+      const { offset = 0, limit = 50 } = p;
+      if (!Number.isSafeInteger(page?.total) || page.total < 0 ||
+          page.offset !== offset || page.limit !== limit ||
+          (offset > 0 && offset >= page.total) || !Array.isArray(page.items) ||
+          page.items.length !== Math.min(limit, page.total - offset)) {
+        throw new IncompleteHistoryError();
+      }
+      return page;
     }
     let f = ITEMS.slice();
     if (p.region) f = f.filter((x) => x.region === p.region);

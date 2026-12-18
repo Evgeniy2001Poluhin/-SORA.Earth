@@ -164,6 +164,44 @@ describe("HistoryPage with real rows", () => {
     vi.restoreAllMocks();
   });
 
+  const firstPage = {
+    total: 57, limit: 20, offset: 0,
+    items: [row(1, 70), row(2, 81), ...Array.from({ length: 18 }, (_, i) => row(i + 3, null))],
+  };
+
+  it.each([
+    { total: -1 }, { total: "1" }, { total: 1.5 }, { total: Number.MAX_SAFE_INTEGER + 1 },
+    { total: 0 }, { total: 2 }, { total: 21, items: [] }, { limit: 10 },
+    { offset: 20 }, { offset: undefined }, { limit: undefined },
+    { total: 21, items: Array.from({ length: 21 }, (_, i) => row(i + 1, 90)) },
+  ])("rejects inconsistent pagination before displaying the count (case %#)", async patch => {
+    stubJson({ items: [row(3, 73)], total: 1, offset: 0, limit: 20, ...patch });
+    const { container } = renderPage();
+    await waitFor(() => expect(container.querySelector(".hist-skel")).toBeNull());
+    expect(header(container)).toContain("— evaluations");
+    expect(header(container)).toContain("page average score —");
+    expect(container.querySelector(".hist-item")).toBeNull();
+    expect(container.querySelector(".cr-empty")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(/incomplete/i);
+  });
+
+  it("rejects inconsistent pagination on Next and retries the same last page", async () => {
+    const first = { ...firstPage, total: 21 };
+    const stub = stubJson({ items: [row(21, 64)], total: 21, limit: 20, offset: 20 });
+    stub.mockResolvedValueOnce(Response.json(first)).mockResolvedValueOnce(Response.json(first));
+    const { container } = renderPage();
+    await screen.findByText("Evaluation #1");
+    await userEvent.click(screen.getByRole("button", { name: /Next/ }));
+    await waitFor(() => expect(container.querySelector(".hist-skel")).toBeNull());
+    expect(container.querySelector(".hist-item")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Retry history" }));
+    expect(await screen.findByText("Evaluation #21")).toBeVisible();
+    expect(header(container)).toContain("page 2 of 2");
+    expect(header(container)).toContain("page average score 64.0");
+    expect(screen.getByRole("button", { name: /Next/ })).toBeDisabled();
+    expect(stub).toHaveBeenCalledTimes(3);
+  });
+
   it("preserves valid rows and excludes each invalid ESG score from the average", async () => {
     const items = [0, 100, -0.01, 100.001, "70", null, 65].map((total_score, i) => ({
       ...row(i + 1, 65), total_score,
@@ -178,7 +216,7 @@ describe("HistoryPage with real rows", () => {
 
   it("shows the count and the average the server's rows give", async () => {
     // Control: the true values are still on screen.
-    stubJson({ items: [row(1, 70), row(2, 81)], total: 57, limit: 20, offset: 0 });
+    stubJson(firstPage);
     const { container } = renderPage();
     await waitFor(() => expect(header(container)).toMatch(/\b57 evaluations/));
     expect(header(container)).toContain("page average score 75.5");
@@ -188,7 +226,7 @@ describe("HistoryPage with real rows", () => {
   // rows, so a mean taken here covers the rows on screen. The label must say so;
   // beside "57 evaluations" an unqualified "avg score" reads as the mean of all 57.
   it("labels the average as the page's, not the filter's", async () => {
-    stubJson({ items: [row(1, 70), row(2, 81)], total: 57, limit: 20, offset: 0 });
+    stubJson(firstPage);
     const { container } = renderPage();
     await waitFor(() => expect(header(container)).toMatch(/\b57 evaluations/));
     expect(header(container)).toContain("page average");
