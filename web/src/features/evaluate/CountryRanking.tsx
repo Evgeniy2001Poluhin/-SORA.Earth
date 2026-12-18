@@ -49,7 +49,10 @@ export default function CountryRanking(props: Props) {
   const { rows, attempted, issue } = useMemo(() => {
     const entries = Array.isArray(data?.ranking) ? data.ranking : [];
     const issue = rankingIssue(entries, data?.count, supportedCountries);
-    return { rows: issue ? [] : entries.filter(isScored), attempted: entries.length, issue };
+    // Rank before slicing or rounding. filter creates a copy, so tied
+    // scores retain their server order and the query data stays intact.
+    const rows = issue ? [] : entries.filter(isScored).sort((a, b) => b.total_score - a.total_score);
+    return { rows, attempted: entries.length, issue };
   }, [data, supportedCountries]);
   const coverage = `${rows.length} of ${attempted} countries scored.`;
 

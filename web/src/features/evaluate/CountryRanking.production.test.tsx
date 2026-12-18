@@ -181,6 +181,34 @@ describe("CountryRanking on the production path", () => {
     expect(screen.queryByText("First unavailable")).not.toBeInTheDocument();
   });
 
+  it("sorts by raw score before the top 15 cutoff, preserving ties and the original response", async () => {
+    const middle = Array.from({ length: 11 }, (_, i) => ({ country: `Middle ${i + 1}`, total_score: 97 - i }));
+    const ranking = [
+      { country: "First tie", total_score: 80 },
+      { country: "Unavailable", error: "No score" },
+      { country: "Close lower", total_score: 86.11 },
+      ...middle,
+      { country: "Second tie", total_score: 80 },
+      { country: "Close higher", total_score: 86.12 },
+      { country: "Leader", total_score: 99.9 },
+    ];
+    stubJson({ count: ranking.length, ranking });
+    const data = await evaluateApi.ranking(REQUEST);
+    const onPick = vi.fn();
+    renderWithQuery(
+      <CountryRanking data={data} status="success" currentCountry="First tie" onPickCountry={onPick} />,
+    );
+
+    const rows = screen.getAllByRole("button");
+    expect(rows.map(row => row.querySelector(".cr-name")?.textContent)).toEqual([
+      "Leader", ...middle.map(row => row.country), "Close higher", "Close lower", "First tie",
+    ]);
+    expect(screen.getByText(/16 of 17 countries scored/)).toBeVisible();
+    expect(data.ranking).toEqual(ranking);
+    rows[0].click();
+    expect(onPick).toHaveBeenCalledWith("Leader");
+  });
+
   it("keeps only successful scores in range and uses a fixed 0–100 scale", async () => {
     stubJson({
       count: 6,

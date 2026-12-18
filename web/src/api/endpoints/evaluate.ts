@@ -129,6 +129,16 @@ export function confirmSaved(status: number, body: unknown, expectedVariantOf?: 
   return b as SavedEvaluation;
 }
 
+// These synchronous calculations return a final result only on 200.
+// In particular a 202 or 206 can still carry plausible project scores.
+async function completedCalculation<T>(path: string, inputs: unknown, message: string, signal?: AbortSignal): Promise<T> {
+  const { status, data } = await apiWithStatus<T>(path, {
+    method: "POST", body: JSON.stringify(inputs), cache: "no-store", signal,
+  });
+  if (status !== 200) throw new Error(message);
+  return data;
+}
+
 let mockSavedId = 1000;
 
 export const evaluateApi = {
@@ -145,14 +155,9 @@ export const evaluateApi = {
     return confirmSaved(status, data, source);
   },
   explain:  (b: EvaluateRequest) => isMock ? delay(mockExplain(b)) : api<ExplainResponse>("/predict/explain", { method:"POST", body: JSON.stringify(b) }),
-  ranking:  (b: EvaluateProjectRequest) => isMock ? delay(mockRanking(b)) : api<EvaluateRankingResponse>("/evaluate/ranking", { method:"POST", body: JSON.stringify(b) }),
-  monteCarlo: async (b: EvaluateProjectRequest & { n?: number }) => {
-    if (isMock) return delay(mockMonteCarlo(b));
-    const { status, data } = await apiWithStatus<MonteCarloResponse>("/evaluate/monte-carlo", {
-      method: "POST", body: JSON.stringify(b), cache: "no-store",
-    });
-    if (status !== 200) throw new Error("Simulation result not confirmed");
-    return data;
-  },
+  ranking: (b: EvaluateProjectRequest) => isMock ? delay(mockRanking(b))
+    : completedCalculation<EvaluateRankingResponse>("/evaluate/ranking", b, "Country ranking not confirmed"),
+  monteCarlo: (b: EvaluateProjectRequest & { n?: number }) => isMock ? delay(mockMonteCarlo(b))
+    : completedCalculation<MonteCarloResponse>("/evaluate/monte-carlo", b, "Simulation result not confirmed"),
   whatIf: (b: WhatIfRequest) => isMock ? delay(mockWhatIf(b)) : api<WhatIfResponse>("/what-if", { method:"POST", body: JSON.stringify(b) }),
 };

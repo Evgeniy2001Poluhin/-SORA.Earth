@@ -311,6 +311,40 @@ describe("analysis uses the submitted evaluation", () => {
 describe("country ranking failures", () => {
   beforeEach(() => vi.restoreAllMocks());
 
+  it.each([202, 206, 204])("waits for a completed ranking after HTTP %i without saving twice", async status => {
+    const rank = "/api/v1/evaluate/ranking";
+    const ranking = [{ country: "Sweden", total_score: 72 }, { country: "France", total_score: 68 }];
+    let attempts = 0;
+    const stub = serve(() => jsonResponse(SAVED(42), 201), [
+      ["GET", "/api/v1/countries", () => jsonResponse({ Sweden: "Europe", France: "Europe" })],
+      ["POST", rank, () => {
+        if (++attempts > 1) return jsonResponse({ ranking });
+        return status === 204 ? new Response(null, { status }) : jsonResponse({ count: 2, ranking }, status);
+      }],
+    ]);
+    const { container } = renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await user.click(screen.getByRole("button", { name: "Country Ranking" }));
+    expect(await screen.findByText("Country ranking is unavailable.")).toHaveAttribute("role", "alert");
+    expect(container.querySelector(".cr-row")).toBeNull();
+    expect(attempts).toBe(1);
+
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    await user.click(screen.getByRole("button", { name: "Country Ranking" }));
+    await user.click(screen.getByRole("button", { name: "Retry country ranking" }));
+    expect(await screen.findByText("2 of 2 countries scored.")).toBeVisible();
+    expect(Array.from(container.querySelectorAll(".cr-name"), el => el.textContent)).toEqual(["Sweden", "France"]);
+    expect(screen.queryByText("Country ranking is unavailable.")).toBeNull();
+    const requests = callsOf(stub).filter(c => c.url === rank);
+    expect(requests).toHaveLength(2);
+    expect(requests[0].body).toMatchObject({ project_name: "Solar Farm", country: "Sweden" });
+    expect(requests[1].body).toEqual(requests[0].body);
+    expect(callsOf(stub).filter(c => c.url === CALC_URL)).toHaveLength(0);
+    expect(saves(stub)).toHaveLength(1);
+  });
+
   it("recovers after malformed partial and duplicate rankings using the saved run", async () => {
     const rankingUrl = "/api/v1/evaluate/ranking";
     let attempts = 0;
