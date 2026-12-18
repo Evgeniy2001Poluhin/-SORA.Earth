@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, EvaluateProjectRequest } from "@/api/types";
-import { SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
+import { isEsgScore } from "@/lib/format";
+import { isProbabilityPercent, SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
 import "./compare.css";
 
 const PRESETS: { id: string; label: string; body: EvaluateRequest }[] = [
@@ -52,7 +53,8 @@ function ResultCard(props: { side: Side; result: EvaluateResponse | undefined; l
   // `r.total_score.toFixed(1)` and take the page down (#236). Guarded on
   // the score itself: a comparison with no score is not a result.
   if (!r || r.total_score == null) return <div className="cmp-result empty">Press Run to evaluate.</div>;
-  const tone = r.risk_level === "Low" ? "low" : r.risk_level === "High" ? "high" : "med";
+  const risk = r.risk_level.toLowerCase();
+  const tone = risk === "low" || risk === "high" ? risk : "med";
   return (
     <div className={"cmp-result" + (props.isWinner ? " is-winner" : "")}>
       {/* Higher ESG index is what this is: a weighted formula over the three
@@ -88,8 +90,8 @@ type SideAnswer = { result: EvaluateResponse; error?: never } | { result?: never
 function usableResult(value: unknown): value is EvaluateResponse {
   if (!value || typeof value !== "object") return false;
   const r = value as Record<string, unknown>;
-  return ["total_score", "environment_score", "social_score", "economic_score", "success_probability"]
-    .every(key => typeof r[key] === "number" && Number.isFinite(r[key]))
+  return [r.total_score, r.environment_score, r.social_score, r.economic_score].every(isEsgScore)
+    && isProbabilityPercent(r.success_probability)
     && typeof r.risk_level === "string" && ["low", "med", "medium", "high"].includes(r.risk_level.toLowerCase());
 }
 function sideAnswer(answer: PromiseSettledResult<EvaluateResponse>): SideAnswer {

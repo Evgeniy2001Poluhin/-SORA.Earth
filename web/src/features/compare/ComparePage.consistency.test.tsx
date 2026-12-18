@@ -101,6 +101,42 @@ describe("comparison run consistency",()=>{
   await userEvent.click(screen.getByRole("button",{name:"Run both"}));
   expect(screen.getByRole("alert")).toHaveTextContent("Check both projects");expect(requests).toHaveLength(2);
  });
+ it.each(["total_score", "environment_score", "social_score", "economic_score", "success_probability"]
+  .flatMap(field => [-0.001, 100.001].map(value => ({field, value}))))(
+  "rejects $field outside the scale before rounding ($value)", async ({field, value}) => {
+   const requests = pending();
+   const {container} = renderWithQuery(<ComparePage/>);
+   await waitFor(() => expect(requests).toHaveLength(2));
+   await act(async () => {
+    requests[0].resolve(json(answer(60)));
+    requests[1].resolve(json({...answer(70), [field]: value}));
+   });
+   await waitFor(() => expect(screen.queryAllByText("Running…")).toHaveLength(0));
+   expect(container.querySelector(".cmp-diff")).toBeNull();
+   expect(container.querySelector(".cmp-winner-badge")).toBeNull();
+   expect(container.querySelectorAll(".cmp-score")).toHaveLength(1);
+   expect(screen.getByRole("alert")).toHaveTextContent(/incomplete|invalid/i);
+   expect(requests).toHaveLength(2);
+  },
+ );
+
+ it("accepts both endpoints of the score and probability scales on a fresh pair", async () => {
+  const requests = pending();
+  const {container} = renderWithQuery(<ComparePage/>);
+  await finish(requests, 0, 503);
+  await screen.findByRole("alert");
+  await userEvent.click(screen.getByRole("button", {name: "Run both"}));
+  await waitFor(() => expect(requests).toHaveLength(4));
+  await act(async () => {
+   requests[2].resolve(json({...answer(0), success_probability: 0, risk_level: "high"}));
+   requests[3].resolve(json({...answer(100), success_probability: 100, risk_level: "LOW"}));
+  });
+  expect(await screen.findByText("Higher ESG index: Offshore Wind by Δ +100.0")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(container.querySelector(".cmp-risk.high")).toHaveTextContent(/high risk/i);
+  expect(container.querySelector(".cmp-risk.low")).toHaveTextContent(/low risk/i);
+  expect(requests).toHaveLength(4);
+ });
  it("restores a valid comparison after rerunning the edited inputs",async()=>{
   const requests=pending();const {container}=renderWithQuery(<ComparePage/>);await finish(requests);await difference();
   fireEvent.change(screen.getAllByLabelText("Budget (USD)")[0],{target:{value:"250000"}});
