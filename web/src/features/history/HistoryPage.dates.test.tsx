@@ -14,29 +14,48 @@ describe("UTC history calendar filters", () => {
     expect(await screen.findByText(/Choose a valid UTC date range/)).toBeVisible();
     expect(screen.queryByText("No evaluations match the current filters.")).not.toBeInTheDocument();
   });
-  it("sends complete calendar dates, clears dates and resets pagination", async () => {
+
+  function renderHistory(total: number) {
     const fetch = routeFetch([["GET", /^\/api\/v1\/history\?/, ({ url }) => {
-      const offset = Number(new URL(url, "http://localhost").searchParams.get("offset"));
-      const items = Array.from({ length: 20 }, (_, i) => ({ id: offset + i + 1 }));
-      return jsonResponse({ items, total: 40, limit: 20, offset });
+      const params = new URL(url, "http://localhost").searchParams;
+      const offset = Number(params.get("offset"));
+      const count = params.has("date_from") || params.has("date_to") ? 1 : total;
+      const items = Array.from({ length: Math.min(20, count - offset) }, (_, i) => ({ id: offset + i + 1 }));
+      return jsonResponse({ items, total: count, limit: 20, offset });
     }]]);
     renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
-    await waitFor(() => expect(screen.getByRole("button", { name: /Next/ })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: /Next/ }));
-    await waitFor(() => expect(callsOf(fetch).at(-1)?.url).toContain("offset=20"));
+    return () => new URL(callsOf(fetch).at(-1)?.url ?? "", "http://localhost").searchParams;
+  }
+
+  it("starts at the first page when a date is applied on the second page", async () => {
+    const params = renderHistory(21);
+    await screen.findByText("Page 1 / 2");
+    const next = screen.getByRole("button", { name: /Next/ });
+    expect(next).toBeEnabled();
+    fireEvent.click(next);
+    await screen.findByText("Page 2 / 2");
+    expect(params().get("offset")).toBe("20");
     fireEvent.change(screen.getByLabelText("Saved from (UTC)"), { target: { value: "2026-12-03" } });
-    await waitFor(() => expect(callsOf(fetch).at(-1)?.url).toContain("date_from=2026-12-03"));
-    expect(callsOf(fetch).at(-1)?.url).toContain("offset=0");
+    await screen.findByText("Page 1 / 1");
+    expect(params().get("date_from")).toBe("2026-12-03");
+    expect(params().get("offset")).toBe("0");
+  });
+
+  it("sends exact UTC dates and clears both before applying a risk filter", async () => {
+    const params = renderHistory(1);
+    await screen.findByText("Page 1 / 1");
+    fireEvent.change(screen.getByLabelText("Saved from (UTC)"), { target: { value: "2026-12-03" } });
     fireEvent.change(screen.getByLabelText("Saved through (UTC)"), { target: { value: "2026-12-03" } });
-    await waitFor(() => expect(callsOf(fetch).at(-1)?.url).toContain("date_to=2026-12-03"));
-    expect(callsOf(fetch).at(-1)?.url).not.toContain("T23");
+    await waitFor(() => expect(params().get("date_to")).toBe("2026-12-03"));
+    expect(params().get("date_from")).toBe("2026-12-03");
     expect(screen.getByText(/Older records with an unknown save time/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    await waitFor(() => expect(screen.getByLabelText("Saved through (UTC)")).toHaveValue(""));
+    expect(screen.getByLabelText("Saved through (UTC)")).toHaveValue("");
     expect(screen.getByLabelText("Saved from (UTC)")).toHaveValue("");
     fireEvent.click(screen.getByRole("button", { name: "HIGH" }));
-    await waitFor(() => expect(callsOf(fetch).at(-1)?.url).toContain("risk_level=HIGH"));
-    expect(callsOf(fetch).at(-1)?.url).not.toContain("date_");
+    await waitFor(() => expect(params().get("risk_level")).toBe("HIGH"));
+    expect(params().has("date_from")).toBe(false);
+    expect(params().has("date_to")).toBe(false);
     expect(screen.getByRole("button", { name: "HIGH" })).toHaveAttribute("aria-pressed", "true");
   });
 });

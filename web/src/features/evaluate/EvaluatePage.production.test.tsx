@@ -296,8 +296,9 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
 
     await user.click(screen.getByRole("button", { name: "Wind Farm" }));
 
-    // Click Print summary
-    const pdfButton = screen.getByText(/Print summary/i);
+    expect(screen.getByRole("status", { name: "Draft changes" }))
+      .toHaveTextContent(/print summary use the last calculation/i);
+    const pdfButton = screen.getByRole("button", { name: "Print summary" });
     await user.click(pdfButton);
 
     // Check that window.open was called and document.write was called with escaped HTML
@@ -372,7 +373,7 @@ describe("the success probability is labelled as an unvalidated estimate", () =>
     await waitFor(() => expect(screen.getByText(SUCCESS_PROBABILITY_LABEL)).toBeInTheDocument(), {
       timeout: 3000,
     });
-    await userEvent.setup().click(screen.getByText(/Print summary/i));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Print summary" }));
 
     expect(openSpy).toHaveBeenCalled();
     const writtenHtml = mockWindow.document.write.mock.calls[0][0];
@@ -557,7 +558,7 @@ async function printedReportWith(
   await waitFor(() => expect(screen.getByText("Medium risk")).toBeInTheDocument(), {
     timeout: 3000,
   });
-  await userEvent.setup().click(screen.getByText(/Print summary/i));
+  await userEvent.setup().click(screen.getByRole("button", { name: "Print summary" }));
 
   expect(openSpy).toHaveBeenCalled();
   openSpy.mockRestore();
