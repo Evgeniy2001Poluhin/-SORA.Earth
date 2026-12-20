@@ -6,7 +6,8 @@
  * empty 200.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -16,7 +17,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 
 import { CompliancePage } from "./CompliancePage";
 import { isMock } from "@/api/mock";
-import { renderWithQuery } from "@/test/utils";
+import { deferred, jsonResponse, renderWithQuery, routeFetch } from "@/test/utils";
 import { callsOf, stubJson } from "@/test/http";
 
 const runCheck = async () => {
@@ -71,6 +72,63 @@ describe("numeric inputs for a readiness check", () => {
     expect(screen.getByLabelText(/CO₂ reduction/i)).toHaveValue(320);
     expect(screen.getByRole("button", { name: /Run CSRD/ })).toBeEnabled();
     expect(callsOf(stub)).toHaveLength(0);
+  });
+});
+
+const SCREEN = {
+  project_name: "Solar Farm France", overall_readiness: 73.5, status: "partial",
+  framework_version: "test", audit_ready: false,
+  categories: { E1_Climate: { score: 70, status: "partial", gaps: [] } }, recommended_actions: [],
+};
+
+describe("readiness request boundaries", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it.each([202, 206, 200])("refuses a pending or ranged %i response", async status => {
+    const response = jsonResponse(SCREEN, status);
+    if (status === 200) response.headers.set("Content-Range", "bytes 0-127/4096");
+    const stub = routeFetch([["POST", "/api/v1/compliance/csrd", () => response]]);
+    const { container } = renderWithQuery(<CompliancePage />);
+    await runCheck();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm");
+    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(callsOf(stub)).toHaveLength(1);
+  });
+
+  it("does not submit a queued project after reconnect", async () => {
+    const stub = stubJson(SCREEN);
+    const { queryClient } = renderWithQuery(<CompliancePage />);
+    try {
+      onlineManager.setOnline(false);
+      await runCheck();
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(callsOf(stub)).toHaveLength(0);
+    expect(screen.getByRole("alert")).toHaveTextContent("offline");
+    await runCheck();
+    await screen.findByText("Solar Farm France");
+    expect(callsOf(stub)).toHaveLength(1);
+  });
+
+  it("withholds a late answer after an edit and clears the previous result on a preset change", async () => {
+    const first = deferred<Response>();
+    let count = 0;
+    const stub = routeFetch([["POST", "/api/v1/compliance/csrd",
+      () => ++count === 1 ? first.promise : jsonResponse(SCREEN)]]);
+    const { container } = renderWithQuery(<CompliancePage />);
+    await runCheck();
+    await userEvent.type(screen.getByLabelText(/Budget/), "0");
+    await act(async () => first.resolve(jsonResponse(SCREEN)));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Run CSRD/ })).toBeEnabled());
+    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Inputs changed");
+    await runCheck();
+    await screen.findByText("Solar Farm France");
+    await userEvent.click(screen.getByRole("button", { name: "Reforestation" }));
+    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(callsOf(stub)).toHaveLength(2);
   });
 });
 

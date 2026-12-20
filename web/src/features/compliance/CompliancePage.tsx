@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import { api } from "@/api/client";
+import { apiStream } from "@/api/client";
+import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
+import { session } from "@/lib/session";
 import { ProjectNumberFields } from "@/components/ProjectNumberFields";
 import { validProjectNumbers } from "@/lib/projectNumbers";
 import "./compliance.css";
@@ -99,20 +101,34 @@ export function CompliancePage() {
   const ready = validProjectNumbers(form);
 
   const mut = useMutation({
-    mutationFn: (body: typeof form) =>
-      api<CSRDResult>("/compliance/csrd", {
-        method: "POST",
+    ...immediateCalculationOptions,
+    mutationFn: async (body: typeof form) => {
+      const { res, epoch } = await apiStream("/compliance/csrd", {
+        method: "POST", cache: "no-store",
         body: JSON.stringify({ ...body, name: body.project_name }),
-      }),
+      });
+      if (res.status !== 200 || res.headers.has("Content-Range")) {
+        void res.body?.cancel().catch(() => undefined);
+        throw new Error("Incomplete screening response");
+      }
+      const result = await res.json() as CSRDResult;
+      session.assertCurrent(epoch);
+      return result;
+    },
   });
+  // Each edit and preset creates a fresh draft. An older response belongs
+  // only to the immutable object submitted by that click.
+  const changed = mut.variables != null && mut.variables !== form;
 
-  const update = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) =>
-    setForm((f) => ({ ...f, [k]: v }));
+  const update = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => {
+    setForm(f => ({ ...f, [k]: v }));
+    setActive("");
+  };
 
   const applyPreset = (id: string) => {
     const p = PRESETS.find((x) => x.id === id);
     if (p) {
-      setForm(p.body);
+      setForm({ ...p.body });
       setActive(id);
     }
   };
@@ -180,7 +196,8 @@ export function CompliancePage() {
           `Object.entries(categories)` and `recommended_actions.length` throw
           the same way -- so this names the three the section cannot render
           without, and a partial payload takes the empty state too. */}
-      {mut.data &&
+      {changed && <p role="status">Inputs changed. Run the check again to see results for this draft.</p>}
+      {!changed && mut.data &&
         mut.data.overall_readiness != null &&
         mut.data.categories != null &&
         Array.isArray(mut.data.recommended_actions) && (
@@ -256,8 +273,11 @@ export function CompliancePage() {
         </motion.section>
       )}
 
-      {mut.error && (
-        <div className="err">Error: {(mut.error as Error).message}</div>
+      {!changed && mut.error && (
+        <div className="err" role="alert">
+          {mut.error instanceof OfflineCalculationError ? mut.error.message
+            : "Could not confirm the screening result. Check the project inputs and try again."}
+        </div>
       )}
     </div>
   );
