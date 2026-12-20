@@ -105,6 +105,32 @@ describe("saved comparison", () => {
     }
   });
 
+  it.each([
+    ["budget", "Budget"], ["duration_months", "Duration"], ["co2_reduction", "CO₂ reduction"],
+    ["hdi", "Human development index"], ["new_indicator", "new indicator"],
+  ])("rejects an excluded input also reported as changed (%s)", async (name, label) => {
+    const inputs = [0, 1].map(value => ({ name, value }));
+    serve({
+      original: { ...ORIGINAL, calculation_provenance: { ...PROVENANCE, inputs } },
+      evidence: { ...EVIDENCE, changes: [{ label, original: "0", variant: "1" }], excluded_inputs: [name] },
+    });
+    openComparison();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Saved comparison unavailable");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("keeps a budget change when only the category was excluded", async () => {
+    const inputs = [...PROVENANCE.inputs, ...["Wind", "Solar"].map(value => ({ name: "category", value }))];
+    serve({
+      original: { ...ORIGINAL, calculation_provenance: { ...PROVENANCE, inputs } },
+      evidence: { ...EVIDENCE, excluded_inputs: ["category"] },
+    });
+    openComparison();
+    const summary = await screen.findByRole("region", { name: "Decision summary" });
+    expect(summary).toHaveTextContent("Repeated inputs excluded");
+    expect(summary).toHaveTextContent("Budget 100,000 USD → 175,000 USD");
+  });
+
   it("rejects a comparison that silently chose one of the repeated inputs", async () => {
     const inputs = [...PROVENANCE.inputs, { name: "budget", value: 50000, unit: "USD" }];
     serve({ original: { ...ORIGINAL, calculation_provenance: { ...PROVENANCE, inputs } } });

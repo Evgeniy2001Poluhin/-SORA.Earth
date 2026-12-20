@@ -144,20 +144,33 @@ function sameRecordedMethod(original: HistoryItem, variant: HistoryItem): boolea
     && keys.every(key => Object.hasOwn(b.weights, key) && a.weights[key] === b.weights[key]);
 }
 
+// Comparison rows carry display labels. Match the two non-literal aliases
+// from evaluation_comparison._input_label and normalize CO₂ to CO2.
+function inputLabelKey(value: string) {
+  const key = value.normalize("NFKC").trim().toLowerCase().replace(/[_\s]+/gu, " ");
+  if (key === "duration months") return "duration";
+  if (key === "hdi") return "human development index";
+  return key;
+}
+
 // Older servers can omit the exclusion list only when no input is ambiguous.
-function exclusionsMatch({ evidence, original, variant }: Pick<SavedComparison, "evidence" | "original" | "variant">) {
+function exclusionsMatch({ evidence, original, variant }: SavedComparison) {
   const { excluded_inputs: excluded = [] } = evidence;
   if (!Array.isArray(excluded)) return false;
   const repeated = new Set([
     ...repeatedNames(original.calculation_provenance?.inputs),
     ...repeatedNames(variant.calculation_provenance?.inputs),
   ]);
-  return excluded.length === repeated.size && excluded.every(name => repeated.delete(name));
+  if (excluded.length !== repeated.size || !excluded.every(name => repeated.delete(name))) return false;
+  if (!excluded.length) return true;
+  const labels = new Set(excluded.map(inputLabelKey));
+  return !evidence.changes.some(row => labels.has(inputLabelKey(row.label)));
 }
 
 // The summary uses the first score as the total. Never substitute a component
 // or present a delta that the recorded methodologies cannot support.
-function validEvidence({ evidence, original, variant }: SavedComparison): boolean {
+function validEvidence(pair: SavedComparison): boolean {
+  const { evidence, original, variant } = pair;
   if (!evidence) return false;
   const { method_status, scores, changes, reference_changes, review_points } = evidence;
   return ["matching", "different", "unavailable"].includes(method_status)
@@ -174,7 +187,7 @@ function validEvidence({ evidence, original, variant }: SavedComparison): boolea
         && Math.abs(Number(row.change) - (after - before)) <= SCORE_ROUNDING_TOLERANCE;
     })
     && Array.isArray(changes) && changes.every(hasComparisonCells)
-    && exclusionsMatch({ evidence, original, variant })
+    && exclusionsMatch(pair)
     && (reference_changes === undefined || (Array.isArray(reference_changes) && reference_changes.every(hasComparisonCells)))
     && Array.isArray(review_points) && review_points.every(point => typeof point === "string");
 }
