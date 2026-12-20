@@ -43,16 +43,20 @@ def _recorded_items(row, key):
 
 
 def _inputs(row):
+    items = _recorded_items(row, "inputs")
+    repeated = repeated_names(items)
     values = {}
     for key, (_, unit) in _PROJECT_INPUTS.items():
         value = getattr(row, key)
-        if _number(value):
+        if key not in repeated and _number(value):
             values[key] = (value, unit)
-    for item in _recorded_items(row, "inputs"):
+    for item in items:
         name, value = item.get("name"), item.get("value")
-        if isinstance(name, str) and (_number(value) or isinstance(value, str) and value.strip()):
-            values[name] = (value, item.get("unit") or "")
-    return values
+        if not isinstance(name, str) or not name.strip() or name.strip() in repeated:
+            continue
+        if _number(value) or isinstance(value, str) and value.strip():
+            values[name.strip()] = (value, item.get("unit") or "")
+    return values, repeated
 
 
 def _method_key(row):
@@ -255,11 +259,18 @@ def _reference_evidence(original, variant):
 def comparison_evidence(original, variant) -> ComparisonEvidence:
     a_method, b_method = _method_key(original), _method_key(variant)
     same_method = a_method is not None and a_method == b_method
-    left, right = _inputs(original), _inputs(variant)
+    left, left_repeated = _inputs(original)
+    right, right_repeated = _inputs(variant)
+    excluded = left_repeated | right_repeated
+    input_checks = []
+    for side, repeated in (("Original", left_repeated), ("Variant", right_repeated)):
+        if repeated:
+            labels = ", ".join(_input_label(name) for name in sorted(repeated))
+            input_checks.append(f"{side} has repeated inputs for {labels}. These inputs were excluded.")
     changes = [
         ComparisonInput(label=_input_label(name), original=_input_text(left.get(name)),
                         variant=_input_text(right.get(name)))
-        for name in dict.fromkeys((*left, *right)) if left.get(name) != right.get(name)
+        for name in dict.fromkeys((*left, *right)) if name not in excluded and left.get(name) != right.get(name)
     ]
     scores = []
     for key, label in _SCORES:
@@ -278,6 +289,6 @@ def comparison_evidence(original, variant) -> ComparisonEvidence:
     ]
     return ComparisonEvidence(
         method_status="matching" if same_method else "unavailable" if not (a_method and b_method) else "different",
-        scores=scores, changes=changes, reference_changes=reference_changes,
-        review_points=risk_checks + warnings + _method_review_points(a_method, b_method) + review_points,
+        scores=scores, changes=changes, excluded_inputs=sorted(excluded), reference_changes=reference_changes,
+        review_points=risk_checks + input_checks + warnings + _method_review_points(a_method, b_method) + review_points,
     )

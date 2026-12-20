@@ -160,6 +160,8 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   const needsReview = unconfirmed || (save.error instanceof ApiError && save.error.status === 409);
   useConclusionGuard(dirty || needsReview, save.isPending);
   const total = evidence.scores[0];
+  const partial = !!evidence.excluded_inputs?.length;
+  const emptyChanges = partial ? "No other changes in the recorded inputs." : "No differences in the recorded inputs.";
   const baseProbability = probabilitySource(original.calculation_provenance);
   const variantProbability = probabilitySource(variant.calculation_provenance);
   const probabilityNote = [baseProbability, variantProbability].some(source => !source.formula && !source.identity)
@@ -186,12 +188,13 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
       </div>
       <section className="card cmp-col cmp-decision" aria-labelledby="saved-comparison-summary">
         <h2 id="saved-comparison-summary">Decision summary</h2>
+        {partial && <p className="cmp-notice">Repeated inputs excluded. Review both saved evaluations before deciding.</p>}
         {evidence.changes.length ? <ul>
           {evidence.changes.slice(0, 2).map(row => (
             <li key={row.label}><strong>{row.label}</strong> {row.original} → {row.variant}</li>
           ))}
           {evidence.changes.length > 2 && <li><a href="#saved-comparison-inputs">See all changed inputs</a></li>}
-        </ul> : <p>No differences in the recorded inputs.</p>}
+        </ul> : <p>{emptyChanges}</p>}
         {total && <p><strong>Total ESG index</strong> {total.original} → {total.variant}
           {total.change !== null && <> ({total.change} points)</>}</p>}
         {evidence.method_status !== "matching" && <p className="cmp-notice">{evidence.method_status === "different"
@@ -259,12 +262,13 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
       </section>
       <section className="card cmp-col cmp-saved-table" aria-labelledby="saved-comparison-inputs">
         <h2 id="saved-comparison-inputs">Changed inputs</h2>
+        {partial && <p className="cmp-notice">Repeated inputs excluded. Check the original entries in each evaluation.</p>}
         {evidence.changes.length ? <table aria-labelledby="saved-comparison-inputs">
           <thead><tr><th scope="col">Input</th><th scope="col">Original</th><th scope="col">Variant</th></tr></thead>
           <tbody>{evidence.changes.map(row => (
             <tr key={row.label}><th scope="row">{row.label}</th><td>{row.original}</td><td>{row.variant}</td></tr>
           ))}</tbody>
-        </table> : <p className="cmp-notice">No differences in the recorded inputs.</p>}
+        </table> : <p className="cmp-notice">{emptyChanges}</p>}
       </section>
       {evidence.reference_changes?.length ? <section className="card cmp-col cmp-saved-table" id="saved-reference-changes" aria-labelledby="saved-comparison-reference-changes">
         <h2 id="saved-comparison-reference-changes">Reference changes</h2>

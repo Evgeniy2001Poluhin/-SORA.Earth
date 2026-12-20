@@ -280,6 +280,22 @@ describe("the record as stored", () => {
     expect(provenance).toHaveTextContent("were not used to reconstruct it");
   });
 
+  it.each([false, true])("blocks reuse of repeated inputs but keeps the PDF available (reverse %s)", async reverse => {
+    const categories = ["Solar", "Wind"].map(value => ({ name: "category", value }));
+    const snapshot = { ...PROVENANCE, inputs: [...PROVENANCE.inputs, ...(reverse ? categories.reverse() : categories)] };
+    const stub = routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: snapshot })]], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const record = within(card());
+    const variant = await record.findByRole("button", { name: "Create linked variant" });
+    expect(variant).toBeDisabled();
+    expect(record.getByRole("button", { name: "Use these inputs in the form" })).toBeDisabled();
+    expect(record.getByText(/Start a new calculation with verified inputs/)).toBeVisible();
+    expect(record.getByRole("button", { name: "Download saved PDF" })).toBeEnabled();
+    await userEvent.click(variant);
+    expect(screen.queryByRole("region", { name: "Variant source" })).not.toBeInTheDocument();
+    expect(callsOf(stub).filter(call => call.method === "POST")).toHaveLength(0);
+  });
+
   it("reuses the captured country for an independent calculation", async () => {
     const savePath = "/api/v1/evaluate?save=true";
     const stub = routeFetch([

@@ -88,6 +88,31 @@ describe("saved comparison", () => {
     expect(screen.queryByText("-0.01%")).not.toBeInTheDocument();
   });
 
+  it("does not claim equality when repeated inputs prevent a complete comparison", async () => {
+    const inputs = [...PROVENANCE.inputs, { name: " budget ", value: 50000, unit: "USD" }];
+    serve({
+      original: { ...ORIGINAL, calculation_provenance: { ...PROVENANCE, inputs } },
+      evidence: { ...EVIDENCE, changes: [], excluded_inputs: ["budget"],
+        review_points: ["Original has repeated inputs for Budget. These inputs were excluded."] },
+    });
+    openComparison();
+    const summary = await screen.findByRole("region", { name: "Decision summary" });
+    const details = screen.getByRole("region", { name: "Changed inputs" });
+    expect(summary).toHaveTextContent("Original has repeated inputs for Budget");
+    for (const section of [summary, details]) {
+      expect(section).toHaveTextContent("Repeated inputs excluded");
+      expect(section).not.toHaveTextContent("No differences in the recorded inputs");
+    }
+  });
+
+  it("rejects a comparison that silently chose one of the repeated inputs", async () => {
+    const inputs = [...PROVENANCE.inputs, { name: "budget", value: 50000, unit: "USD" }];
+    serve({ original: { ...ORIGINAL, calculation_provenance: { ...PROVENANCE, inputs } } });
+    openComparison();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Saved comparison unavailable");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
   it("uses only the paired saved snapshots and explains what to check", async () => {
     const fetches = serve();
     const first = openComparison();
@@ -302,6 +327,8 @@ describe("saved comparison", () => {
     ["empty scores", { evidence: { ...EVIDENCE, scores: [] } }],
     ["missing review points", { evidence: { ...EVIDENCE, review_points: undefined } }],
     ["string scores", { evidence: { ...EVIDENCE, scores: "invalid" } }],
+    ["false repeated input", { evidence: { ...EVIDENCE, excluded_inputs: ["budget"] } }],
+    ["invalid excluded inputs", { evidence: { ...EVIDENCE, excluded_inputs: null } }],
     ["string changes", { evidence: { ...EVIDENCE, changes: "invalid" } }],
     ["string reference changes", { evidence: { ...EVIDENCE, reference_changes: "invalid" } }],
     ["null score row", { evidence: { ...EVIDENCE, scores: [...EVIDENCE.scores, null] } }],

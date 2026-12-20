@@ -414,12 +414,13 @@ def render_saved_comparison(original, variant, note=None):
     for row in evidence.scores:
         _brief_row(pdf, (row.label, row.original, row.variant, row.change or "—"), score_widths)
 
-    _brief_section(pdf, "Changed inputs")
+    _brief_section(pdf, "Changed inputs — Repeated inputs excluded" if evidence.excluded_inputs else "Changed inputs")
     _brief_row(pdf, ("Input", "Original", "Variant"), pair_widths, header=True)
     for row in evidence.changes[:7]:
         _brief_row(pdf, (row.label, row.original, row.variant), pair_widths)
     if not evidence.changes:
-        _brief_row(pdf, ("No differences recorded", "—", "—"), pair_widths)
+        empty = "No other changes" if evidence.excluded_inputs else "No differences recorded"
+        _brief_row(pdf, (empty, "—", "—"), pair_widths)
     elif len(evidence.changes) > 7:
         _brief_row(pdf, (f"{len(evidence.changes) - 7} more inputs", "See saved comparison", ""), pair_widths)
 

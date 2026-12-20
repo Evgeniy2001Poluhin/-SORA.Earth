@@ -56,6 +56,19 @@ export type ProvenanceValue = {
   status?: "known" | "unknown" | string;
 };
 
+export function repeatedNames(items?: ProvenanceValue[] | null) {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  if (!Array.isArray(items)) return repeated;
+  for (const item of items) {
+    if (typeof item?.name !== "string" || !item.name.trim()) continue;
+    const name = item.name.trim();
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return repeated;
+}
+
 export type CalculationProvenance = {
   schema_version: number;
   variant_of?: { evaluation_id: number };
@@ -80,6 +93,7 @@ export type SavedComparison = {
     method_status: "matching" | "different" | "unavailable";
     scores: Array<ComparisonInput & { change: string | null }>;
     changes: ComparisonInput[];
+    excluded_inputs?: string[];
     reference_changes?: ComparisonInput[];
     review_points: string[];
   };
@@ -130,6 +144,17 @@ function sameRecordedMethod(original: HistoryItem, variant: HistoryItem): boolea
     && keys.every(key => Object.hasOwn(b.weights, key) && a.weights[key] === b.weights[key]);
 }
 
+// Older servers can omit the exclusion list only when no input is ambiguous.
+function exclusionsMatch({ evidence, original, variant }: Pick<SavedComparison, "evidence" | "original" | "variant">) {
+  const { excluded_inputs: excluded = [] } = evidence;
+  if (!Array.isArray(excluded)) return false;
+  const repeated = new Set([
+    ...repeatedNames(original.calculation_provenance?.inputs),
+    ...repeatedNames(variant.calculation_provenance?.inputs),
+  ]);
+  return excluded.length === repeated.size && excluded.every(name => repeated.delete(name));
+}
+
 // The summary uses the first score as the total. Never substitute a component
 // or present a delta that the recorded methodologies cannot support.
 function validEvidence({ evidence, original, variant }: SavedComparison): boolean {
@@ -149,6 +174,7 @@ function validEvidence({ evidence, original, variant }: SavedComparison): boolea
         && Math.abs(Number(row.change) - (after - before)) <= SCORE_ROUNDING_TOLERANCE;
     })
     && Array.isArray(changes) && changes.every(hasComparisonCells)
+    && exclusionsMatch({ evidence, original, variant })
     && (reference_changes === undefined || (Array.isArray(reference_changes) && reference_changes.every(hasComparisonCells)))
     && Array.isArray(review_points) && review_points.every(point => typeof point === "string");
 }

@@ -141,6 +141,61 @@ def test_duplicate_calculation_entries_never_select_a_reference_by_order(side, r
     assert (a, b) == before
 
 
+@pytest.mark.parametrize("reverse", [True, False])
+@pytest.mark.parametrize("other_change", [True, False])
+def test_repeated_inputs_are_excluded_even_when_a_budget_column_is_present(reverse, other_change):
+    a, b = _assessment(), _assessment()
+    a.calculation_provenance["inputs"] = [dict(name="category", value="Solar")]
+    inputs = [dict(name="category", value="Solar"), dict(name="category", value="Wind"),
+              dict(name="budget", value=100000, unit="USD"), dict(name=" budget ", value=None)]
+    b.calculation_provenance["inputs"] = inputs[::-1] if reverse else inputs
+    b.budget = 50000
+    if other_change:
+        b.duration_months = 12
+    before = deepcopy((a, b))
+    evidence = comparison_evidence(a, b)
+    assert [row.label for row in evidence.changes] == (["Duration"] if other_change else [])
+    assert evidence.excluded_inputs == ["budget", "category"]
+    warning = "Variant has repeated inputs for Budget, Category. These inputs were excluded."
+    assert warning in evidence.review_points
+    pages = PdfReader(BytesIO(render_saved_comparison(a, b))).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert warning in text and "Repeated inputs excluded" in text
+    assert "No differences recorded" not in text and "Wind" not in text
+    if other_change:
+        assert "Duration 24 months 12 months" in text
+    else:
+        assert "No other changes" in text
+    assert (a, b) == before
+
+
+def test_requested_zero_and_effective_default_in_separate_lists_remain_comparable():
+    from app.api.evaluate import _macro_esg_from_payload
+    from app.services.evaluation_provenance import build_snapshot
+    from app.services.evaluation_report import render_saved_evaluation
+
+    a, b = _assessment(), _assessment()
+    for row, value in ((a, 0), (b, 3.2)):
+        context = []
+        result = _macro_esg_from_payload({"co2_per_capita": value}, calculation_context_out=context)
+        vars(row).update(result)
+        row.created_at = row.saved_at_utc = row.region = row.recommendation = None
+        row.calculation_provenance = build_snapshot(
+            project=row, region_name="Europe", model_identity="formula:macro", calculation=context[0],
+        )
+    evidence = comparison_evidence(a, b)
+    assert not evidence.excluded_inputs
+    assert [(item.original, item.variant) for item in evidence.changes] == [
+        ("0 tCO2e/person/year", "3.2 tCO2e/person/year"),
+    ]
+    assert not any("repeated" in point for point in evidence.review_points)
+    pages = PdfReader(BytesIO(render_saved_evaluation(a))).pages
+    text = " ".join(" ".join(page.extract_text() for page in pages).split())
+    assert "co2_per_capita: 7.5" in text and "Default applied (submitted: 0 tCO2e/person/year)" in text
+    assert "Repeated" not in text
+
+
 def test_repeated_values_do_not_hide_risk_checks_or_pick_a_default():
     a, b = _assessment(), _assessment()
     a.risk_advice_conflict = b.risk_advice_conflict = True

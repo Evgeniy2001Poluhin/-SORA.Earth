@@ -1052,6 +1052,7 @@ class ComparisonEvidence(BaseModel):
     method_status: Literal["matching", "different", "unavailable"]
     scores: list[ComparisonScore]
     changes: list[ComparisonInput]
+    excluded_inputs: list[str] = Field(default_factory=list)
     reference_changes: list[ComparisonInput] = Field(default_factory=list)
     review_points: list[str]
 

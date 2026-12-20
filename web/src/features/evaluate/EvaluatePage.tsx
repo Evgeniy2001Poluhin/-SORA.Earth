@@ -10,7 +10,7 @@ import MonteCarlo from "./MonteCarlo";
 import { WhatIf } from "./WhatIf";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { historyApi, IncompleteHistoryError, linkedOriginalId } from "@/api/endpoints/history";
+import { historyApi, IncompleteHistoryError, linkedOriginalId, repeatedNames } from "@/api/endpoints/history";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -148,7 +148,9 @@ export function EvaluatePage() {
   const applySnapshotInputs = (it: HistoryItem, linked = false) => {
     if (it.budget == null || it.co2_reduction == null || it.social_impact == null || it.duration_months == null) return;
     // Reuse a captured country. Legacy records can have only the region.
-    const category = recordedItems(it.calculation_provenance?.inputs).find((x) => x.name === "category");
+    const inputs = recordedItems(it.calculation_provenance?.inputs);
+    if (repeatedNames(inputs).size) return;
+    const category = inputs.find((x) => x.name.trim() === "category");
     setVariantOf(linked ? it.id : null);
     setForm({
       project_name: it.name ?? "",
@@ -629,6 +631,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
       ? SUCCESS_PROBABILITY_LABEL
       : UNRECORDED_PROBABILITY_LABEL;
   const complete = !!it && it.budget != null && it.co2_reduction != null && it.social_impact != null && it.duration_months != null;
+  const ambiguous = repeatedNames(it?.calculation_provenance?.inputs).size > 0;
   let body: React.ReactNode;
   if (invalid) body = <p role="alert" className="ev-snapshot-error">Evaluation not found or not available.</p>;
   else if (query.error) body = (
@@ -681,10 +684,11 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
         {pdfPending ? "Preparing report…" : "Download saved PDF"}
       </button>
       {pdfError && <p role="alert">{pdfError}</p>}
+      {ambiguous && <p className="ev-save-note">Repeated inputs prevent reuse. Start a new calculation with verified inputs.</p>}
       {saveAccess(actor) === "allowed" && (actor?.role === "specialist" || it.owner_user_id === actor?.user_id) && (
-        <button type="button" className="ev-btn" disabled={!complete} onClick={() => onCreateVariant(it)}>Create linked variant</button>
+        <button type="button" className="ev-btn" disabled={!complete || ambiguous} onClick={() => onCreateVariant(it)}>Create linked variant</button>
       )}
-      <button type="button" className="ev-btn" disabled={!complete} onClick={() => onUseInputs(it)}>
+      <button type="button" className="ev-btn" disabled={!complete || ambiguous} onClick={() => onUseInputs(it)}>
         {complete ? "Use these inputs in the form" : "Inputs incomplete: cannot reuse"}
       </button>
     </>
@@ -708,17 +712,6 @@ function recordedCountry(it: HistoryItem) {
 // Older snapshots may contain only part of the current provenance schema.
 function recordedItems(items?: ProvenanceValue[] | null): ProvenanceValue[] {
   return Array.isArray(items) ? items.filter(item => typeof item?.name === "string" && item.name.trim()) : [];
-}
-
-function repeatedNames(items: ProvenanceValue[]) {
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  for (const item of items) {
-    const name = item.name.trim();
-    if (seen.has(name)) repeated.add(name);
-    seen.add(name);
-  }
-  return repeated;
 }
 
 function recordedText(value: unknown) {
