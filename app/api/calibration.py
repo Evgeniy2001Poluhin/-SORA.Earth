@@ -220,15 +220,29 @@ def predict_with_uncertainty(project: FlatProject):
 
 
 def _model_probability(model, features) -> float:
-    """Validate class 1 before rounding, which can hide out-of-range values."""
+    """Accept a single binary prediction in the expected class order."""
     try:
-        value = model.predict_proba(features)[0][1]
+        # Some adapters expose only predict_proba. When present, class labels
+        # must agree with the column interpreted as the positive outcome.
+        if not np.array_equal(getattr(model, "classes_", (0, 1)), (0, 1)):
+            raise ValueError
+        matrix = model.predict_proba(features)
+        if not isinstance(matrix, (list, tuple, np.ndarray)) or len(matrix) != 1:
+            raise ValueError
+        row = matrix[0]
+        if not isinstance(row, (list, tuple, np.ndarray)) or len(row) != 2:
+            raise ValueError
+        for value in row:
+            if (isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating))
+                    or not 0 <= value <= 1):
+                raise ValueError
+        negative, positive = map(float, row)
+        # Allow float32 representation noise, without normalizing a bad result.
+        if abs(negative + positive - 1.0) > 1e-7:
+            raise ValueError
+        return positive
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, ArithmeticError, RuntimeError):
         raise HTTPException(503, "Model probability unavailable") from None
-    if (isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating))
-            or not 0 <= value <= 1):
-        raise HTTPException(503, "Model probability unavailable")
-    return float(value)
 
 
 @router.post("/calibration/discrepancy")

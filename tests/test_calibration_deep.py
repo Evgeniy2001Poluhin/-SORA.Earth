@@ -1,5 +1,4 @@
 """Deep tests for calibration module."""
-import pytest
 from starlette.testclient import TestClient
 from app.main import app
 
@@ -43,9 +42,27 @@ def test_calibration_recalibrate():
     assert r.status_code == 200, r.text
     assert "brier" in r.json()
 
-def test_calibration_module_importable():
-    try:
-        from app import calibration
-        assert hasattr(calibration, "calibrate_probability") or hasattr(calibration, "PlattScaler")
-    except ImportError:
-        pytest.skip("calibration module not yet created")
+
+def test_calibration_reliability_matches_the_demo_contract():
+    """Exercise the mounted calibration API with two occupied bins and eight empty ones."""
+    data = {
+        "probs": [0.25] * 40 + [0.75] * 40,
+        "labels": [1] * 12 + [0] * 28 + [1] * 28 + [0] * 12,
+        "n_bins": 10,
+    }
+    path = "/api/v1/calibration/reliability"
+    response = client.post(path, json=data)
+    assert response.status_code == 200
+    assert response.json() == {
+        "n_samples": 80, "n_bins": 10, "base_rate": 0.5,
+        "brier": 0.2125, "ece": 0.05,
+        "murphy": {"reliability": 0.0025, "resolution": 0.04, "uncertainty": 0.25},
+        "curve": {
+            "bin_lower": [i / 10 for i in range(10)],
+            "bin_upper": [(i + 1) / 10 for i in range(10)],
+            "mean_predicted": [None, None, 0.25, None, None, None, None, 0.75, None, None],
+            "mean_observed": [None, None, 0.3, None, None, None, None, 0.7, None, None],
+            "count": [0, 0, 40, 0, 0, 0, 0, 40, 0, 0],
+        },
+    }
+    assert client.post(path, json={**data, "labels": [1]}).status_code == 422

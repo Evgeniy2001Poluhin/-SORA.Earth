@@ -155,7 +155,7 @@ def forest_votes(monkeypatch):
         def predict(_features):
             if isinstance(proba, Exception):
                 raise proba
-            return [[0.5, proba]]
+            return [[1 - proba, proba]]
         return SimpleNamespace(predict_proba=predict)
 
     def request(probability, votes):
@@ -176,6 +176,47 @@ def test_corrupt_class_one_probability_returns_sanitized_503(forest_votes, bad, 
     assert response.status_code == 503
     assert set(response.json()) == {"detail"}
     assert str(bad) not in response.text
+
+
+@pytest.mark.parametrize("source", ["forest", "tree"])
+@pytest.mark.parametrize("matrix,classes", [
+    ([[None, 0.75]], [0, 1]),
+    ([[0.9, 0.75]], [0, 1]),
+    ([[0.1, 0.75, 0.15]], [0, 1, 2]),
+    ([[0.25, 0.75], [0.2, 0.8]], [0, 1]),
+    ([[False, 1.0]], [0, 1]),
+    ([[float("nan"), 0.75]], [0, 1]),
+    ([["PRIVATE-VALUE", 0.75]], [0, 1]),
+    ([[0.25, 0.75]], [1, 0]),
+    ([[0.25, 0.75]], [1, 2]),
+])
+def test_one_complete_binary_distribution_per_project(monkeypatch, matrix, classes, source):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from app import main
+
+    def estimator(name):
+        if source == name:
+            return SimpleNamespace(predict_proba=lambda _: matrix, classes_=classes)
+        return SimpleNamespace(predict_proba=lambda _: [[0.25, 0.75]], classes_=[0, 1])
+
+    forest = estimator("forest")
+    forest.estimators_ = [estimator("tree")]
+    monkeypatch.setattr(main, "champion", replace(main.champion, model=forest))
+    monkeypatch.setattr(main, "model_identity", lambda *_: "test-forest")
+    response = client.post("/api/v1/predict/uncertainty", json=PROJECT)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Model probability unavailable"}
+
+
+def test_float32_probabilities_allow_only_representation_noise():
+    import numpy as np
+    from types import SimpleNamespace
+    from app.api.calibration import _model_probability
+
+    model = SimpleNamespace(classes_=np.array([0., 1.]),
+                            predict_proba=lambda _: np.array([[0.7, 0.3]], dtype=np.float32))
+    assert _model_probability(model, None) == pytest.approx(0.3)
 
 
 def test_empty_forest_returns_sanitized_503(forest_votes):
