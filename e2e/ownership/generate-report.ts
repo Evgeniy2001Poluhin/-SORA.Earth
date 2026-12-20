@@ -6,12 +6,19 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-interface PwResult { status: string; duration: number; error?: { message?: string } }
+interface PwResult {
+  status: string;
+  duration: number;
+  retry: number;
+  errors: unknown[];
+  error?: { message?: string };
+}
 interface PwTest { projectName: string; expectedStatus: string; status: string; results: PwResult[] }
-interface PwSpec { id: string; title: string; file: string; tests: PwTest[] }
+interface PwSpec { ok: boolean; id: string; title: string; file: string; tests: PwTest[] }
 interface PwSuite { specs?: PwSpec[]; suites?: PwSuite[] }
 interface PwReport {
   suites: PwSuite[];
+  stats: {expected: number; skipped: number; unexpected: number; flaky: number};
   errors: unknown[];
   config?: {metadata?: {soraCommit?: string}};
 }
@@ -53,6 +60,10 @@ function verify(raw: PwReport, actual: Entry[]): string[] {
   const issues: string[] = [];
   if (!Array.isArray(raw.errors) || raw.errors.length) issues.push('Missing or nonempty runner errors list.');
   if (!actual.length) issues.push('No test results.');
+  if (raw.stats?.expected !== actual.length || raw.stats.skipped !== 0 ||
+      raw.stats.unexpected !== 0 || raw.stats.flaky !== 0) {
+    issues.push('Runner counts do not confirm a complete clean run.');
+  }
   const listed = inventory();
   const recorded = raw.config?.metadata?.soraCommit;
   if (!recorded || !/^[0-9a-f]{40}$/.test(recorded) || recorded !== listed.config?.metadata?.soraCommit) {
@@ -64,8 +75,10 @@ function verify(raw: PwReport, actual: Entry[]): string[] {
   for (const entry of actual) {
     const {spec, test} = entry;
     if (!remaining.delete(key(entry))) issues.push('Unexpected or duplicate test: ' + spec.file);
-    if (test.expectedStatus !== 'passed' || test.status !== 'expected' ||
-        test.results.length !== 1 || test.results[0].status !== 'passed') {
+    const first = test.results[0];
+    if (spec.ok !== true || test.expectedStatus !== 'passed' || test.status !== 'expected' ||
+        test.results.length !== 1 || first.status !== 'passed' || first.retry !== 0 ||
+        first.error !== undefined || !Array.isArray(first.errors) || first.errors.length !== 0) {
       issues.push('Expected one passing attempt: ' + spec.file);
     }
   }
@@ -73,20 +86,14 @@ function verify(raw: PwReport, actual: Entry[]): string[] {
   return issues;
 }
 
-function main(): void {
-  const reportPath = 'test-results/results.json';
-  if (!existsSync(reportPath)) {
-    console.error(`Playwright JSON report not found at ${reportPath}.`);
-    process.exit(1);
-  }
-  const raw: PwReport = JSON.parse(readFileSync(reportPath, 'utf-8'));
+function evaluate(raw: PwReport) {
   const actual = entries(raw);
   const scenarios = actual.map(({spec, test}) => {
     const last = test.results.at(-1);
     return {
       file: spec.file,
       name: spec.title,
-      status: test.results.length > 1 ? 'retried' : last?.status ?? 'skipped',
+      status: test.results.length > 1 || (last?.retry ?? 0) > 0 ? 'retried' : last?.status ?? 'skipped',
       duration_ms: test.results.reduce((sum, r) => sum + r.duration, 0),
       error: last?.error?.message,
     };
@@ -98,6 +105,20 @@ function main(): void {
   } catch {
     issues = ['Could not verify the Playwright inventory.'];
   }
+  return {scenarios, issues, commit: raw.config?.metadata?.soraCommit ?? 'unknown'};
+}
+
+function readRun(): ReturnType<typeof evaluate> {
+  try {
+    return evaluate(JSON.parse(readFileSync('test-results/results.json', 'utf-8')));
+  } catch {
+    // Replace any prior success even when the runner never finished writing JSON.
+    return {scenarios: [], issues: ['Missing or invalid Playwright results.'], commit: 'unknown'};
+  }
+}
+
+function main(): void {
+  const {scenarios, issues, commit} = readRun();
   const count = (s: string) => scenarios.filter((x) => x.status === s).length;
   const summary = {
     total: scenarios.length,
@@ -107,7 +128,7 @@ function main(): void {
   };
   const artifact = {
     timestamp: new Date().toISOString(),
-    commit_sha: raw.config?.metadata?.soraCommit ?? 'unknown',
+    commit_sha: commit,
     node_version: process.version,
     playwright_version: playwrightVersion(),
     scenarios,

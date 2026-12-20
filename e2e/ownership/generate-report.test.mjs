@@ -17,10 +17,12 @@ function discovered(suite) {
 }
 const specs = discovered(inventory);
 assert.ok(specs.length >= 2);
+const stats = {expected: specs.flatMap(spec => spec.tests).length, skipped: 0, unexpected: 0, flaky: 0};
 for (const spec of specs) {
+  spec.ok = true;
   for (const row of spec.tests) {
     row.status = 'expected';
-    row.results = [{status: 'passed', duration: 10}];
+    row.results = [{status: 'passed', duration: 10, retry: 0, errors: []}];
   }
 }
 
@@ -28,7 +30,12 @@ function generate(t, report) {
   const dir = mkdtempSync(join(tmpdir(), 'sora-report-test-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   mkdirSync(join(dir, 'test-results'));
-  writeFileSync(join(dir, 'test-results/results.json'), JSON.stringify(report));
+  // Simulate a previous successful run in the same working directory.
+  writeFileSync(join(dir, 'e2e-ownership-report.json'), JSON.stringify({verification: {passed: true}}));
+  if (report !== undefined) {
+    writeFileSync(join(dir, 'test-results/results.json'),
+      typeof report === 'string' ? report : JSON.stringify({stats, ...report}));
+  }
   const result = spawnSync(process.execPath, [
     '--experimental-strip-types', join(root, 'generate-report.ts'),
   ], {cwd: dir, encoding: 'utf8'});
@@ -54,6 +61,10 @@ for (const [name, mutate, reason] of [
     row.status = 'flaky';
     row.results.unshift({status: 'failed', duration: 5});
   }, 'one passing attempt'],
+  ['pruned retry', (_, row) => { row.results[0].retry = 1; }, 'one passing attempt'],
+  ['attempt with errors', (_, row) => { row.results[0].errors.push({message: 'failure'}); }, 'one passing attempt'],
+  ['attempt with error', (_, row) => { row.results[0].error = {message: 'failure'}; }, 'one passing attempt'],
+  ['failed spec', rows => { rows[0].ok = false; }, 'one passing attempt'],
   ['runner failure', (_, row, errors) => errors.push({message: 'after suite'}), 'runner errors'],
   ['unexpected project', (_, row) => { row.projectName = 'other'; }, 'Unexpected or duplicate'],
   ['empty report', rows => { rows.length = 0; }, 'No test results'],
@@ -79,3 +90,25 @@ for (const recorded of [undefined, '0'.repeat(40)]) {
     assert.ok(result.verification.issues.some(issue => issue.includes('revision')));
   });
 }
+
+for (const [name, raw] of [
+  ['missing', undefined],
+  ['truncated', '{"suites": ['],
+  ['malformed', {suites: [{specs: [null]}]}],
+]) {
+  test(name + ' input replaces stale success with a failed report', t => {
+    const result = generate(t, raw);
+    assert.equal(result.status, 1);
+    assert.equal(result.verification.passed, false);
+    assert.equal(result.commit_sha, 'unknown');
+    assert.equal(result.summary.total, 0);
+    assert.deepEqual(result.scenarios, []);
+  });
+}
+
+test('contradictory runner counts cannot certify a passing suite', t => {
+  const result = generate(t, {config: inventory.config, errors: [], suites: [{specs}], stats: {...stats, flaky: 1}});
+  assert.equal(result.status, 1);
+  assert.equal(result.verification.passed, false);
+  assert.match(result.verification.issues.join(' '), /counts/);
+});
