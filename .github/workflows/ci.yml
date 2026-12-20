@@ -1594,7 +1594,7 @@ jobs:
           nohup uvicorn app.main:app --host 127.0.0.1 --port 8000 > uvicorn.log 2>&1 &
           echo $! > uvicorn.pid
           if ! timeout 240 bash -c 'until curl -sf http://127.0.0.1:8000/health >/dev/null; do sleep 1; done'; then
-            echo "backend not ready within 240 s"; tail -100 uvicorn.log; exit 1
+            echo "backend not ready within 240 s" >&2; exit 1
           fi
           for route in / /evaluate /history /login; do
             if ! curl -sf "http://127.0.0.1:8000$route" | grep -qi '<div id="root"'; then
@@ -1606,7 +1606,13 @@ jobs:
         id: ownership_browser
         run: |
           cd e2e/ownership
-          npx playwright test
+          # Traces and assertion output can contain request data. Preserve
+          # the exit code and publish only the compact summary below.
+          npx playwright test > "$RUNNER_TEMP/ownership-playwright.log" 2>&1 || {
+            status=$?
+            echo "Playwright failed (exit $status). See e2e-ownership-report for scenario status." >&2
+            exit "$status"
+          }
         env:
           BASE_URL: "http://127.0.0.1:8000"
           E2E_PYTHON: python
@@ -1625,17 +1631,8 @@ jobs:
         with:
           name: e2e-ownership-report
           path: e2e/ownership/e2e-ownership-report.json
+          if-no-files-found: error
           retention-days: 30
-
-      - name: Upload Playwright results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-results
-          path: |
-            e2e/ownership/test-results/
-            uvicorn.log
-          retention-days: 14
 
       - name: Stop backend
         if: always()

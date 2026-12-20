@@ -142,7 +142,11 @@ The example below abbreviates the scenario list.
 }
 ```
 
-Uploaded as a workflow artifact.
+The ownership job uploads only `e2e-ownership-report.json`, including on
+failure. A missing summary fails the upload. Raw runner output, traces,
+screenshots, video and the backend log stay on the disposable runner.
+To inspect a failure, reproduce the scenario locally using synthetic data.
+Keep local traces private.
 
 ## Data
 
