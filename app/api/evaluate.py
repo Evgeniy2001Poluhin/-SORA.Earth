@@ -161,7 +161,10 @@ def _macro_esg_from_payload(payload: dict, calculation_context_out=None):
 NO_STORE = {"Cache-Control": "private, no-store"}
 
 
-def _assessment_body(value, handler, *, preview_pdf=False):
+_PROJECT_METRICS = ("budget", "co2_reduction", "social_impact", "duration_months")
+
+
+def _assessment_body(value, handler, *, allow_macro=True, allow_partial=False):
     """Check all submitted spellings before Project can discard extras or supply defaults."""
     from app.services.evaluation_provenance import MACRO_INPUT_UNITS
     from app.validators import normalize_flat_project
@@ -169,10 +172,10 @@ def _assessment_body(value, handler, *, preview_pdf=False):
     try:
         fields = normalize_flat_project(value)
         macro = any(fields.get(key) is not None for key in MACRO_INPUT_UNITS)
-        if preview_pdf and (macro or fields.get("population_density") is not None):
-            raise HTTPException(422, "A project PDF cannot represent a macro assessment", headers=NO_STORE)
-        required = {"budget", "co2_reduction", "social_impact", "duration_months"}
-        if not macro and not required.issubset(fields):
+        if not allow_macro and (macro or fields.get("population_density") is not None):
+            raise HTTPException(422, "Expected project metrics without macro indicators", headers=NO_STORE)
+        supplied = [key in fields for key in _PROJECT_METRICS]
+        if not macro and not (any(supplied) if allow_partial else all(supplied)):
             raise HTTPException(422, "Include budget, CO2 reduction, social impact and duration", headers=NO_STORE)
         return handler(fields)
     except ValidationError as error:
@@ -927,7 +930,7 @@ def _report_project(value, handler):
     # Only the preview API supports the legacy single-project envelope.
     if isinstance(value, dict) and set(value) == {"project"}:
         value = value["project"]
-    return _assessment_body(value, handler, preview_pdf=True)
+    return _assessment_body(value, handler, allow_macro=False)
 
 
 @router.post("/report/pdf", response_class=Response, responses={
@@ -940,8 +943,7 @@ def generate_pdf_report(project: Annotated[Project, WrapValidator(_report_projec
     from app.services.pdf_report import render_project_preview, UnsupportedPreviewText
 
     current, network = m.champion, m.nn_model
-    if current is None or current.model is None or current.scaler is None:
-        raise HTTPException(503, "Project model is unavailable", headers=NO_STORE)
+    _require_project_model(current)
 
     country = m.COUNTRIES.get(project.region or "Germany", {})
     region = country.get("region", "Europe")
@@ -970,13 +972,33 @@ def generate_pdf_report(project: Annotated[Project, WrapValidator(_report_projec
     })
 
 
-@router.post("/evaluate/ranking")
-def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depends(optional_auth)):
-    """Score countries in FastAPI's worker pool, with one serving model per request."""
-    import uuid
+def _ranking_project(value, handler):
+    return _assessment_body(value, handler, allow_macro=False, allow_partial=True)
 
+
+def _require_project_model(current):
+    if current is None or current.model is None or current.scaler is None:
+        raise HTTPException(503, "Project model is unavailable", headers=NO_STORE)
+
+
+def _check_scenario_result(result):
+    """An incomplete or impossible score must not enter a comparison."""
+    for key in ("total_score", "environment_score", "social_score", "economic_score", "success_probability"):
+        value = result.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
+            raise ValueError("Invalid assessment value")
+    if result.get("risk_level") not in ("Low", "Medium", "High"):
+        raise ValueError("Invalid risk level")
+
+
+@router.post("/evaluate/ranking")
+def evaluate_ranking(project: Annotated[Project, WrapValidator(_ranking_project)], response: Response,
+                     caller: Optional[UserInfo] = Depends(optional_auth)):
+    """Rank one project across countries. Short requests disclose all defaulted metrics."""
     from app.main import COUNTRIES, calculate_esg, champion, model_identity
 
+    response.headers.update(NO_STORE)
+    _require_project_model(champion)
     started = time.perf_counter()
     event_id = uuid.uuid4().hex[:12]
     out = []
@@ -987,6 +1009,7 @@ def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depends(opti
             mod = project.copy(update={"region": country})
         try:
             r = calculate_esg(mod, cdata.get("region", "Europe"), model_snapshot=champion)
+            _check_scenario_result(r)
             out.append({
                 "country": country,
                 "region": cdata.get("region"),
@@ -1025,7 +1048,11 @@ def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depends(opti
                 "partial_sample": "true" if len(scored) != len(out) else "false",
             },
         )
-    return {"count": len(out), "ranking": out}
+    result = {"count": len(out), "ranking": out}
+    defaults = {k: getattr(project, k) for k in _PROJECT_METRICS if k not in project.model_fields_set}
+    if defaults:
+        result["defaulted_inputs"] = defaults
+    return result
 
 
 from pydantic import BaseModel as _BM_MC
