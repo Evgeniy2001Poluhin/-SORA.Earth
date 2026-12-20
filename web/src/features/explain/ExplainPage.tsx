@@ -4,6 +4,7 @@ import { useForm } from "react-hook-form";
 import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
 import { explainApi } from "@/api/endpoints/explain";
 import type { ExplainLocalContribution, ExplainLocalRequest } from "@/api/types";
+import { PROJECT_NUMBERS } from "@/lib/projectNumbers";
 import "./explain.css";
 import { isSessionEnded, session } from "@/lib/session";
 
@@ -13,6 +14,15 @@ interface FormValues {
   social_impact: number;
   duration_months: number;
 }
+// Both endpoints must accept all four values. The waterfall takes the
+// ProjectInput ranges, including an explicit zero on the 0–10 social scale.
+const inputLimits = {
+  budget: PROJECT_NUMBERS.budget_usd,
+  co2_reduction: PROJECT_NUMBERS.co2_reduction_tons_per_year,
+  social_impact: { ...PROJECT_NUMBERS.social_impact_score, min: 0 },
+  duration_months: PROJECT_NUMBERS.project_duration_months,
+} as const;
+
 type PresetKey = "WEAK" | "MED" | "BIG";
 
 const PRESETS: Record<PresetKey, FormValues> = {
@@ -102,10 +112,10 @@ export function ExplainPage() {
       </div>
 
       <form onSubmit={handleSubmit(submit)} onChange={discard} className="explain-form">
-        <label><span>Budget USD</span><input type="number" step="any" {...register("budget", { valueAsNumber: true })} /></label>
-        <label><span>CO2 t/y</span><input type="number" step="any" {...register("co2_reduction", { valueAsNumber: true })} /></label>
-        <label><span>Social (0-10)</span><input type="number" step="any" {...register("social_impact", { valueAsNumber: true })} /></label>
-        <label><span>Duration mo.</span><input type="number" step="1" {...register("duration_months", { valueAsNumber: true })} /></label>
+        <label><span>Budget USD</span><input type="number" required {...inputLimits.budget} {...register("budget", { valueAsNumber: true })} /></label>
+        <label><span>CO2 t/y</span><input type="number" required {...inputLimits.co2_reduction} {...register("co2_reduction", { valueAsNumber: true })} /></label>
+        <label><span>Social (0-10)</span><input type="number" required {...inputLimits.social_impact} {...register("social_impact", { valueAsNumber: true })} /></label>
+        <label><span>Duration mo.</span><input type="number" required {...inputLimits.duration_months} {...register("duration_months", { valueAsNumber: true })} /></label>
         <button type="submit" className="primary-btn" disabled={mut.isPending}>
           {mut.isPending ? "Computing..." : "Explain"}
         </button>

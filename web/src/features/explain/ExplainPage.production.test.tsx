@@ -316,6 +316,31 @@ describe("the waterfall belongs to the session that asked for it", () => {
     expect(screen.queryByText("server_side_feature_a")).toBeNull();
   });
 
+  it.each([
+    ["Budget USD", "budget", "999", "1250.25"],
+    ["CO2 t/y", "co2_reduction", "10001", "0"],
+    ["Social (0-10)", "social_impact", "10.1", "0"],
+    ["Duration mo.", "duration_months", "121", "120"],
+  ])("blocks both requests for missing and out-of-bounds %s", async (label, key, invalid, valid) => {
+    const stub = stubExplainEndpoints();
+    renderWithQuery(<ExplainPage />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText(label);
+    const submit = screen.getByRole("button", { name: "Explain" });
+    for (const value of ["", invalid]) {
+      fireEvent.change(input, { target: { value } });
+      await user.click(submit);
+      expect(callsOf(stub)).toHaveLength(0);
+      expect(input).toBeInvalid();
+    }
+    fireEvent.change(input, { target: { value: valid } });
+    expect(input).toBeValid();
+    await user.click(submit);
+    await screen.findByText("server_side_feature_a");
+    expect(callsOf(stub)).toHaveLength(2);
+    for (const call of callsOf(stub)) expect(call.body).toMatchObject({ [key]: Number(valid) });
+  });
+
   it("discards the offline click and only sends a fresh pair after explicit submission", async () => {
     const stub = stubExplainEndpoints();
     const { queryClient } = renderWithQuery(<ExplainPage />);
