@@ -6,6 +6,7 @@ import { immediateCalculationOptions, OfflineCalculationError } from "@/app/quer
 import { session } from "@/lib/session";
 import { ProjectNumberFields } from "@/components/ProjectNumberFields";
 import { validProjectNumbers } from "@/lib/projectNumbers";
+import { isEsgScore } from "@/lib/format";
 import "./compliance.css";
 
 type CategoryResult = {
@@ -21,6 +22,7 @@ type CSRDResult = {
   overall_readiness: number;
   status: string;
   audit_ready: boolean;
+  weights?: Record<string, number>;
   categories: Record<string, CategoryResult>;
   missing_evidence: string[];
   recommended_actions: {
@@ -88,11 +90,51 @@ const PRESETS = [
 
 const CATEGORY_LABELS: Record<string, string> = {
   E1_Climate: "E1 · Climate Change",
-  E3_Wate: "E3 · Water & Marine",
+  E3_Water: "E3 · Water & Marine",
   E4_Biodiversity: "E4 · Biodiversity",
   S1_Workforce: "S1 · Own Workforce",
   G1_Governance: "G1 · Business Conduct",
 };
+
+const categoryKeys = Object.keys(CATEGORY_LABELS);
+const band = (score: number) => score >= 80 ? "ready" : score >= 60 ? "partial" : "gap";
+
+function checkDisplayFields(data: CSRDResult) {
+  const cats = data?.categories;
+  if (!isEsgScore(data?.overall_readiness) || !cats || typeof cats !== "object" || Array.isArray(cats)
+    || typeof data.project_name !== "string" || typeof data.framework_version !== "string"
+    || !Array.isArray(data.recommended_actions)
+    || !data.recommended_actions.every(a => typeof a?.action === "string" &&
+      typeof a.category === "string" && ["high", "medium", "low"].includes(a.priority))
+    || Object.values(cats).some(c => c?.gaps != null &&
+      (!Array.isArray(c.gaps) || !c.gaps.every(g => typeof g === "string")))) {
+    throw new Error("Invalid screening result");
+  }
+}
+
+// The API's overall band alone does not determine the five-category threshold.
+// Only interpret the flag when its inputs and reported weighted total agree.
+function screeningVerdict(data: CSRDResult) {
+  const { weights, categories, overall_readiness: total } = data;
+  if (data.framework !== "CSRD_ESRS" || !weights || data.status !== band(total)
+    || Object.keys(weights).length !== categoryKeys.length
+    || Object.keys(categories).length !== categoryKeys.length) return null;
+
+  let sum = 0, weighted = 0;
+  let met = total >= 80;
+  for (const key of categoryKeys) {
+    const item = categories[key], weight = weights[key];
+    if (!isEsgScore(item?.score) || item.status !== band(item.score) || !Array.isArray(item.gaps)
+      || !Number.isFinite(weight) || weight <= 0 || weight > 1) return null;
+    sum += weight;
+    weighted += weight * item.score;
+    if (item.score < 60) met = false;
+  }
+  // assess_csrd rounds to one decimal in Python, including ties such as 89.75.
+  if (Number(total.toFixed(1)) !== total || Math.abs(sum - 1) > 1e-9 || Math.abs(total - weighted) > 0.05 + 1e-9
+    || data.audit_ready !== met) return null;
+  return met;
+}
 
 export function CompliancePage() {
   const [form, setForm] = useState(PRESETS[0].body);
@@ -113,12 +155,16 @@ export function CompliancePage() {
       }
       const result = await res.json() as CSRDResult;
       session.assertCurrent(epoch);
+      checkDisplayFields(result);
       return result;
     },
   });
   // Each edit and preset creates a fresh draft. An older response belongs
   // only to the immutable object submitted by that click.
   const changed = mut.variables != null && mut.variables !== form;
+  const verdict = !changed && mut.data ? screeningVerdict(mut.data) : null;
+
+  const verifiedWeights = verdict === null ? undefined : mut.data?.weights;
 
   const update = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => {
     setForm(f => ({ ...f, [k]: v }));
@@ -136,10 +182,10 @@ export function CompliancePage() {
   return (
     <div className="compliance-page">
       <header className="cmp-header">
-        <h1>CSRD / ESRS Compliance</h1>
+        <h1>CSRD / ESRS screening</h1>
         <p className="muted">
-          European Sustainability Reporting Standards readiness · Post-Omnibus I
-          (2026) · 5 Categories · Audit-ready gap analysis
+          SORA estimates five category scores from project inputs. It does not examine documents or certify compliance.
+          Check each flagged gap against project records.
         </p>
       </header>
 
@@ -191,16 +237,8 @@ export function CompliancePage() {
         </button>
       </section>
 
-      {/* #236: `{}` is truthy, and `overall_readiness.toFixed(0)` below
-          crashed the page on it. Guarding on the score alone is not enough --
-          `Object.entries(categories)` and `recommended_actions.length` throw
-          the same way -- so this names the three the section cannot render
-          without, and a partial payload takes the empty state too. */}
       {changed && <p role="status">Inputs changed. Run the check again to see results for this draft.</p>}
-      {!changed && mut.data &&
-        mut.data.overall_readiness != null &&
-        mut.data.categories != null &&
-        Array.isArray(mut.data.recommended_actions) && (
+      {!changed && mut.data && (
         <motion.section
           className="cmp-result"
           initial={{ opacity: 0, y: 8 }}
@@ -208,8 +246,8 @@ export function CompliancePage() {
           key={mut.data.project_name + mut.data.overall_readiness}
         >
           <div className="overall">
-            <div className={`big-score s-${mut.data.status}`}>
-              {mut.data.overall_readiness.toFixed(0)}
+            <div className={`big-score s-${verdict === null ? "unknown" : verdict ? "ready" : "partial"}`}>
+              {mut.data.overall_readiness}
               <span>/100</span>
             </div>
             <div className="meta">
@@ -217,11 +255,14 @@ export function CompliancePage() {
                 <b>Framework:</b> {mut.data.framework_version}
               </div>
               <div>
-              <b>Status:</b> {mut.data.status}
+                <b>Internal threshold:</b>{" "}
+                {verdict === null ? "Unverified" : verdict ? "Met" : "Below threshold"}
               </div>
+              <div>Requires at least 80 overall and at least 60 in each of five categories.</div>
               <div>
-                <b>Audit-ready:</b>{" "}
-                {mut.data.audit_ready ? "✓ yes" : "— no"}
+                {verdict === null
+                  ? "Incomplete or inconsistent details. Verify the result before using it."
+                  : "The overall score is the weighted sum of category scores, rounded to one decimal."}
               </div>
               <div>
                 <b>Project:</b> {mut.data.project_name}
@@ -231,18 +272,15 @@ export function CompliancePage() {
 
           <h3>ESRS categories</h3>
           <div className="cats">
-            {/* Item level, the same question as the payload guard above: a
-                category without `gaps` threw on `.length`, and one without a
-                numeric `score` would throw on `.toFixed`. A category that
-                carries no score is not a category to draw. */}
             {Object.entries(mut.data.categories)
-              .filter(([, v]) => typeof v?.score === "number")
+              .filter(([, v]) => isEsgScore(v?.score))
               .map(([k, v]) => (
-              <div key={k} className={`cat s-${v.status}`}>
+              <div key={k} className={`cat s-${band(v.score)}`}>
                 <div className="cat-head">
-                  <span>{CATEGORY_LABELS[k] || k}</span>
-                  <b>{v.score.toFixed(0)}</b>
+                  <span>{categoryKeys.includes(k) ? CATEGORY_LABELS[k] : k}</span>
+                  <b>{v.score}</b>
                 </div>
+                {verifiedWeights && <small>Weight {Number((verifiedWeights[k] * 100).toFixed(2))}%</small>}
                 <div className="bar">
                   <div className="fill" style={{ width: `${v.score}%` }} />
                 </div>
@@ -259,7 +297,7 @@ export function CompliancePage() {
 
           {mut.data.recommended_actions.length > 0 && (
             <>
-              <h3>Recommended actions</h3>
+              <h3>Items to verify</h3>
               <ol className="actions">
                 {mut.data.recommended_actions.map((a, i) => (
                   <li key={i} className={`prio-${a.priority}`}>

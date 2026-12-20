@@ -166,7 +166,7 @@ describe("CompliancePage when the API answers with nothing", () => {
     await waitFor(() => expect(container.querySelector(".cmp-result")).not.toBeNull(), {
       timeout: 3000,
     });
-    expect(container.textContent ?? "").toContain("74");
+    expect(container.querySelector(".big-score")).toHaveTextContent("73.5/100");
     expect(container.textContent ?? "").toContain("Solar Farm");
   });
 
@@ -204,5 +204,67 @@ describe("CompliancePage when the API answers with nothing", () => {
     });
     expect(container.querySelectorAll(".cat")).toHaveLength(1);
     expect(container.textContent ?? "").not.toContain("NaN");
+  });
+});
+
+// Synthetic scores from assess_csrd with equal totals but different category minima.
+const forest = {
+  ...SCREEN, framework: "CSRD_ESRS", overall_readiness: 89.8, status: "ready", audit_ready: true,
+  weights: { E1_Climate: .3, E3_Water: .15, E4_Biodiversity: .15, S1_Workforce: .2, G1_Governance: .2 },
+  categories: {
+    E1_Climate: { score: 100, status: "ready", gaps: [] },
+    E3_Water: { score: 60, status: "partial", gaps: ["Missing water risk assessment"] },
+    E4_Biodiversity: { score: 85, status: "ready", gaps: [] },
+    S1_Workforce: { score: 100, status: "ready", gaps: [] },
+    G1_Governance: { score: 90, status: "ready", gaps: [] },
+  },
+};
+
+describe("internal screening", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it.each([
+    [forest, "Met"],
+    [{ ...forest, audit_ready: false, categories: { ...forest.categories,
+      E3_Water: { score: 95, status: "ready", gaps: [] },
+      E4_Biodiversity: { score: 50, status: "gap", gaps: ["No biodiversity impact assessment"] },
+    } }, "Below threshold"],
+  ] as const)("explains equal totals with a different lowest category %#", async (payload, label) => {
+    stubJson(payload);
+    const { container } = renderWithQuery(<CompliancePage />);
+    await runCheck();
+    await screen.findByText("Solar Farm France");
+    expect(container.querySelector(".big-score")).toHaveTextContent("89.8/100");
+    expect(container.querySelector(".meta")).toHaveTextContent("Internal threshold: " + label);
+    expect(screen.getByText(/at least 80 overall and at least 60 in each/i)).toBeInTheDocument();
+    expect(screen.getByText(/does not examine documents or certify compliance/i)).toBeInTheDocument();
+    expect(screen.getByText("E3 · Water & Marine").closest(".cat")).toHaveTextContent("Weight 15%");
+    expect(screen.getByText(payload.categories.E3_Water.gaps[0] ?? "No biodiversity impact assessment")).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/Audit-ready/i);
+  });
+
+  it.each([
+    { audit_ready: "false" }, { audit_ready: false }, { categories: SCREEN.categories },
+    { weights: { ...forest.weights, S1_Workforce: .1 } }, { overall_readiness: 90 }, { overall_readiness: 89.79 },
+    { categories: { ...forest.categories, E3_Water: { score: 60, status: "ready", gaps: [] } } },
+  ])("withholds the verdict on inconsistent evidence %#", async overrides => {
+    stubJson({ ...forest, ...overrides });
+    const { container } = renderWithQuery(<CompliancePage />);
+    await runCheck();
+    await screen.findByText("Solar Farm France");
+    expect(container.querySelector(".meta")).toHaveTextContent("Internal threshold: Unverified");
+    expect(container.querySelector(".big-score")).not.toHaveClass("s-ready");
+  });
+
+  it.each([
+    { overall_readiness: "89.8" }, { overall_readiness: 101 }, { recommended_actions: [null] },
+    { categories: { E1_Climate: { score: 90, gaps: "invalid" } } },
+  ])("rejects malformed values without crashing %#", async overrides => {
+    stubJson({ ...forest, ...overrides });
+    const { container } = renderWithQuery(<CompliancePage />);
+    await runCheck();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm");
+    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(screen.getByRole("button", { name: /Run CSRD/ })).toBeEnabled();
   });
 });
