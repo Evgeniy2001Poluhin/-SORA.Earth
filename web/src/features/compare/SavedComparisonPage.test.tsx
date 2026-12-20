@@ -134,6 +134,29 @@ describe("saved comparison", () => {
     expect(screen.getByText("The probability sources differ between the records.")).toBeInTheDocument();
   });
 
+  it("matches complete recorded weights regardless of key order", async () => {
+    serve({ variant: { ...VARIANT, calculation_provenance: {
+      ...PROVENANCE, methodology: { ...METHOD, weights: { social: 0.3, economic: 0.3, environment: 0.4 } },
+    } } });
+    openComparison();
+    expect(await screen.findByRole("region", { name: "Decision summary" })).toHaveTextContent("+2.25 points");
+  });
+
+  it.each([
+    { environment: 0.4, social: 0.3 },
+    { ...METHOD.weights, economic: "0.3" },
+    { ...METHOD.weights, extra: null },
+  ])("rejects a false match on two equally malformed weight sets (%#)", async weights => {
+    const snapshot = { ...PROVENANCE, methodology: { ...METHOD, weights } };
+    routeFetch([["GET", PATH, () => jsonResponse({
+      ...PAIR, original: { ...ORIGINAL, calculation_provenance: snapshot },
+      variant: { ...VARIANT, calculation_provenance: snapshot },
+    })]]);
+    openComparison();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Saved comparison unavailable");
+    expect(screen.queryByRole("region", { name: "Decision summary" })).toBeNull();
+  });
+
   it("explains changed recorded weights even when the displayed method id is unchanged", async () => {
     const point = "Environment weight changed from 0.4 to 0.5.";
     serve({
@@ -257,6 +280,20 @@ describe("saved comparison", () => {
 
   it.each([
     ["missing evidence", { evidence: undefined }],
+    ["false match without original", { original: { ...ORIGINAL, calculation_provenance: null } }],
+    ["false match on invalid schema", { variant: { ...VARIANT, calculation_provenance: { ...PROVENANCE, schema_version: true } } }],
+    ["false match on method id", { variant: { ...VARIANT, calculation_provenance: {
+      ...PROVENANCE, methodology: { ...METHOD, id: "another-method" },
+    } } }],
+    ["false match on calculation kind", { variant: { ...VARIANT, calculation_provenance: {
+      ...PROVENANCE, methodology: { ...METHOD, calculation_kind: "macro_formula" },
+    } } }],
+    ["false match on changed weights", { variant: { ...VARIANT, calculation_provenance: {
+      ...PROVENANCE, methodology: { ...METHOD, weights: { environment: 0.3, social: 0.4, economic: 0.3 } },
+    } } }],
+    ["false match on extra weight", { variant: { ...VARIANT, calculation_provenance: {
+      ...PROVENANCE, methodology: { ...METHOD, weights: { ...METHOD.weights, additional: 0 } },
+    } } }],
     ["rounded invalid ESG score", { variant: { ...VARIANT, total_score: 100.001 },
       evidence: { ...EVIDENCE, scores: [{ ...EVIDENCE.scores[0], variant: "100.00", change: "+40.77" }] } }],
     ["invalid ESG score delta", { evidence: { ...EVIDENCE, scores: [{ ...EVIDENCE.scores[0], change: "+99.00" }] } }],

@@ -170,3 +170,29 @@ def test_scores_checked_before_rounding_in_both_pdfs_and_decision(value, cell, c
         assert "Change:" not in text
     else:
         assert f"Change: {change} points" in text
+
+
+@pytest.mark.parametrize("version, comparable", [(1, True), (True, False), ("1", False), (None, False)])
+def test_snapshot_version_must_support_score_comparison_in_summary_and_pdf(version, comparable):
+    original, variant = _example_record(60), _example_record(65)
+    variant.id, variant.name, variant.total_score = 2, "Variant", 65
+    method = {
+        "id": "sora-esg-project-v1", "calculation_kind": "project_formula_with_experimental_model",
+        "weights": {"environment": 0.4, "social": 0.3, "economic": 0.3},
+    }
+    original.calculation_provenance = {"schema_version": 1, "methodology": method}
+    variant.calculation_provenance = {"schema_version": version, "methodology": method}
+    evidence = comparison_evidence(original, variant)
+    pages = PdfReader(BytesIO(render_saved_comparison(original, variant))).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert "Total ESG index: 60.00 to 65.00" in text
+    if comparable:
+        assert evidence.method_status == "matching"
+        assert evidence.scores[0].change == "+5.00"
+        assert "Change: +5.00 points" in text
+    else:
+        assert evidence.method_status == "unavailable"
+        assert all(cell.change is None for cell in evidence.scores)
+        assert "Score changes are withheld" in text
+        assert "+5.00" not in text

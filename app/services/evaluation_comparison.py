@@ -57,7 +57,9 @@ def _inputs(row):
 def _method_key(row):
     snapshot = row.calculation_provenance or {}
     method = snapshot.get("methodology")
-    if snapshot.get("schema_version") != 1 or not isinstance(method, dict):
+    # JSON true compares equal to 1 in Python but is not a snapshot version.
+    version = snapshot.get("schema_version")
+    if type(version) is not int or version != 1 or not isinstance(method, dict):
         return None
     weights = method.get("weights")
     if (not all(isinstance(method.get(key), str) and method[key].strip() for key in ("id", "calculation_kind"))

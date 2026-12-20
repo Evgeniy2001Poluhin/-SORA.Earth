@@ -108,12 +108,35 @@ function matchesScore(text: string, value: number | null): boolean {
   return /^\d{1,3}\.\d{2}$/.test(text) && Math.abs(Number(text) - value) <= SCORE_ROUNDING_TOLERANCE;
 }
 
+// Mirror evaluation_comparison._method_key for the saved v1 snapshot.
+// Never supply today's methodology or weights for an older assessment.
+function recordedMethod(row: HistoryItem) {
+  const snapshot = row.calculation_provenance;
+  const method = snapshot?.methodology;
+  if (snapshot?.schema_version !== 1 || typeof method?.id !== "string" || !method.id.trim()
+      || typeof method.calculation_kind !== "string" || !method.calculation_kind.trim()) return null;
+  const { weights } = method;
+  if (!weights || typeof weights !== "object" || Array.isArray(weights)
+      || !["environment", "social", "economic"].every(key => Object.hasOwn(weights, key))
+      || !Object.values(weights).every(Number.isFinite)) return null;
+  return method;
+}
+
+function sameRecordedMethod(original: HistoryItem, variant: HistoryItem): boolean {
+  const a = recordedMethod(original), b = recordedMethod(variant);
+  if (!a || !b || a.id !== b.id || a.calculation_kind !== b.calculation_kind) return false;
+  const keys = Object.keys(a.weights);
+  return keys.length === Object.keys(b.weights).length
+    && keys.every(key => Object.hasOwn(b.weights, key) && a.weights[key] === b.weights[key]);
+}
+
 // The summary uses the first score as the total. Never substitute a component
 // or present a delta that the recorded methodologies cannot support.
 function validEvidence({ evidence, original, variant }: SavedComparison): boolean {
   if (!evidence) return false;
   const { method_status, scores, changes, reference_changes, review_points } = evidence;
   return ["matching", "different", "unavailable"].includes(method_status)
+    && (method_status !== "matching" || sameRecordedMethod(original, variant))
     && Array.isArray(scores) && scores[0]?.label === "Total ESG index"
     && scores.every((row, index) => {
       const column = SCORE_COLUMNS[index];
