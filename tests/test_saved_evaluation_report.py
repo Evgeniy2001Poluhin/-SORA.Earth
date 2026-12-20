@@ -43,6 +43,32 @@ def _example_record(value):
     )
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_repeated_values_keep_their_sources_without_choosing_a_submitted_value(reverse):
+    row = _example_record(0)
+    inputs = [dict(name="co2_per_capita", value=v) for v in (0, 19)]
+    references = [dict(name="hdi", value=0.6, source="Archive A", period=2023),
+                  dict(name="hdi", value=0.8, source="Archive B", period=2024)]
+    if reverse:
+        inputs.reverse()
+        references.reverse()
+    row.calculation_provenance = {
+        "inputs": inputs,
+        "calculation_values": [
+            dict(name="co2_per_capita", value=7.5, source="SORA.Earth methodology default"),
+            *references,
+        ],
+    }
+    reader = PdfReader(BytesIO(render_saved_evaluation(row)))
+    text = " ".join(" ".join(page.extract_text() for page in reader.pages).split())
+    assert "Default applied (submitted:" not in text
+    assert "Default applied (multiple submitted entries)" in text
+    assert "Repeated input names. Check all entries for co2_per_capita." in text
+    assert "Repeated calculation names. Check all entries for hdi." in text
+    assert "co2_per_capita: 0" in text and "co2_per_capita: 19" in text
+    assert "hdi: 0.6; Archive A; 2023" in text and "hdi: 0.8; Archive B; 2024" in text
+
+
 @pytest.mark.parametrize("conflicts", [(), ("original",), ("variant",), ("original", "variant")])
 def test_risk_conflicts_are_visible_in_the_brief_even_with_other_review_points(conflicts):
     original, variant = _example_record(60), _example_record(65)

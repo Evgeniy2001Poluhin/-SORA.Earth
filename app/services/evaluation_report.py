@@ -5,7 +5,7 @@ from pathlib import Path
 from fpdf import FPDF
 from matplotlib import get_data_path
 
-from app.services.evaluation_comparison import _input_text, comparison_evidence, score_text
+from app.services.evaluation_comparison import _input_text, comparison_evidence, repeated_names, score_text
 
 
 def _recorded_value(item):
@@ -163,7 +163,13 @@ def render_saved_evaluation(row):
         raw_inputs = provenance.get("inputs")
         inputs = _named_items(raw_inputs)
         inputs_recorded = isinstance(raw_inputs, list) and len(raw_inputs) == len(inputs)
-        submitted_inputs = {item["name"]: item for item in inputs}
+        repeated_inputs = repeated_names(inputs)
+        submitted_inputs = {item["name"].strip(): item for item in inputs
+                            if item["name"].strip() not in repeated_inputs}
+        if repeated_inputs:
+            pdf.set_x(pdf.l_margin)
+            names = ", ".join(sorted(repeated_inputs))
+            pdf.multi_cell(0, 6, f"Repeated input names. Check all entries for {names}.", align="L")
         if not inputs:
             pdf.set_x(pdf.l_margin)
             pdf.multi_cell(0, 6, "Not recorded")
@@ -177,6 +183,11 @@ def render_saved_evaluation(row):
             block.multi_cell(0, 7, "Values used in the calculation")
             block.set_font("DejaVu", "", 10)
             values = _named_items(provenance.get("calculation_values"))
+            repeated_values = repeated_names(values)
+            if repeated_values:
+                block.set_x(block.l_margin)
+                names = ", ".join(sorted(repeated_values))
+                block.multi_cell(0, 6, f"Repeated calculation names. Check all entries for {names}.", align="L")
             if not values:
                 block.set_x(block.l_margin)
                 block.multi_cell(0, 6, "Not recorded")
@@ -194,8 +205,10 @@ def render_saved_evaluation(row):
                 if item.get("retrieved_at"):
                     reference.append(f"Retrieved {item['retrieved_at']}")
                 if source == "SORA.Earth methodology default":
-                    submitted = submitted_inputs.get(name)
-                    if submitted is None:
+                    submitted = submitted_inputs.get(name.strip())
+                    if name.strip() in repeated_inputs:
+                        reason = "multiple submitted entries"
+                    elif submitted is None:
                         reason = "input omitted" if inputs_recorded else "submitted inputs not recorded"
                     elif "value" not in submitted:
                         reason = "submitted value not recorded"

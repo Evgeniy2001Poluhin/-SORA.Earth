@@ -710,6 +710,17 @@ function recordedItems(items?: ProvenanceValue[] | null): ProvenanceValue[] {
   return Array.isArray(items) ? items.filter(item => typeof item?.name === "string" && item.name.trim()) : [];
 }
 
+function repeatedNames(items: ProvenanceValue[]) {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const item of items) {
+    const name = item.name.trim();
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return repeated;
+}
+
 function recordedText(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : "Not recorded";
 }
@@ -736,7 +747,11 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
   const inputs = recordedItems(provenance.inputs);
   const values = recordedItems(provenance.calculation_values);
   const inputsRecorded = Array.isArray(provenance.inputs) && inputs.length === provenance.inputs.length;
-  const submittedInputs = new Map(inputs.map((item) => [item.name, item]));
+  const repeatedInputs = repeatedNames(inputs);
+  const repeatedValues = repeatedNames(values);
+  const submittedInputs = new Map(inputs
+    .filter(item => !repeatedInputs.has(item.name.trim()))
+    .map(item => [item.name.trim(), item]));
   return (
     <section className="ev-provenance" aria-label="Calculation provenance">
       <h4>Calculation provenance</h4>
@@ -750,21 +765,25 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
       </dl>
       <p>{identity ? CALCULATION_MODEL_NOTE : "A model identity does not validate predictive accuracy."}</p>
       <h5>{stored ? "Stored inputs" : "Submitted inputs"}</h5>
+      {repeatedInputs.size > 0 && <p role="alert">Repeated input names. Check all entries for {[...repeatedInputs].sort().join(", ")}.</p>}
       {inputs.length === 0 && <p>Not recorded</p>}
       <ul>
-        {inputs.map((item) => <li key={item.name}>
+        {inputs.map((item, index) => <li key={`${item.name}:${index}`}>
           <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
         </li>)}
       </ul>
       <h5>Values used in the calculation</h5>
+      {repeatedValues.size > 0 && <p role="alert">Repeated calculation names. Check all entries for {[...repeatedValues].sort().join(", ")}.</p>}
       {values.length === 0 && <p>Not recorded</p>}
       <ul>
-        {values.map((item) => {
-          const submitted = submittedInputs.get(item.name);
+        {values.map((item, index) => {
+          const submitted = submittedInputs.get(item.name.trim());
           const series = typeof item.series === "string" ? item.series.trim() : "";
           let defaultReason;
           if (item.source === "SORA.Earth methodology default") {
-            if (!submitted) {
+            if (repeatedInputs.has(item.name.trim())) {
+              defaultReason = "multiple submitted entries";
+            } else if (!submitted) {
               defaultReason = inputsRecorded ? "input omitted" : "submitted inputs not recorded";
             } else if (submitted.value === undefined) {
               defaultReason = "submitted value not recorded";
@@ -774,7 +793,7 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
               defaultReason = `submitted: ${provenanceValue(submitted.value)}${submitted.unit ? ` ${submitted.unit}` : ""}`;
             }
           }
-          return <li key={item.name}>
+          return <li key={`${item.name}:${index}`}>
             <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
             {`; ${item.source ?? "source unknown"}; ${item.period ?? "period unknown"}`}
             {series && `; Series ${series}`}

@@ -214,6 +214,33 @@ describe("the record as stored", () => {
     expect(provenance).toHaveTextContent("was not used in the score");
   });
 
+  it.each([false, true])("shows repeated entries without guessing the submitted value (reverse %s)", async reverse => {
+    const inputs = [0, 19].map(value => ({ name: "co2_per_capita", value }));
+    const references = [
+      { name: "hdi", value: 0.6, source: "Archive A", period: 2023 },
+      { name: "hdi", value: 0.8, source: "Archive B", period: 2024 },
+    ];
+    const snapshot = {
+      ...PROVENANCE, inputs: reverse ? inputs.reverse() : inputs,
+      calculation_values: [
+        { name: "co2_per_capita", value: 7.5, source: "SORA.Earth methodology default" },
+        ...(reverse ? references.reverse() : references),
+      ],
+    };
+    routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: snapshot })]], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const panel = await screen.findByRole("region", { name: "Calculation provenance" });
+    expect(panel).not.toHaveTextContent("Default applied (submitted:");
+    expect(panel).toHaveTextContent("Default applied (multiple submitted entries)");
+    expect(panel).toHaveTextContent("Repeated input names. Check all entries for co2_per_capita.");
+    expect(panel).toHaveTextContent("Repeated calculation names. Check all entries for hdi.");
+    const [submitted, effective] = within(panel).getAllByRole("list");
+    expect(submitted).toHaveTextContent("co2_per_capita: 0");
+    expect(submitted).toHaveTextContent("co2_per_capita: 19");
+    expect(effective).toHaveTextContent("hdi: 0.6; Archive A; 2023");
+    expect(effective).toHaveTextContent("hdi: 0.8; Archive B; 2024");
+  });
+
   it("explains recorded methodology defaults beside the effective values", async () => {
     const macro = {
       ...PROVENANCE,
