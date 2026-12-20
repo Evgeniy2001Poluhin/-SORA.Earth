@@ -192,15 +192,17 @@ const CSV_HEADER = "ID,Name,Budget,CO2 Reduction,Social Impact,Duration (months)
 
 async function readHistoryCsv(signal?: AbortSignal): Promise<Blob> {
   const { res, epoch } = await apiStream("/export/csv", { ...PRIVATE, signal });
-  if (!hasDownloadHeaders(res, "text/csv")) {
+  const expectedBytes = res.headers.get("X-Sora-CSV-Bytes");
+  if (!hasDownloadHeaders(res, "text/csv") || !expectedBytes) {
     void res.body?.cancel().catch(() => undefined);
     throw new IncompleteHistoryError();
   }
   const file = await res.blob();
   session.assertCurrent(epoch);
-  // export_csv uses csv.writer, including a final newline even for no rows.
-  // Read only the header (allow a UTF-8 BOM) and the last byte. These checks
-  // catch wrong files and mid-line truncation, not missing complete records.
+  // A transfer can end exactly at a row boundary. Compare the decoded bytes
+  // with the server's UTF-8 size, since Content-Length may count gzip bytes.
+  if (expectedBytes !== String(file.size)) throw new IncompleteHistoryError();
+  // csv.writer ends even an empty history with a newline. Allow a UTF-8 BOM.
   const [start, end] = await Promise.all([
     file.slice(0, CSV_HEADER.length + 5).text(), file.slice(-1).text(),
   ]);

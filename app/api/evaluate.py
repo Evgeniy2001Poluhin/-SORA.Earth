@@ -735,6 +735,8 @@ def export_csv(request: Request, actor: UserInfo = Depends(require_auth)):
         io.BytesIO(body),
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=sora_earth_projects.csv",
+                 # Size the decoded file, even if a proxy later compresses it.
+                 "X-Sora-CSV-Bytes": str(len(body)),
                  **NO_STORE},
     )
 

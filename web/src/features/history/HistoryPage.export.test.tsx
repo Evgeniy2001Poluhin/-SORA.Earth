@@ -29,10 +29,17 @@ const EMPTY = { items: [], total: 0, limit: 20, offset: 0 };
 const EXPORT = "/api/v1/export/csv";
 const HEADER = "ID,Name,Budget,CO2 Reduction,Social Impact,Duration (months),ESG Score,Environment,Social,Economic,Success Probability,Risk Level,Region,Date,Saved at (UTC)";
 const CSV = HEADER + "\r\n1,Wind,100000,120,7,24,76,80,74,72,65,MED,Europe,2026-01-02,2026-01-02T00:00:00+00:00\r\n";
-const csv = (body = CSV, status = 200, type = "text/csv; charset=utf-8", range = false) =>
-  new Response(status === 204 ? null : body, {
-    status, headers: { "Content-Type": type, ...(range ? { "Content-Range": "bytes 0-127/900" } : {}) },
-  });
+const csv = (
+  body = CSV, status = 200, type = "text/csv; charset=utf-8", range = false,
+  size: string | null = String(new TextEncoder().encode(body).length),
+) => new Response(status === 204 ? null : body, {
+  status,
+  headers: {
+    "Content-Type": type,
+    ...(range ? { "Content-Range": "bytes 0-127/900" } : {}),
+    ...(size === null ? {} : { "X-Sora-CSV-Bytes": size }),
+  },
+});
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -60,6 +67,24 @@ describe("Export CSV", () => {
     expect((stub.mock.calls.find(([u]) => String(u) === EXPORT)![1] as RequestInit).cache).toBe("no-store");
   });
 
+  it("uses uncompressed UTF-8 bytes for a download with quoted fields", async () => {
+    const body = CSV.replace("Wind", '"Парк, корпус 2"');
+    const response = csv(body);
+    response.headers.set("Content-Encoding", "gzip");
+    response.headers.set("Content-Length", "117");
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    routeFetch([
+      ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],
+      ["GET", EXPORT, () => response],
+    ]);
+    renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
+    await userEvent.click(screen.getByRole("button", { name: /Export CSV/ }));
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    const file = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
+    expect(await file.text()).toBe(body);
+    expect(file.size).toBeGreaterThan(body.length);
+  });
+
   it.each([
     ["pending", () => csv(CSV, 202)],
     ["no content", () => csv("", 204)],
@@ -71,6 +96,11 @@ describe("Export CSV", () => {
     ["unexpected columns", () => csv("ID,Name\n1,Wind\n")],
     ["HTML", () => csv("<html>sign in</html>\n")],
     ["JSON", () => csv('{"detail":"sensitive"}\n')],
+    ["missing complete row", () => csv(HEADER + "\r\n", 200, "text/csv", false, String(CSV.length))],
+    ["missing expected size", () => csv(CSV, 200, "text/csv", false, null)],
+    ["conflicting sizes", () => csv(CSV, 200, "text/csv", false, CSV.length + ", " + CSV.length)],
+    ["extra row", () => csv(CSV, 200, "text/csv", false, String(HEADER.length + 2))],
+    ["character count", () => csv(CSV.replace("Wind", "Ветер"), 200, "text/csv", false, String(CSV.length + 1))],
     ["truncated", () => csv(CSV.slice(0, -4))],
   ] as const)("blocks an invalid export (%s) and accepts a fresh empty report", async (_, invalid) => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});

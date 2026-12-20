@@ -50,8 +50,10 @@ test('isolation: B sees none of A\'s record; admin reads it and the read is audi
     await expect(page.locator('.hist-item')).toHaveText(new RegExp(nameA));
     const own = await fetch(baseURL! + API + '/export/csv', { headers: apiHeaders(tokenA) });
     expect(own.status).toBe(200);
+    const ownBytes = Buffer.from(await own.arrayBuffer());
+    expect(own.headers.get('X-Sora-CSV-Bytes')).toBe(String(ownBytes.length));
     const downloaded = await downloadCsv(page);
-    expect(downloaded).toEqual(Buffer.from(await own.arrayBuffer()));
+    expect(downloaded).toEqual(ownBytes);
     const rows = downloaded.toString('utf8').trimEnd().split(/\r?\n/);
     expect(rows).toHaveLength(2);
     expect(rows[1].startsWith(String(evalId) + ',' + nameA + ',')).toBe(true);
@@ -83,6 +85,7 @@ test('isolation: B sees none of A\'s record; admin reads it and the read is audi
   const csvRes = await fetch(`${baseURL}${API}/export/csv`, { headers: apiHeaders(tokenB) });
   expect(csvRes.status).toBe(200);
   const bytes = Buffer.from(await csvRes.arrayBuffer());
+  expect(csvRes.headers.get('X-Sora-CSV-Bytes')).toBe(String(bytes.length));
   expect(downloadedB).toEqual(bytes);
   const csv = bytes.toString('utf8');
   const lines = csv.trim().split(/\r?\n/);

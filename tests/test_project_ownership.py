@@ -191,6 +191,8 @@ def _ids(response):
 
 def _csv_ids(response):
     assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers.get("X-Sora-CSV-Bytes") == str(len(response.content))
     lines = response.text.strip().splitlines()
     assert lines[0].startswith("ID,"), lines[0]
     return {int(line.split(",", 1)[0]) for line in lines[1:]}
@@ -293,6 +295,19 @@ def test_the_owner_is_the_token_not_anything_the_request_says(client, world):
 
 
 # --------------------------------------------- 6-8: who reads which rows
+
+
+def test_export_size_counts_utf8_bytes_and_empty_history(client, world, make_account):
+    name = "Ветряной парк, этап 2"
+    own, _ = world.add_pilot(world.people.a, name=name)
+    response = client.get("/api/v1/export/csv", headers=H(world.people.a))
+    assert name.encode("utf-8") in response.content
+    assert len(response.content) > len(response.text)
+    assert _csv_ids(response) == {world.a_eval, own}
+
+    empty = client.get("/api/v1/export/csv", headers=H(make_account(prefix="empty-csv")))
+    assert _csv_ids(empty) == set()
+    assert len(empty.content.splitlines()) == 1
 
 
 def test_a_specialist_reads_only_their_own_rows(client, world):

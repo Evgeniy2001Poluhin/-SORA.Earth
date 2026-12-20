@@ -15,6 +15,14 @@ Ten browser tests cover eight workflows for account isolation and saved evaluati
 7. **Linked variants**: a new owned record keeps its original unchanged; UTC history filters include the saved day and reset from an empty future day; desktop/mobile download buttons produce the actual variant PDF with its stored score/provenance, without recalculation or another save; foreign and anonymous access is refused
 8. **Reference changes** compare both countries' recorded benchmarks with the desktop and mobile table and the downloaded comparison PDF.
 
+The history CSV requires the API and SPA to agree on `X-Sora-CSV-Bytes`.
+Deploy the API side first when updating them separately. The header counts
+UTF-8 bytes before transport compression, including the header row and final
+newline. Test 03 compares this count and the downloaded bytes with each
+account's API response. Missing or inconsistent sizes block the download.
+This check detects truncation, including loss of whole rows. It cannot
+detect substitutions of equal length or omissions in the original query.
+
 ## Running locally
 
 Use only a disposable local stack with synthetic accounts. These tests create
