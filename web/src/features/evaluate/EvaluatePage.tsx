@@ -117,12 +117,13 @@ export function EvaluatePage() {
   const canSave = saveAccess(user);
   const [form, setForm] = useState<EvaluateRequest>(PRESETS[0].body);
   const [activePreset, setActivePreset] = useState("solar");
-  const [variantSelection, setVariantSelection] = useState<{ id: number; account: string | null; epoch: number } | null>(null);
-  // Selection belongs to the session that made it. Derive visibility instead
-  // of resetting state from an effect after another account has rendered.
-  const variantOf = variantSelection && variantSelection.account === (user?.user_id ?? null) && variantSelection.epoch === epoch
-    ? variantSelection.id : null;
-  const setVariantOf = (id: number | null) => setVariantSelection(id === null ? null : { id, account: user?.user_id ?? null, epoch });
+  const [inputSource, setInputSource] = useState<{
+    linkedId: number | null; macro: boolean; account: string | null; epoch: number;
+  } | null>(null);
+  // Both the link and the method notice belong to the selecting session.
+  const selectedSource = inputSource && inputSource.account === (user?.user_id ?? null) && inputSource.epoch === epoch
+    ? inputSource : null;
+  const variantOf = selectedSource?.linkedId ?? null;
   const [run, setRun] = useState<Run | null>(null);
   // A response can arrive after an edit. Compare against the submitted
   // inputs, including optional category, without a separate dirty flag.
@@ -168,7 +169,10 @@ export function EvaluatePage() {
     const inputs = recordedItems(it.calculation_provenance?.inputs);
     if (repeatedNames(inputs).size) return;
     const category = inputs.find((x) => x.name.trim() === "category");
-    setVariantOf(linked ? it.id : null);
+    setInputSource({
+      linkedId: linked ? it.id : null, macro: isMacroV1(it.calculation_provenance),
+      account: user?.user_id ?? null, epoch,
+    });
     setForm({
       project_name: it.name ?? "",
       country: recordedCountry(it),
@@ -255,7 +259,7 @@ export function EvaluatePage() {
     setForm(current => ({ ...current, [k]: v }));
     setActivePreset("");
   };
-  const applyPreset = (id:string) => { const p=PRESETS.find(x=>x.id===id); if(!p) return; setForm(p.body); setActivePreset(id); setVariantOf(null); };
+  const applyPreset = (id:string) => { const p=PRESETS.find(x=>x.id===id); if(!p) return; setForm(p.body); setActivePreset(id); setInputSource(null); };
   const submit = async (mode: "calculate" | "save") => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -432,8 +436,16 @@ export function EvaluatePage() {
               <p>New variant of evaluation #{variantOf}. This uses the current calculation settings; the original stays unchanged.</p>
               <p>Category: {form.category === undefined ? "not recorded; the current default applies" : form.category ?? "not recorded"}</p>
               {!form.country && <p>Country was not recorded. Choose a country before calculating.</p>}
-              <button type="button" className="ev-tab" onClick={() => setVariantOf(null)}>Save independently</button>
+              <button type="button" className="ev-tab"
+                onClick={() => setInputSource(selectedSource ? { ...selectedSource, linkedId: null } : null)}>
+                Save independently
+              </button>
             </section>}
+            {selectedSource?.macro && (
+              <p role="note" aria-label="Calculation method change" className="ev-draft-changes">
+                The form uses the project formula and omits the original macro indicators. The two scores are not directly comparable.
+              </p>
+            )}
             <div className="ev-presets" role="group" aria-label="Project examples">
               {PRESETS.map(p => <button key={p.id} aria-pressed={activePreset === p.id} className={activePreset===p.id?"active":""} onClick={()=>applyPreset(p.id)}>{p.label}</button>)}
             </div>
@@ -722,6 +734,11 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
         {pdfPending ? "Preparing report…" : "Download saved PDF"}
       </button>
       {pdfError && <p role="alert">{pdfError}</p>}
+      {complete && !ambiguous && isMacroV1(it.calculation_provenance) && (
+        <p className="ev-save-note">
+          Only project fields can be reused. This assessment used macro indicators. Reusing these inputs changes the scoring method.
+        </p>
+      )}
       {ambiguous && <p className="ev-save-note">Repeated inputs prevent reuse. Start a new calculation with verified inputs.</p>}
       {saveAccess(actor) === "allowed" && (actor?.role === "specialist" || it.owner_user_id === actor?.user_id) && (
         <button type="button" className="ev-btn" disabled={!complete || ambiguous} onClick={() => onCreateVariant(it)}>Create linked variant</button>

@@ -32,6 +32,48 @@ function render(path = "/evaluate?snapshot=7") { return renderWithQuery(<MemoryR
 // this file runs beside the ownership/history suites, rather than a 1s default.
 async function link() { await userEvent.click(await screen.findByRole("button",{name:"Create linked variant"},{timeout:5000})); }
 beforeEach(()=>{vi.restoreAllMocks();seedSession(SPECIALIST_A,"tok-a");});
+describe("reusing a macro assessment", () => {
+  const snapshot = {
+    ...ROW.calculation_provenance,
+    methodology: { id: "sora-esg-macro-v1", calculation_kind: "macro_formula", weights: {} },
+    model: { status: "not_applicable" },
+    inputs: [...ROW.calculation_provenance.inputs, { name: "renewable_share", value: 31, unit: "%" }],
+  };
+  it.each([true, false])("explains the formula switch before reuse and in the form (linked %s)", async linked => {
+    const stub = serve({ ...ROW, calculation_provenance: snapshot });
+    render();
+    await screen.findByText("Peat restoration");
+    expect(screen.getByText(/Only project fields can be reused/)).toBeVisible();
+    if (linked) await link();
+    else await userEvent.click(screen.getByRole("button", { name: "Use these inputs in the form" }));
+    const notice = screen.getByRole("note", { name: "Calculation method change" });
+    expect(notice).toHaveTextContent("The form uses the project formula and omits the original macro indicators.");
+    expect(notice).toHaveTextContent("The two scores are not directly comparable.");
+    expect(callsOf(stub).filter(c => c.method === "POST")).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "Calculate and save" }));
+    await screen.findByText(/Saved as evaluation #8/);
+    const saves = callsOf(stub).filter(call => call.url.includes("save=true"));
+    expect(saves).toHaveLength(1);
+    expect(saves[0].url).toBe("/api/v1/evaluate?save=true" + (linked ? "&variant_of=7" : ""));
+    expect(saves[0].body).toMatchObject({ budget_usd: 250000, country: "Germany" });
+    expect(saves[0].body).not.toHaveProperty("renewable_share");
+    if (linked) {
+      await userEvent.click(screen.getByRole("button", { name: "Save independently" }));
+      expect(notice).toBeVisible();
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Wind Farm" }));
+    expect(screen.queryByRole("note", { name: "Calculation method change" })).toBeNull();
+  });
+  it.each([ROW.calculation_provenance, { ...snapshot, schema_version: 2 }])(
+    "does not infer a macro source from a project or unknown schema", async provenance => {
+      serve({ ...ROW, calculation_provenance: provenance });
+      render();
+      await link();
+      expect(screen.queryByRole("note", { name: "Calculation method change" })).toBeNull();
+    },
+  );
+});
+
 describe("linked variants",()=>{
  it("restores recorded country/category, sends the link in the query and saves once on double click",async()=>{
   const stub=serve();render();await link();

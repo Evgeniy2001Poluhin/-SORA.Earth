@@ -34,6 +34,12 @@ the selected source. Calculating or saving uses current calculation settings;
 this is not an exact replay of the original model or benchmarks. Other optional
 macro parameters are not reconstructed from a legacy saved row.
 
+When a saved v1 assessment used the macro formula, the card explains that
+the project form copies only the base project fields. The form reminds the
+specialist that the two scores are not directly comparable. Choosing **Save
+independently** removes the link but retains this reminder because the form
+still contains the copied fields. Choosing a preset clears both.
+
 History shows project names, regions and the variant marker. A variant's saved
 card links to a still-existing original. PDF uses the stored result/provenance,
 including the historical original id; it does not recalculate either record.
