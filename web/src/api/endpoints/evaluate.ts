@@ -1,4 +1,4 @@
-import { api, apiStream, apiWithStatus } from "../client";
+import { api, apiStream } from "../client";
 import { session } from "@/lib/session";
 import type { EvaluateRequest, EvaluateResponse, ExplainResponse, CountriesMap, ShapFeature, EvaluateProjectRequest,
   MonteCarloResponse, EvaluateRankingResponse, SavedEvaluation, EvaluateRankingEntry, WhatIfResponse, WhatIfVariation, WhatIfRequest } from "../types";
@@ -176,8 +176,18 @@ export const evaluateApi = {
     if (source !== undefined && (!Number.isSafeInteger(source) || source <= 0)) throw new RangeError("Invalid source evaluation id");
     if (isMock) return delay(confirmSaved(201, { ...mockEvaluate(b), saved: true, evaluation_id: ++mockSavedId, variant_of_evaluation_id: source ?? null }, source));
     const query = source === undefined ? "" : "&variant_of=" + source;
-    const { status, data } = await apiWithStatus<unknown>("/evaluate?save=true" + query, { method:"POST", body: JSON.stringify(b), cache:"no-store" });
-    return confirmSaved(status, data, source);
+    const { res, epoch } = await apiStream("/evaluate?save=true" + query, {
+      method: "POST", body: JSON.stringify(b), cache: "no-store",
+    });
+    // A parseable fragment can contain saved=true and the expected IDs.
+    // The write may have committed. Never retry or publish that fragment.
+    if (res.headers.has("Content-Range")) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new SaveNotConfirmedError("partial response");
+    }
+    const data: unknown = res.status === 204 ? undefined : await res.json();
+    session.assertCurrent(epoch);
+    return confirmSaved(res.status, data, source);
   },
   explain: (b: EvaluateRequest) => isMock ? delay(mockExplain(b))
     : completedCalculation<ExplainResponse>("/predict/explain", b, "Explanation not confirmed"),

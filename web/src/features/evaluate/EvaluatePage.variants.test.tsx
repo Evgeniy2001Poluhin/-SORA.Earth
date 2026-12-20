@@ -8,6 +8,7 @@ vi.mock("@/app/OnboardingTour", () => ({ default: () => null }));
 import { EvaluatePage } from "./EvaluatePage";
 import { evaluateApi, confirmSaved } from "@/api/endpoints/evaluate";
 import { useAuth } from "@/store/auth";
+import { session, SessionChangedError } from "@/lib/session";
 import { callsOf } from "@/test/http";
 import { ADMIN, SPECIALIST_A, jsonResponse, renderWithQuery, routeFetch, seedSession } from "@/test/utils";
 const ROW = {id:7,name:"Peat restoration",budget:250000,co2_reduction:410,social_impact:6,duration_months:30,
@@ -43,6 +44,29 @@ describe("linked variants",()=>{
   expect(posts[0].url).toBe("/api/v1/evaluate?save=true&variant_of=7");
   expect(posts[0].body).toMatchObject({category:"Wind Energy",country:"Germany",budget_usd:250000});
   expect(posts[0].body).not.toHaveProperty("variant_of");
+ });
+ it.each([false, true])("refuses a ranged save acknowledgement even with matching ids (linked %s)", async linked => {
+  const response = jsonResponse({
+   saved: true, evaluation_id: 8, total_score: 60, variant_of_evaluation_id: linked ? 7 : null,
+  }, 201);
+  response.headers.set("Content-Range", "bytes 0-127/512");
+  const read = vi.spyOn(response, "json");
+  const path = "/api/v1/evaluate?save=true" + (linked ? "&variant_of=7" : "");
+  const stub = routeFetch([
+   ["GET", "/api/v1/history/7", () => jsonResponse(ROW)],
+   ["GET", "/api/v1/countries", () => jsonResponse({ Germany: "Europe" })],
+   ["POST", path, () => response],
+  ], () => jsonResponse({}));
+  render(linked ? "/evaluate?snapshot=7" : "/evaluate");
+  if (linked) await link();
+  await userEvent.click(screen.getByRole("button", { name: "Calculate and save" }));
+  await waitFor(() => expect(callsOf(stub).filter(c => c.url === path)).toHaveLength(1));
+  expect(await screen.findByText(/Save not confirmed. Check your history/)).toHaveAttribute("role", "alert");
+  expect(screen.queryByText(/Saved as evaluation/)).toBeNull();
+  expect(screen.queryByRole("link", { name: "Compare with original" })).toBeNull();
+  expect(read).not.toHaveBeenCalled();
+  expect(response.bodyUsed).toBe(true);
+  expect(callsOf(stub).filter(c => c.method === "POST")).toHaveLength(1);
  });
  it("loads the fictional solar example without sending or linking an evaluation", async () => {
   const stub = serve();
@@ -160,6 +184,20 @@ describe("linked variants",()=>{
  });
  it.each([undefined,null,6])("does not confirm a save with an unconfirmed parent %s",source=>{
   expect(()=>confirmSaved(201,{saved:true,evaluation_id:8,variant_of_evaluation_id:source},7)).toThrow(/not confirmed/);
+ });
+ it("rejects a complete save when the session changes while reading its body", async () => {
+  const data = { saved: true, evaluation_id: 8, variant_of_evaluation_id: 7 };
+  const response = jsonResponse(data, 201);
+  vi.spyOn(response, "json").mockImplementation(async () => {
+   session.advance();
+   return data;
+  });
+  const stub = routeFetch([["POST", "/api/v1/evaluate?save=true&variant_of=7", () => response]]);
+  await expect(evaluateApi.save({
+   project_name: "Example", country: "Germany", budget_usd: 1000, co2_reduction_tons_per_year: 5,
+   social_impact_score: 1, project_duration_months: 12,
+  }, { variantOf: 7 })).rejects.toBeInstanceOf(SessionChangedError);
+  expect(stub).toHaveBeenCalledOnce();
  });
  it("refuses an invalid source before issuing a request",async()=>{
   const stub=serve();await expect(evaluateApi.save({project_name:"x",country:"Germany",budget_usd:1,co2_reduction_tons_per_year:1,social_impact_score:1,project_duration_months:1},{variantOf:-1})).rejects.toThrow(/Invalid source/);
