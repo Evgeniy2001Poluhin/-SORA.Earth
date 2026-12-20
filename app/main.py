@@ -750,7 +750,9 @@ def _project_scores(project, region_name: str, calculation_context_out=None):
             })
         values.append({
             "name": "regional_factors",
-            "value": dict(rf),
+            # Record exactly the multipliers read by _esg_components.
+            # The regional catalogue also contains unused configuration.
+            "value": {key: rf[key] for key in ("env_mult", "soc_mult", "eco_mult")},
             "unit": None,
             "source": "SORA.Earth methodology",
             "series": None,

@@ -263,6 +263,9 @@ def test_duration_adjustment_and_benchmark_location_are_part_of_saved_evidence(c
     snapshot = _detail(client, owner, evaluation_id)["calculation_provenance"]
     assert snapshot["location"]["benchmark_country"] == "Germany"
     values = {item["name"]: item for item in snapshot["calculation_values"]}
+    assert values["regional_factors"]["value"] == {
+        "env_mult": 1.1, "soc_mult": 1.05, "eco_mult": 1.0,
+    }
     assert values["duration_factor"]["value"] == 0.9
     assert values["duration_factor"]["source"] == "SORA.Earth methodology"
 

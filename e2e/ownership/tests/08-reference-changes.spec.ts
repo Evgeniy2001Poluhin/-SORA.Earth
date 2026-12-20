@@ -15,21 +15,31 @@ test('country references match both saved snapshots on desktop, mobile and in th
     const response = await page.request.post(API + '/evaluate?save=true' + (original ? '&variant_of=' + original : ''), {
       headers: apiHeaders(token, true),
       data: {name, region, budget: 250000, co2_reduction: 210,
-        social_impact: 8, duration_months: 24, category: 'Solar Energy'},
+        social_impact: 8, duration_months: original ? 49 : 24, category: 'Solar Energy'},
     });
     expect(response.status()).toBe(201);
     const saved = await response.json();
-    const item = saved.calculation_provenance.calculation_values.find(
-      (entry: {name: string}) => entry.name === 'co2_per_capita',
-    );
+    const recorded = (key: string) => {
+      const entries = saved.calculation_provenance.calculation_values.filter(
+        (entry: {name: string}) => entry.name === key,
+      );
+      expect(entries).toHaveLength(1);
+      return entries[0];
+    };
+    const factors = recorded('regional_factors').value;
+    expect(Object.keys(factors).sort()).toEqual(['eco_mult', 'env_mult', 'soc_mult']);
+    const duration = recorded('duration_factor').value;
+    expect(duration).toBe(original ? 0.9 : 1);
+    const item = recorded('co2_per_capita');
     expect(typeof item?.value).toBe('number');
     expect(item.unit).toBe('tCO2e/person/year');
     expect(saved.calculation_provenance.location.benchmark_country).toBe(region);
-    return {id: saved.evaluation_id, co2: [item.value, item.unit].join(' ')};
+    return {id: saved.evaluation_id, duration, co2: [item.value, item.unit].join(' ')};
   };
   const original = await save(originalName, 'Germany');
   const variant = await save(variantName, 'France', original.id);
   expect(variant.co2).not.toBe(original.co2);
+  const durationCheck = `Duration multiplier changed from ${original.duration} to ${variant.duration}.`;
   await page.goto('/compare/saved/' + variant.id);
   const link = page.getByRole('link', {name: 'Review reference changes'});
   const table = page.getByRole('table', {name: 'Reference changes'});
@@ -41,6 +51,7 @@ test('country references match both saved snapshots on desktop, mobile and in th
       await expect(record).toBeVisible();
       await expect(record).toHaveAttribute('href', '/evaluate?snapshot=' + id);
     }
+    await expect(page.getByText(durationCheck, {exact: true})).toBeVisible();
     await link.click();
     await expect(row).toBeInViewport();
     await expect(table.getByRole('row', {name: /Benchmark country/}).getByRole('cell')).toHaveText(['Germany', 'France']);
@@ -61,6 +72,8 @@ test('country references match both saved snapshots on desktop, mobile and in th
   expect(text).toContain(originalName);
   expect(text).toContain(variantName);
   expect(text).toContain('Benchmark country Germany France');
+  expect(text).toContain('Duration 24 months 49 months');
+  expect(text).toContain(durationCheck);
   expect(text).toContain(['CO₂ per capita · Value', original.co2, variant.co2].join(' '));
   expect(text).toContain('These differences alone do not establish why a score changed.');
 
