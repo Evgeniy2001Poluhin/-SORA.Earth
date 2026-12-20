@@ -453,6 +453,34 @@ describe("saved comparison", () => {
     expect(callsOf(fetches).map(call => call.url)).toEqual([PATH, PATH]);
   });
 
+  it("sends a single conclusion update for two clicks before the pending render", async () => {
+    const held = deferred<Response>();
+    const user = userEvent.setup();
+    const writes: unknown[] = [];
+    routeFetch([
+      ["GET", PATH, () => jsonResponse(PAIR)],
+      ["PUT", NOTE_PATH, ({ init }) => {
+        writes.push(JSON.parse(String(init?.body)));
+        return writes.length === 1 ? held.promise : jsonResponse({ note: "AB" });
+      }],
+    ]);
+    openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    await user.type(editor, "A");
+    const save = screen.getByRole("button", { name: "Save conclusion" });
+    act(() => { save.click(); save.click(); });
+    await waitFor(() => expect(editor).toBeDisabled());
+    expect(writes).toEqual([{ note: "A", previous_note: null }]);
+    expect(screen.getByRole("button", { name: "Download comparison PDF" })).toBeDisabled();
+    await act(async () => held.resolve(jsonResponse({ note: "A" })));
+    expect(await screen.findByText("Conclusion saved.")).toBeVisible();
+
+    await user.type(editor, "B");
+    await user.click(screen.getByRole("button", { name: "Save conclusion" }));
+    expect(await screen.findByText("Conclusion saved.")).toBeVisible();
+    expect(writes).toEqual([{ note: "A", previous_note: null }, { note: "AB", previous_note: "A" }]);
+  });
+
   it("does not queue an offline conclusion and saves the draft only on a fresh click", async () => {
     const user = userEvent.setup();
     const fetches = routeFetch([

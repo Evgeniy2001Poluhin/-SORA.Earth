@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "@/api/client";
 import { reportApi, UnconfirmedComparison } from "@/api/endpoints/report";
@@ -144,8 +144,11 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   }
   const [draft, setDraft] = useState(comparison.note ?? "");
   const [updated, setUpdated] = useState(false);
+  // A second submit can arrive before React renders the disabled button.
+  const saving = useRef(false);
   const save = useMutation({
     ...immediateSaveOptions,
+    onSettled: () => { saving.current = false; },
     mutationFn: (note: string | null) => historyApi.saveComparisonNote(variant.id, note, storedNote),
     onSuccess: ({ note }) => {
       clearError();
@@ -214,7 +217,9 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
         </a></p>}
         {canEdit ? <form className="cmp-conclusion" onSubmit={(event) => {
           event.preventDefault();
-          if (dirty && !save.isPending && !pending && !needsReview && !reloadRequired) save.mutate(cleanDraft);
+          if (saving.current || !dirty || save.isPending || pending || needsReview || reloadRequired) return;
+          saving.current = true;
+          save.mutate(cleanDraft);
         }}>
           <label htmlFor="saved-comparison-conclusion">Specialist conclusion</label>
           <textarea id="saved-comparison-conclusion" rows={3} maxLength={COMPARISON_NOTE_LIMIT}
