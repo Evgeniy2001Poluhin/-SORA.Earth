@@ -1,5 +1,6 @@
 """Decision evidence derived from two saved records without running another calculation."""
 
+from collections import Counter
 from math import isfinite
 
 from app.schemas import ComparisonEvidence, ComparisonInput, ComparisonScore
@@ -129,9 +130,17 @@ def _input_label(name):
     return _INPUT_LABELS.get(name, name.replace("_", " "))
 
 
-def _reference_values(items):
-    return {item["name"]: item for item in items
-            if isinstance(item.get("name"), str)
+def repeated_names(items):
+    # Submitted and effective values can share a name across lists. Within
+    # one list, the snapshot does not say which occurrence takes precedence.
+    names = Counter(item["name"].strip() for item in items if isinstance(item.get("name"), str))
+    return {name for name, count in names.items() if name and count > 1}
+
+
+def _reference_values(items, excluded):
+    return {item["name"].strip(): item for item in items
+            if isinstance(item.get("name"), str) and item["name"].strip()
+            and item["name"].strip() not in excluded
             and item.get("source") not in ("request", "SORA.Earth methodology", _DEFAULT)}
 
 
@@ -183,14 +192,21 @@ def _reference_evidence(original, variant):
         points.append(f"Benchmark country not recorded for the {missing_side}.")
 
     left, right = (_recorded_items(row, "calculation_values") for row in (original, variant))
+    warnings = []
+    excluded = set()
     for label, items in (("Original", left), ("Variant", right)):
+        repeated = repeated_names(items)
+        if repeated:
+            excluded.update(repeated)
+            indicators = ", ".join(_input_label(name) for name in sorted(repeated))
+            warnings.append(f"{label} has repeated calculation entries for {indicators}. Check the source.")
         if not items:
             points.append(f"{label}: calculation inputs and reference sources are unavailable.")
             continue
         applied, missing = [], []
         for item in items:
             name = item.get("name")
-            if not isinstance(name, str) or not name.strip():
+            if not isinstance(name, str) or not name.strip() or name.strip() in repeated:
                 continue
             if item.get("source") == _DEFAULT:
                 value = item.get("value")
@@ -203,7 +219,9 @@ def _reference_evidence(original, variant):
         if missing:
             points.append(f"{label}: check missing values or sources for " + ", ".join(missing) + ".")
 
-    a, b = _reference_values(left), _reference_values(right)
+    # Exclude an ambiguous indicator on both sides. Otherwise the unique
+    # counterpart would be misreported as a one-sided reference.
+    a, b = _reference_values(left, excluded), _reference_values(right, excluded)
     # Only a partial overlap of recorded inputs supports this warning.
     # A missing snapshot says nothing about which references were used.
     if left and right:
@@ -231,7 +249,7 @@ def _reference_evidence(original, variant):
     if different:
         # Keep the summary for older clients that only display review points.
         points.append("Check differing reference values or sources for " + ", ".join(different) + ".")
-    return changes, points
+    return changes, points, warnings
 
 
 def comparison_evidence(original, variant) -> ComparisonEvidence:
@@ -250,9 +268,9 @@ def comparison_evidence(original, variant) -> ComparisonEvidence:
             label=label, original=score_text(a, fixed=True), variant=score_text(b, fixed=True),
             change=_difference(a, b, same_method),
         ))
-    reference_changes, review_points = _reference_evidence(original, variant)
+    reference_changes, review_points, warnings = _reference_evidence(original, variant)
     # The one-page brief shows only the first three checks. Name both affected
-    # sides before listing method or reference differences.
+    # sides and any ambiguous evidence before method or reference differences.
     risk_checks = [
         f"Review the {side}. Stored risk and recommendation disagree."
         for side, row in (("original", original), ("variant", variant))
@@ -261,5 +279,5 @@ def comparison_evidence(original, variant) -> ComparisonEvidence:
     return ComparisonEvidence(
         method_status="matching" if same_method else "unavailable" if not (a_method and b_method) else "different",
         scores=scores, changes=changes, reference_changes=reference_changes,
-        review_points=risk_checks + _method_review_points(a_method, b_method) + review_points,
+        review_points=risk_checks + warnings + _method_review_points(a_method, b_method) + review_points,
     )

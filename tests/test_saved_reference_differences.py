@@ -113,6 +113,51 @@ def test_one_sided_reference_is_a_review_point_without_an_invented_delta(only_in
     assert point in text and "Reference changes" not in text
 
 
+@pytest.mark.parametrize("side", ["original", "variant"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_duplicate_calculation_entries_never_select_a_reference_by_order(side, reverse):
+    a, b = _assessment(), _assessment()
+    for row, value in ((a, 0), (b, 1)):
+        row.calculation_provenance["calculation_values"].append(
+            dict(name="hdi", value=value, source="Archive", period=2024)
+        )
+    duplicate = a if side == "original" else b
+    entries = duplicate.calculation_provenance["calculation_values"]
+    entries.insert(int(reverse), {**entries[0], "series": "SAMPLE.B", "period": 2022})
+    before = deepcopy((a, b))
+    evidence = comparison_evidence(a, b)
+    warning = f"{side.title()} has repeated calculation entries for CO₂ per capita. Check the source."
+    assert warning in evidence.review_points
+    assert not any("Reference recorded only" in point for point in evidence.review_points)
+    assert [row.model_dump() for row in evidence.reference_changes] == [
+        {"label": "Human development index · Value", "original": "0", "variant": "1"},
+    ]
+    assert evidence.scores[0].change == "0.00"
+    pages = PdfReader(BytesIO(render_saved_comparison(a, b))).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert warning in text and "Human development index" in text
+    assert "SAMPLE.B" not in text and "2022" not in text
+    assert (a, b) == before
+
+
+def test_repeated_values_do_not_hide_risk_checks_or_pick_a_default():
+    a, b = _assessment(), _assessment()
+    a.risk_advice_conflict = b.risk_advice_conflict = True
+    b.calculation_provenance["methodology"]["id"] = "changed"
+    b.calculation_provenance["calculation_values"].append(
+        dict(name=" co2_per_capita ", value=8, source="SORA.Earth methodology default")
+    )
+    evidence = comparison_evidence(a, b)
+    assert not evidence.reference_changes
+    assert not any("verify defaults" in p or "Reference recorded only" in p for p in evidence.review_points)
+    pages = PdfReader(BytesIO(render_saved_comparison(a, b))).pages
+    text = " ".join(pages[0].extract_text().split())
+    assert text.count("Stored risk and recommendation disagree.") == 2
+    assert "Variant has repeated calculation entries for CO₂ per capita." in text
+    assert "Score changes are withheld" in text
+
+
 def test_a_missing_snapshot_cannot_establish_one_sided_references():
     a, b = _assessment(), _assessment()
     a.calculation_provenance = None
