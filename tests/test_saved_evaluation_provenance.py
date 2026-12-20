@@ -429,6 +429,32 @@ def test_density_alone_cannot_select_an_all_default_macro_assessment(client, mak
     assert "co2_per_capita" in detail["supported_indicators"]
 
 
+@pytest.mark.parametrize("save", [False, True])
+def test_bad_macro_indicators_stop_before_calculation_and_save(client, make_account, monkeypatch, save):
+    import app.api.evaluate as api
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Invalid indicators must stop before calculation, enrichment or persistence")
+
+    owner = make_account(prefix="macro-invalid")
+    monkeypatch.setattr(api, "_macro_esg_from_payload", unexpected)
+    monkeypatch.setattr(api.external_data, "get_country_context", unexpected)
+    monkeypatch.setattr(api, "save_evaluation", unexpected)
+    invalid = {
+        "rule_of_law": False, "political_stability": [], "forest_area": {},
+        "renewable_share": "private-example", "co2_per_capita": "NaN",
+        "industrial_share": "-Infinity", "gdp_per_capita": 10**400,
+    }
+    response = client.post("/api/v1/evaluate", params={"save": save}, headers=bearer(owner.username),
+                           json={**PROJECT, **invalid, "energy_intensity": 2.5})
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "private, no-store"
+    detail = response.json()["detail"]
+    assert detail["reason_code"] == "invalid_macro_indicators"
+    assert detail["fields"] == sorted(invalid)
+    assert "private-example" not in response.text
+
+
 def test_density_is_ignored_beside_a_used_indicator_and_null_preserves_project_mode(client, monkeypatch):
     monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
     for value in (0, 3.2):

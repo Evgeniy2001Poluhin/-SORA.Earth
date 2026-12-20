@@ -241,6 +241,26 @@ async def evaluate_project(
         "political_stability", "rule_of_law"
     }
 
+    # Macro fields arrive through the raw body, outside ProjectInput.
+    # Check before computing or saving, keeping the original values for provenance.
+    invalid_indicators = []
+    for key in macro_keys:
+        value = payload.get(key)
+        if value is None:
+            continue
+        try:
+            valid = type(value) in (int, float, str) and math.isfinite(float(value))
+        except (OverflowError, ValueError):
+            valid = False
+        if not valid:
+            invalid_indicators.append(key)
+    if invalid_indicators:
+        raise HTTPException(status_code=422, detail={
+            "reason_code": "invalid_macro_indicators",
+            "message": "Macro indicators must be finite numbers, numeric strings or null.",
+            "fields": sorted(invalid_indicators),
+        }, headers=NO_STORE)
+
     use_macro = any(payload.get(key) is not None for key in macro_keys)
     # Older clients include population density alongside actual indicators.
     # Density alone used to select a macro estimate made entirely of defaults.
