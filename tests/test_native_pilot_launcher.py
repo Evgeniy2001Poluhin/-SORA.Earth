@@ -90,3 +90,52 @@ def test_rehearsal_recipe_requests_closed_pilot_before_setup(tmp_path):
     result = run_launcher(tmp_path, flags)
     assert result.returncode == 1 and "no Python" in result.stdout
     assert (tmp_path / "begin-mode").read_text().strip() == "1"
+
+
+@pytest.mark.parametrize("condition", ["foreign", "late", "truncated"])
+def test_backend_probes_require_the_launchers_listener(tmp_path, condition):
+    # Exercise the actual readiness block without starting a DB, backend or HTTP client.
+    script = LAUNCHER.read_text()
+    block = script[script.index('BASE="http://127.0.0.1:'):script.index('echo "Backend ready')]
+    (tmp_path / "grep").symlink_to(shutil.which("grep"))
+    harness = r"""
+set -euo pipefail
+BACKEND_PORT=18765
+UVICORN_PID=101
+READY_SECONDS=8
+kill() { [ "$1" = "-0" ]; }
+sleep() { :; }
+lsof() {
+  if [ "$CASE" = foreign ]; then echo 202; return; fi
+  if [ "$CASE" = late ] && [ ! -f listening ]; then : > listening; return 1; fi
+  : > owned
+  echo 101
+}
+curl() {
+  echo "$*" >> calls
+  [ -f owned ] || : > premature
+  echo '<div id="root"></div>'
+  if [ "$CASE" = truncated ] && [[ "$*" == */history ]]; then return 28; fi
+  return 0
+}
+"""
+    result = subprocess.run(
+        [shutil.which("bash"), "-c", harness + block], cwd=tmp_path,
+        env={"PATH": str(tmp_path), "CASE": condition}, capture_output=True, text=True, timeout=5,
+    )
+    calls = tmp_path / "calls"
+    if condition == "foreign":
+        assert result.returncode == 1 and not calls.exists()
+        assert "listener" in result.stderr
+        return
+    if condition == "truncated":
+        assert result.returncode == 1 and "/history" in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "premature").exists()
+    requests = calls.read_text().splitlines()
+    assert len(requests) == 5
+    for request in requests:
+        args = request.split()
+        assert args[0] == "-q" and args[args.index("--noproxy") + 1] == "*"
+        assert 0 < float(args[args.index("--max-time") + 1]) <= 5

@@ -178,22 +178,39 @@ cd "$PROJECT_ROOT"
 UVICORN_PID=$!
 
 BASE="http://127.0.0.1:$BACKEND_PORT"
+listener_pid() {
+  lsof -nP -t -a -iTCP:"$BACKEND_PORT" -sTCP:LISTEN 2>/dev/null || true
+}
+require_own_listener() {
+  if [ "$1" != "$UVICORN_PID" ]; then
+    echo "ERROR: listener does not match own backend PID" >&2
+    exit 1
+  fi
+}
+probe() {
+  curl -q --noproxy '*' --max-time 2 -sf "$BASE$1"
+}
+
 ready=false
-for _ in $(seq 1 "$READY_SECONDS"); do
+deadline=$((SECONDS + 10#$READY_SECONDS))
+while [ "$SECONDS" -lt "$deadline" ]; do
   if ! kill -0 "$UVICORN_PID" 2>/dev/null; then echo "uvicorn exited"; tail -50 "$UVICORN_LOG"; exit 1; fi
-  if curl -sf "$BASE/health" >/dev/null 2>&1; then ready=true; break; fi
+  listener="$(listener_pid)"
+  if [ -n "$listener" ]; then
+    require_own_listener "$listener"
+    if probe /health >/dev/null 2>&1; then ready=true; break; fi
+  fi
   sleep 1
 done
 [ "$ready" = true ] || { echo "Backend not ready within ${READY_SECONDS} s"; tail -50 "$UVICORN_LOG"; exit 1; }
-# The SPA itself, at every route the suite opens.
+# A partial response may contain the root marker before curl reports an error.
 for route in / /evaluate /history /login; do
-  body="$(curl -sf "$BASE$route" || true)"
-  if ! grep -qi '<div id="root"' <<<"$body"; then
-    echo "ERROR: $route does not serve the SPA"; exit 1
+  require_own_listener "$(listener_pid)"
+  if ! body="$(probe "$route")" || ! grep -qi '<div id="root"' <<<"$body"; then
+    echo "ERROR: $route does not serve the SPA" >&2; exit 1
   fi
 done
-listener="$(lsof -nP -t -a -iTCP:"$BACKEND_PORT" -sTCP:LISTEN 2>/dev/null || true)"
-[ "$listener" = "$UVICORN_PID" ] || { echo "ERROR: listener does not match own backend PID" >&2; exit 1; }
+require_own_listener "$(listener_pid)"
 echo "Backend ready, SPA served; own PID $UVICORN_PID"
 printf '{"backend_pid":%s,"backend_port":%s,"pg_mode":"%s","startup_jobs":false,"synthetic_only":true}\n' "$UVICORN_PID" "$BACKEND_PORT" "$PG_MODE" > "$LOG_DIR/ownership.json"
 if [ "$SERVE_ONLY" = 1 ]; then
