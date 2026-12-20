@@ -73,6 +73,114 @@ def test_votes_keep_the_forest_and_scaler_captured_before_reload(monkeypatch, pa
     assert votes["tree_distribution"] == payload["tree_distribution"]
 
 
+@pytest.mark.parametrize("changes", [
+    {"social_impact": "PRIVATE-VALUE"},
+    {"social_impact": ["PRIVATE-VALUE"]},
+    {"social_impact": None},
+    {"social_impact": "NaN"},
+    {"social_impact": 10 ** 400},
+    {"social_impact": True},
+    {"social_impact_score": False},
+    {"co2_reduction": False},
+    {"co2_reduction_tons_per_year": 10_000.01},
+    {"duration_months": True},
+    {"duration_months": 2.5},
+    {"budget_usd": 12345},
+    {"co2_reduction_tons_per_year": 50},
+    {"social_impact_score": 8},
+    {"social_impact": "PRIVATE-VALUE", "social_impact_score": 7},
+    {"project_duration_months": 6},
+    {"country": "France"},
+    {"country": "PRIVATE-VALUE", "region": "PRIVATE-VALUE"},
+    {"project": PROJECT},
+    {"projects": [PROJECT]},
+])
+def test_bad_uncertainty_input_stops_before_features_without_echo(monkeypatch, changes):
+    from app import main
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid inputs reached model features")
+
+    monkeypatch.setattr(main, "make_features", unexpected)
+    response = client.post("/api/v1/predict/uncertainty", json={**PROJECT, **changes})
+    assert response.status_code == 422
+    assert "PRIVATE-VALUE" not in response.text
+    assert '"input":' not in response.text
+
+
+@pytest.mark.parametrize("route", ["predict/uncertainty", "calibration/discrepancy"])
+def test_a_non_object_project_is_rejected_without_returning_the_submission(route):
+    response = client.post(f"/api/v1/{route}", json=[{"name": "PRIVATE-VALUE"}])
+    assert response.status_code == 422
+    assert "PRIVATE-VALUE" not in response.text
+
+
+def test_uncertainty_preserves_explicit_zeros_fractions_and_equal_aliases(monkeypatch):
+    from app import main
+
+    seen = []
+    original = main.make_features
+
+    def capture(p, **kwargs):
+        seen.append((p.budget, p.co2_reduction, p.social_impact, p.duration_months))
+        return original(p, **kwargs)
+
+    monkeypatch.setattr(main, "make_features", capture)
+    short = dict(budget=1000.25, co2_reduction=0, social_impact=0, duration_months=1, region="Germany")
+    long = dict(budget_usd="1000.25", co2_reduction_tons_per_year="0",
+                social_impact_score="0", project_duration_months="1", country="Germany")
+    for body in (short, long, {**short, **long}):
+        response = client.post("/api/v1/predict/uncertainty", json=body)
+        assert response.status_code == 200, response.text
+    assert seen == [(1000.25, 0, 0, 1)] * 3
+
+
+@pytest.fixture
+def forest_votes(monkeypatch):
+    from types import SimpleNamespace
+    from app import main
+
+    def estimator(proba):
+        def predict(_features):
+            if isinstance(proba, Exception):
+                raise proba
+            return [[0.5, proba]]
+        return SimpleNamespace(predict_proba=predict)
+
+    def request(probability, votes):
+        model = estimator(probability)
+        model.estimators_ = [estimator(value) for value in votes]
+        monkeypatch.setattr(main, "champion", SimpleNamespace(model=model, scaler=None))
+        monkeypatch.setattr(main, "model_identity", lambda *_: "stub")
+        return client.post("/api/v1/predict/uncertainty", json=PROJECT)
+    return request
+
+
+@pytest.mark.parametrize("bad", [
+    True, float("nan"), float("inf"), -0.000001, 1.000001, RuntimeError("PRIVATE-VALUE"),
+])
+@pytest.mark.parametrize("source", ["forest", "tree"])
+def test_corrupt_class_one_probability_returns_sanitized_503(forest_votes, bad, source):
+    response = forest_votes(bad, [0.5]) if source == "forest" else forest_votes(0.5, [0.5, bad])
+    assert response.status_code == 503
+    assert set(response.json()) == {"detail"}
+    assert str(bad) not in response.text
+
+
+def test_empty_forest_returns_sanitized_503(forest_votes):
+    response = forest_votes(0.0, [])
+    assert response.status_code == 503
+    assert set(response.json()) == {"detail"}
+
+
+@pytest.mark.parametrize("p,votes", [(0.0, 0), (0.5, 2), (1.0, 2)])
+def test_valid_probability_boundaries_and_vote_count(forest_votes, p, votes):
+    response = forest_votes(p, [p, p])
+    assert response.status_code == 200, response.text
+    assert response.json()["probability"] == p * 100
+    assert response.json()["tree_distribution"]["votes_for"] == votes
+
+
 def test_prediction_block(payload):
     prediction = payload["prediction"]
     assert set(prediction) == {"mean", "median", "lower_90", "upper_90"}

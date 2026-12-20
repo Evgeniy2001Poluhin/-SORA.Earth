@@ -1,6 +1,7 @@
 """Calibration & uncertainty endpoints for thesis."""
 import io
 import math
+from typing import Annotated
 
 from fastapi import Response
 import os, pickle, json
@@ -8,6 +9,7 @@ import numpy as np
 import pandas as pd
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BeforeValidator
 
 from app.paths import data_dir, models_dir
 from app.schemas import PROJECT_CO2_MAX, UncertaintyOk
@@ -18,32 +20,39 @@ router = APIRouter(tags=["calibration"])
 MAX_RELIABILITY_ROWS = 200
 
 
-def _validate_social_impact_api_scale(project: dict):
-    """Extract and validate social_impact from raw dict on API scale (0-10).
+def _flat_project(value: object) -> dict:
+    """Check both spellings before Pydantic picks one or coerces a boolean.
 
-    Reads 'social_impact' or 'social_impact_score' (whichever is present),
-    coerces to float, and validates 0-10 range. Returns the float value or None.
-    When neither key is present, returns None (not an error: handlers' defaults apply).
-    Raises HTTPException 422 on type error or out-of-range.
+    Keep the raw fields for each route's own limits and omission defaults.
+    Reject non-objects here, before a default 422 can echo the entire body.
     """
-    # Try both field names; if neither present, return None (handlers use their defaults)
-    if "social_impact" in project:
-        key = "social_impact"
-    elif "social_impact_score" in project:
-        key = "social_impact_score"
-    else:
-        return None  # Not an error: handlers' existing defaults apply
+    if not isinstance(value, dict) or "project" in value or "projects" in value:
+        raise HTTPException(422, "Expected one flat project")
+    if "country" in value and "region" in value and value["country"] != value["region"]:
+        raise HTTPException(422, "Conflicting country and region")
 
-    raw_value = project[key]
-    try:
-        si = float(raw_value)
-    except (TypeError, ValueError):
-        raise HTTPException(422, f"{key} must be numeric, got {type(raw_value).__name__}: {raw_value}")
+    for field, alias in (
+        ("budget", "budget_usd"),
+        ("co2_reduction", "co2_reduction_tons_per_year"),
+        ("social_impact", "social_impact_score"),
+        ("duration_months", "project_duration_months"),
+    ):
+        number = None
+        for key in (field, alias):
+            if key not in value:
+                continue
+            raw = value[key]
+            try:
+                current = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                raise HTTPException(422, f"Invalid {field}") from None
+            if isinstance(raw, bool) or not math.isfinite(current) or (number is not None and current != number):
+                raise HTTPException(422, f"Invalid or conflicting {field}")
+            number = current
+    return value
 
-    if si < 0 or si > 10:
-        raise HTTPException(422, f"{key} must be 0-10, got {si}")
 
-    return si
+FlatProject = Annotated[dict, BeforeValidator(_flat_project)]
 
 
 @router.get("/model/reliability-diagram")
@@ -158,41 +167,35 @@ def reliability_diagram():
 
 
 @router.post("/predict/uncertainty", response_model=UncertaintyOk)
-def predict_with_uncertainty(project: dict):
+def predict_with_uncertainty(project: FlatProject):
     """RF tree-variance uncertainty for one prediction.
 
     Capture one loaded model and its scaler for the prediction, tree votes
     and reported identity.
     """
-    # Validate social_impact is on API scale (0-10) and convert string to float
-    si = _validate_social_impact_api_scale(project)
-    if si is not None:
-        project["social_impact"] = si  # Ensure it's float for downstream code
-
     import app.main as m
     from app.schemas import ProjectInput as Project
     from app.validators import ProjectInput as PI
 
-    # The body is a plain dict, so FastAPI validates nothing and a value the
-    # model refuses used to escape as a 500 -- with the value in the
-    # exception text. Refuse it as a 422 that does not echo the input.
-    from fastapi.exceptions import RequestValidationError
-    from pydantic import ValidationError
+    # Even ValidationError.errors(include_input=False) can carry a rejected
+    # value in the text of a custom country or numeric range validator.
     try:
         p = Project(**project)
         legacy = PI(budget=p.budget, co2_reduction=p.co2_reduction,
                     social_impact=p.social_impact, duration_months=p.duration_months)
-    except ValidationError as exc:
-        raise RequestValidationError(
-            exc.errors(include_input=False, include_url=False, include_context=False)) from None
+    except (ValueError, OverflowError):
+        raise HTTPException(422, "Invalid project for tree vote") from None
 
     current = m.champion
-    model = current.model
-    feats = m.make_features(legacy, feature_scaler=current.scaler)
-    base_proba = float(model.predict_proba(feats)[0][1])
+    model = getattr(current, "model", None)
+    trees = getattr(model, "estimators_", None)
+    if trees is None or len(trees) == 0:
+        raise HTTPException(503, "Tree votes unavailable")
 
+    feats = m.make_features(legacy, feature_scaler=current.scaler)
+    base_proba = _model_probability(model, feats)
     values = feats.values if hasattr(feats, "values") else feats
-    tree_preds = np.array([tree.predict_proba(values)[0][1] for tree in model.estimators_])
+    tree_preds = np.array([_model_probability(tree, values) for tree in trees])
     n_trees = len(tree_preds)
 
     median = float(np.median(tree_preds))
@@ -232,11 +235,11 @@ def predict_with_uncertainty(project: dict):
     }
 
 
-def _comparison_probability(model, features) -> float:
+def _model_probability(model, features) -> float:
     """Validate class 1 before rounding, which can hide out-of-range values."""
     try:
         value = model.predict_proba(features)[0][1]
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, ArithmeticError, RuntimeError):
         raise HTTPException(503, "Model probability unavailable") from None
     if (isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating))
             or not 0 <= value <= 1):
@@ -245,7 +248,7 @@ def _comparison_probability(model, features) -> float:
 
 
 @router.post("/calibration/discrepancy")
-def calibration_discrepancy(project: dict):
+def calibration_discrepancy(project: FlatProject):
     """Cross-model divergence: rf_v1 vs stacking_v2 vs calibrated_v2.
 
     Compare models for a single flat project. Accept evaluation field names
@@ -254,29 +257,8 @@ def calibration_discrepancy(project: dict):
     from app.schemas import ProjectInput as EvaluationInput
     from app.validators import ProjectInput as PI
 
-    if "project" in project or "projects" in project:
-        raise HTTPException(422, "Expected one flat project for model comparison")
-
-    # Preserve defaults only for omitted fields. Explicit null and bool are
-    # not measurements. Reject them before any feature builder can see them.
-    def measurement(field):
-        raw = project[field]
-        if isinstance(raw, bool):
-            raise ValueError(field)
-        value = float(raw)
-        if not math.isfinite(value):
-            raise ValueError(field)
-        return value
-
     def project_value(field, alias, default):
-        # The evaluation form uses the long names, the comparison form the
-        # short ones. Never replace a supplied measurement with a default.
-        if field not in project:
-            return measurement(alias) if alias in project else default
-        value = measurement(field)
-        if alias in project and measurement(alias) != value:
-            raise ValueError(field)
-        return value
+        return float(project.get(field, project.get(alias, default)))
 
     try:
         carbon = project_value("co2_reduction", "co2_reduction_tons_per_year", 50)
@@ -295,8 +277,6 @@ def calibration_discrepancy(project: dict):
     if any(v is not None and not isinstance(v, str) for v in (cat, reg)):
         raise HTTPException(422, "Invalid category or region")
     if "country" in project:
-        if project["country"] != reg:
-            raise HTTPException(422, "Conflicting country and region")
         try:
             EvaluationInput.validate_country(reg)
         except ValueError:
@@ -312,7 +292,7 @@ def calibration_discrepancy(project: dict):
 
     # rf_v1
     feats = m.make_features(p_in)
-    pr1 = _comparison_probability(m.rf_model, feats)
+    pr1 = _model_probability(m.rf_model, feats)
     out["models"]["rf_v1"] = {"proba": round(pr1, 6), "weight": 0.2}
 
     # stacking_v2 (uncalibrated): unwrap base estimator if model is CalibratedClassifierCV
@@ -326,7 +306,7 @@ def calibration_discrepancy(project: dict):
         if hasattr(base_est, "calibrated_classifiers_"):
             inner = base_est.calibrated_classifiers_[0]
             base_est = getattr(inner, "estimator", getattr(inner, "base_estimator", base_est))
-        pr2 = _comparison_probability(base_est, feats2)
+        pr2 = _model_probability(base_est, feats2)
     out["models"]["stacking_v2"] = {"proba": round(pr2, 6), "weight": 0.4}
 
     # calibrated_v2
@@ -340,7 +320,7 @@ def calibration_discrepancy(project: dict):
         with open(cal_path, "rb") as f:
             cal_model = pickle.load(f)
         feats2 = m.make_features_v2(p_in, cat, reg)
-        pr_cal = _comparison_probability(cal_model, feats2)
+        pr_cal = _model_probability(cal_model, feats2)
     out["models"]["calibrated_v2"] = {"proba": round(pr_cal, 6), "weight": 0.4,
                                       "near_deterministic": pr_cal in (0.0, 1.0)}
 
@@ -375,7 +355,7 @@ def calibration_discrepancy(project: dict):
     try:
         tree_features = feats.values if hasattr(feats, "values") else feats
         tree_preds = np.array([
-            _comparison_probability(t, tree_features) for t in m.rf_model.estimators_
+            _model_probability(t, tree_features) for t in m.rf_model.estimators_
         ])
         out["tree_uncertainty"] = {
             "std": round(float(np.std(tree_preds)), 4),
