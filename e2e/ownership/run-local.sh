@@ -99,6 +99,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# A missing probe cannot establish that the port is free.
+command -v lsof >/dev/null || { echo "ERROR: lsof is required to verify the backend listener" >&2; exit 2; }
 # Refuse an occupied backend before starting either kind of database.
 if port_in_use "$BACKEND_PORT"; then echo "ERROR: backend port $BACKEND_PORT is in use" >&2; exit 2; fi
 

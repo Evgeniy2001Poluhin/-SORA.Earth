@@ -26,6 +26,7 @@ From the candidate checkout (replace prerequisite paths):
 
 ```sh
 E2E_PG_MODE=native \
+E2E_CLOSED_PILOT=1 \
 E2E_VENV=/absolute/path/to/venv \
 E2E_MODELS_DIR=/absolute/path/to/materialized/models \
 E2E_BACKEND_PORT=18867 \
@@ -41,6 +42,12 @@ When adding browser checks that need more sign-ins, use a fresh synthetic
 instance if the shared login quota is already consumed by the standard suite.
 A 429 at sign-in leaves that scenario unverified.
 Port8000, invalid values and occupied backend ports are refused.
+
+Keep `E2E_CLOSED_PILOT=1` for the automated run and the owner preview.
+Omitting it selects the standard interface. For a completed rehearsal check
+`e2e/ownership/e2e-ownership-report.json` for the current commit, the run ID,
+`verification.passed=true` and `verified_build_mode=closed_pilot`. A preview
+alone produces no new verification report.
 
 The runtime path is printed. Logs, PostgreSQL version and ownership.json are
 saved there. Startup hooks and the scheduler are disabled, core runtime state
