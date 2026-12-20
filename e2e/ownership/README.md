@@ -112,6 +112,12 @@ the report even when the totals show ten passes. The browser test compares
 the downloaded bytes with the API. The summary checks the recorded steps
 without copying CSV contents.
 
+Scenario 08 downloads the comparison PDF at both 1280 and 390 px. At each
+width it checks both names, benchmark countries, recorded emissions values
+and units, project durations, the duration multiplier change and the limit
+on causal interpretation. Both steps must pass in the same attempt, in
+that order. A previous report with just one download cannot certify this check.
+
 On failure the summary uses the local test inventory for file names and
 titles. Unknown tests receive a generic label. Invalid durations fail the
 check. Keep the raw Playwright output private because it can contain request

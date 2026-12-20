@@ -50,6 +50,13 @@ function variantSteps(rows, mode) {
 }
 variantSteps(specs, 'standard');
 
+function referenceAttempt(rows) {
+  return rows.find(s => s.file === '08-reference-changes.spec.ts').tests[0].results[0];
+}
+referenceAttempt(specs).steps = [1280, 390].map(width => ({
+  title: 'reference PDF at ' + width + 'px', duration: 1,
+}));
+
 function generate(t, report, {run, exit, begin = false, flag = '0'} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sora-report-test-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
@@ -287,6 +294,29 @@ for (const [name, change] of [
     assert.equal(result.status, 1);
     assert.equal(result.verification.passed, false);
     assert.match(result.verification.issues.join(' '), /build mode|banner/);
+    assert.equal(result.verified_build_mode, null);
+  });
+}
+
+for (const [name, change] of [
+  ['mobile only', steps => steps.shift()],
+  ['desktop only', steps => steps.pop()],
+  ['duplicate desktop', steps => { steps[1] = steps[0]; }],
+  ['failed desktop', steps => { steps[0].error = {message: 'fixture'}; }],
+  ['unrecorded mobile duration', steps => { delete steps[1].duration; }],
+]) {
+  test('reference PDF rejects ' + name + ' despite matching checks elsewhere', t => {
+    const report = structuredClone(sameRevision('reference'));
+    const rows = report.suites[0].specs;
+    report.config.metadata.soraClosedPilot = '1';
+    variantSteps(rows, 'closed_pilot');
+    const steps = referenceAttempt(rows).steps;
+    isolationAttempt(rows).steps.push(...structuredClone(steps));
+    change(steps);
+    const result = generate(t, report, {flag: '1', run: 'reference', exit: '0'});
+    assert.equal(result.status, 1);
+    assert.equal(result.verification.passed, false);
+    assert.match(result.verification.issues.join(' '), /reference PDF/);
     assert.equal(result.verified_build_mode, null);
   });
 }

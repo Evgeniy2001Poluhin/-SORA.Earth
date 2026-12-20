@@ -44,6 +44,16 @@ test('country references match both saved snapshots on desktop, mobile and in th
   const link = page.getByRole('link', {name: 'Review reference changes'});
   const table = page.getByRole('table', {name: 'Reference changes'});
   const row = table.getByRole('row', {name: /CO₂ per capita · Value/});
+  const download = page.getByRole('button', {name: 'Download comparison PDF', exact: true});
+  const readBrief = async () => {
+    const downloaded = page.waitForEvent('download');
+    await download.click();
+    const stream = await (await downloaded).createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
+    return pdfText(Buffer.concat(chunks)).replace(/\s+/gu, ' ');
+  };
+
   for (const viewport of [{width: 1280, height: 900}, {width: 390, height: 844}]) {
     await page.setViewportSize(viewport);
     for (const [name, id] of [[originalName, original.id], [variantName, variant.id]] as const) {
@@ -57,25 +67,18 @@ test('country references match both saved snapshots on desktop, mobile and in th
     await expect(table.getByRole('row', {name: /Benchmark country/}).getByRole('cell')).toHaveText(['Germany', 'France']);
     await expect(row.getByRole('cell')).toHaveText([original.co2, variant.co2]);
     expect(await table.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await test.step(`reference PDF at ${viewport.width}px`, async () => {
+      expect(page.viewportSize()).toEqual(viewport);
+      const text = await readBrief();
+      expect(text).toContain(originalName);
+      expect(text).toContain(variantName);
+      expect(text).toContain('Benchmark country Germany France');
+      expect(text).toContain('Duration 24 months 49 months');
+      expect(text).toContain(durationCheck);
+      expect(text).toContain(['CO₂ per capita · Value', original.co2, variant.co2].join(' '));
+      expect(text).toContain('These differences alone do not establish why a score changed.');
+    });
   }
-
-  const download = page.getByRole('button', {name: 'Download comparison PDF', exact: true});
-  const readBrief = async () => {
-    const downloaded = page.waitForEvent('download');
-    await download.click();
-    const stream = await (await downloaded).createReadStream();
-    const chunks: Buffer[] = [];
-    for await (const chunk of stream!) chunks.push(Buffer.from(chunk));
-    return pdfText(Buffer.concat(chunks)).replace(/\s+/gu, ' ');
-  };
-  const text = await readBrief();
-  expect(text).toContain(originalName);
-  expect(text).toContain(variantName);
-  expect(text).toContain('Benchmark country Germany France');
-  expect(text).toContain('Duration 24 months 49 months');
-  expect(text).toContain(durationCheck);
-  expect(text).toContain(['CO₂ per capita · Value', original.co2, variant.co2].join(' '));
-  expect(text).toContain('These differences alone do not establish why a score changed.');
 
   // A second writer updates the stored conclusion while this tab still shows no note.
   const path = API + '/history/' + variant.id + '/comparison';

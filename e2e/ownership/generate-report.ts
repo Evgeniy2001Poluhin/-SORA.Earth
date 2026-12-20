@@ -103,6 +103,12 @@ function verify(raw: PwReport, actual: Entry[]) {
   if (!Array.isArray(raw.errors) || raw.errors.length) issues.push('Missing or nonempty runner errors list.');
   if (!actual.length) issues.push('No test results.');
   if (!csvDownloadsPassed(actual)) issues.push('Missing or invalid account isolation CSV download steps.');
+  const references = actual.filter(({spec}) => spec.file === '08-reference-changes.spec.ts'
+    && spec.title.startsWith('country references match both saved snapshots'));
+  if (!orderedStepsPassed(references, ['reference PDF at 1280px', 'reference PDF at 390px'],
+    title => title.startsWith('reference PDF at '))) {
+    issues.push('Missing or invalid reference PDF checks at 1280 and 390 px.');
+  }
   if (!expectedBuildMode || raw.config?.metadata?.soraClosedPilot !== pilotFlag) {
     issues.push('Missing or mismatched build mode.');
   } else if (!bannerChecksPassed(actual, expectedBuildMode)) {
