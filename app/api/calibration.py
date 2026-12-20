@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from app.paths import data_dir, models_dir
-from app.schemas import UncertaintyOk
+from app.schemas import PROJECT_CO2_MAX, UncertaintyOk
 
 router = APIRouter(tags=["calibration"])
 
@@ -243,8 +243,8 @@ def calibration_discrepancy(project: dict):
 
     # Preserve defaults only for omitted fields. Explicit null and bool are
     # not measurements. Reject them before any feature builder can see them.
-    def measurement(field, default):
-        raw = project.get(field, default)
+    def measurement(field):
+        raw = project[field]
         if isinstance(raw, bool):
             raise ValueError(field)
         value = float(raw)
@@ -252,18 +252,25 @@ def calibration_discrepancy(project: dict):
             raise ValueError(field)
         return value
 
+    def project_value(field, alias, default):
+        # The evaluation form uses the long names, the comparison form the
+        # short ones. Never replace a supplied measurement with a default.
+        if field not in project:
+            return measurement(alias) if alias in project else default
+        value = measurement(field)
+        if alias in project and measurement(alias) != value:
+            raise ValueError(field)
+        return value
+
     try:
-        social = measurement("social_impact", 5)
-        if "social_impact_score" in project:
-            alias = measurement("social_impact_score", 5)
-            if "social_impact" in project and social != alias:
-                raise ValueError("conflicting social impact")
-            social = alias
+        carbon = project_value("co2_reduction", "co2_reduction_tons_per_year", 50)
+        if carbon > PROJECT_CO2_MAX:
+            raise ValueError("co2_reduction")
         p_in = PI(
-            budget=measurement("budget", 10000),
-            co2_reduction=measurement("co2_reduction", 50),
-            social_impact=social,
-            duration_months=measurement("duration_months", 12),
+            budget=project_value("budget", "budget_usd", 10000),
+            co2_reduction=carbon,
+            social_impact=project_value("social_impact", "social_impact_score", 5),
+            duration_months=project_value("duration_months", "project_duration_months", 12),
         )
     except (TypeError, ValueError, OverflowError):
         raise HTTPException(422, "Invalid project measurements") from None

@@ -76,6 +76,11 @@ def discrepancy_request(tmp_path):
 @pytest.mark.parametrize("body", [
     {"budget": None}, {"budget": True}, {"budget": 10**400}, {"budget": -1},
     {"co2_reduction": "inf"}, {"co2_reduction": []}, {"social_impact": "NaN"},
+    {"co2_reduction": 10_000.01}, {"co2_reduction": "1e100"},
+    {"co2_reduction_tons_per_year": 10_000.01}, {"co2_reduction_tons_per_year": False},
+    {"co2_reduction": 1, "co2_reduction_tons_per_year": 0},
+    {"budget": 1000, "budget_usd": 2000}, {"budget_usd": None},
+    {"duration_months": 24, "project_duration_months": 23}, {"project_duration_months": 0},
     {"social_impact_score": "private-detail"}, {"social_impact": False},
     {"duration_months": 0}, {"duration_months": "private-detail"},
     {"duration_months": 601}, {"category": []}, {"region": {}},
@@ -100,3 +105,21 @@ def test_valid_alias_zero_and_omitted_social_scale(discrepancy_request, body, ex
     assert len(captured) == 1
     row = captured[0]
     assert (row.budget, row.co2_reduction, row.social_impact, row.duration_months) == (1000.5, 0, expected, 24)
+
+
+@pytest.mark.parametrize("body, expected", [
+    ({}, 50), ({"co2_reduction": 0}, 0), ({"co2_reduction": 10_000}, 10_000),
+    ({"co2_reduction_tons_per_year": 0}, 0),
+    ({"co2_reduction_tons_per_year": "10000"}, 10_000),
+    ({"co2_reduction": "1.25", "co2_reduction_tons_per_year": 1.25}, 1.25),
+])
+def test_comparison_uses_supplied_measurements_in_either_spelling(discrepancy_request, body, expected):
+    post, captured = discrepancy_request
+    response = post({"budget_usd": "12345.25", "project_duration_months": 36,
+                     "social_impact_score": 0, **body})
+    assert response.status_code == 200
+    assert len(captured) == 1
+    row = captured[0]
+    assert (row.budget, row.duration_months, row.social_impact, row.co2_reduction) == (
+        12345.25, 36, 0, expected,
+    )
