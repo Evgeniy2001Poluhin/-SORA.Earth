@@ -13,6 +13,7 @@ test('error handling: a 503 on save is reported, keeps the session and is not re
   const userA = uniqueName('spec_a');
   await createSpecialist(baseURL!, adminToken, userA);
 
+  await page.clock.install();
   await signInUI(page, userA, SPECIALIST_PASSWORD, '/history');
   const tokenA = (await sessionToken(page))!;
   await page.goto('/evaluate');
@@ -21,11 +22,12 @@ test('error handling: a 503 on save is reported, keeps the session and is not re
   const saveRequests: string[] = [];
   page.on('request', (req) => { if (isSaveRequest(req)) saveRequests.push(req.url()); });
 
+  const retryAfterSeconds = 5;
   // Route and wait registered before the click.
   await page.route(SAVE_URL, (route) => route.fulfill({
     status: 503,
     contentType: 'application/json',
-    headers: { 'Retry-After': '5' },
+    headers: { 'Retry-After': String(retryAfterSeconds) },
     body: JSON.stringify({ detail: 'The evaluation could not be saved' }),
   }));
   const failed = page.waitForResponse((r) => isSaveRequest(r.request()));
@@ -35,15 +37,17 @@ test('error handling: a 503 on save is reported, keeps the session and is not re
   await expect(page.locator('.ev-save-problem')).toHaveText('Save not confirmed. Check your history before saving again.');
   await expect(page.locator('.ev-save-ok')).toHaveCount(0);
 
+  // Keep the 503 route active past Retry-After. A delayed automatic POST must
+  // be counted before the user can click again, even on a fast machine.
+  await page.clock.runFor((retryAfterSeconds + 1) * 1000);
+
   // The session is kept.
   expect(await sessionToken(page)).toBe(tokenA);
   await expect(page.locator('.shell-user')).toHaveText(`${userA} · specialist`);
   await expect(page.locator('.session-notice')).toHaveCount(0);
 
-  // Not retried.
-  await page.waitForTimeout(3000);
-  expect(saveRequests).toHaveLength(1);
   expect(await getHistoryIds(baseURL!, tokenA)).toEqual([]);
+  expect(saveRequests).toHaveLength(1);
 
   // With the service answering again, the same form saves for real.
   await page.unroute(SAVE_URL);
