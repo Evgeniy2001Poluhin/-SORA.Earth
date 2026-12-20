@@ -2,6 +2,7 @@ import {
   calculationModelText, compareModelPrediction, probabilitySource, type ProbabilitySource,
   CALCULATION_MODEL_NOTE,
 } from "./calculationModel";
+import { PROJECT_NUMBERS, projectNumberError, validProjectNumbers, type ProjectNumber } from "@/lib/projectNumbers";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { reportApi } from "../../api/endpoints/report";
 import Combobox from "../../components/Combobox";
@@ -260,8 +261,20 @@ export function EvaluatePage() {
     setActivePreset("");
   };
   const applyPreset = (id:string) => { const p=PRESETS.find(x=>x.id===id); if(!p) return; setForm(p.body); setActivePreset(id); setInputSource(null); };
+  const readyToCalculate = Boolean(form.country) && validProjectNumbers(form);
+  const numberField = (field: ProjectNumber, id: string, label: string) => {
+    const value = form[field];
+    const error = projectNumberError(field, value);
+    return <Field label={label} id={id}>
+      <input id={id} type="number" required {...PROJECT_NUMBERS[field]}
+        value={Number.isFinite(value) ? value : ""}
+        onChange={event => setField(field, event.currentTarget.valueAsNumber)}
+        aria-invalid={!!error} aria-describedby={error ? id + "-error" : undefined} />
+      {error && <small id={id + "-error"} className="ev-save-problem">{error}</small>}
+    </Field>;
+  };
   const submit = async (mode: "calculate" | "save") => {
-    if (inFlight.current) return;
+    if (inFlight.current || !readyToCalculate) return;
     inFlight.current = true;
     setBusy(mode);
     setSubmitProblem(null);
@@ -465,25 +478,17 @@ export function EvaluatePage() {
                 placeholder="Select country"
               />
             </Field>
-            <Field label="Budget (USD)" id="ev-budget">
-              <input id="ev-budget" type="number" value={form.budget_usd} onChange={e=>setField("budget_usd", Number(e.target.value))}/>
-            </Field>
-            <Field label="CO₂ Reduction (t/yr)" id="ev-co2">
-              <input id="ev-co2" type="number" value={form.co2_reduction_tons_per_year} onChange={e=>setField("co2_reduction_tons_per_year", Number(e.target.value))}/>
-            </Field>
-            <Field label="Social Impact (1–10)" id="ev-social">
-              <input id="ev-social" type="number" min={1} max={10} value={form.social_impact_score} onChange={e=>setField("social_impact_score", Number(e.target.value))}/>
-            </Field>
-            <Field label="Duration (months)" id="ev-duration">
-              <input id="ev-duration" type="number" value={form.project_duration_months} onChange={e=>setField("project_duration_months", Number(e.target.value))}/>
-            </Field>
+            {numberField("budget_usd", "ev-budget", "Budget (USD)")}
+            {numberField("co2_reduction_tons_per_year", "ev-co2", "CO₂ Reduction (t/yr)")}
+            {numberField("social_impact_score", "ev-social", "Social Impact (1–10)")}
+            {numberField("project_duration_months", "ev-duration", "Duration (months)")}
             {!form.country && <p className="ev-save-note">Select a country to calculate.</p>}
             <div className="ev-actions">
-              <button className="ev-btn" onClick={() => void submit("calculate")} disabled={busy !== null || !form.country}>
+              <button className="ev-btn" onClick={() => void submit("calculate")} disabled={busy !== null || !readyToCalculate}>
                 {busy === "calculate" ? "Calculating…" : "Calculate"}
               </button>
               {canSave === "allowed" && (
-                <button className="ev-btn ev-btn-save" onClick={(event) => { if (event.detail <= 1) void submit("save"); }} disabled={busy !== null || !form.country}>
+                <button className="ev-btn ev-btn-save" onClick={(event) => { if (event.detail <= 1) void submit("save"); }} disabled={busy !== null || !readyToCalculate}>
                   {busy === "save" ? "Saving…" : "Calculate and save"}
                 </button>
               )}

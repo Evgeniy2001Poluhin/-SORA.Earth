@@ -947,6 +947,89 @@ describe("a save that is not confirmed is not shown as one", () => {
 });
 
 
+describe("numeric project drafts", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ["Budget (USD)", "budget_usd", "1200.5"],
+    ["CO₂ Reduction (t/yr)", "co2_reduction_tons_per_year", "0"],
+    ["Social Impact (1–10)", "social_impact_score", "8.5"],
+    ["Duration (months)", "project_duration_months", "12"],
+  ])("keeps a cleared %s empty until explicitly filled", async (label, key, replacement) => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201));
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText(label);
+    const calculate = screen.getByRole("button", { name: "Calculate" });
+    await user.clear(input);
+    await user.click(calculate);
+    await user.click(saveButton());
+    expect(callsOf(stub).filter(c => c.method === "POST")).toHaveLength(0);
+    expect(input).toHaveValue(null);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(/Enter a value/);
+    expect(calculate).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
+
+    await user.type(input, replacement);
+    expect(input).toHaveValue(Number(replacement));
+    expect(input).not.toHaveAttribute("aria-invalid", "true");
+    await user.click(calculate);
+    await screen.findByText("Medium risk");
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    const requests = callsOf(stub).filter(c => c.url === CALC_URL || c.url === SAVE_URL);
+    expect(requests.map(c => c.url)).toEqual([CALC_URL, SAVE_URL]);
+    for (const request of requests) expect(request.body).toMatchObject({ [key]: Number(replacement) });
+  });
+
+  it.each([
+    ["Budget (USD)", "999.99", "1000"],
+    ["CO₂ Reduction (t/yr)", "10000.1", "10000"],
+    ["Social Impact (1–10)", "0", "1"],
+    ["Duration (months)", "1.5", "120"],
+  ])("blocks invalid %s before either action and accepts the boundary", async (label, bad, good) => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201));
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText(label);
+    const calculate = screen.getByRole("button", { name: "Calculate" });
+    await user.clear(input);
+    await user.type(input, bad);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(/Enter/);
+    expect(calculate).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
+    await user.clear(input);
+    await user.type(input, good);
+    expect(input).toBeValid();
+    expect(calculate).toBeEnabled();
+    expect(saveButton()).toBeEnabled();
+    expect(callsOf(stub).filter(c => c.method === "POST")).toHaveLength(0);
+  });
+
+  it("distinguishes an empty field from the saved zero until restored or replaced by a preset", async () => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201));
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText("CO₂ Reduction (t/yr)");
+    await user.clear(input);
+    await user.type(input, "0");
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await user.clear(input);
+    expect(screen.getByRole("status", { name: "Draft changes" })).toHaveTextContent("CO₂ reduction");
+    expect(saveButton()).toBeDisabled();
+    await user.type(input, "0");
+    expect(screen.queryByRole("status", { name: "Draft changes" })).toBeNull();
+    await user.clear(input);
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    expect(input).toHaveValue(620);
+    expect(saveButton()).toBeEnabled();
+    expect(saves(stub)).toHaveLength(1);
+  });
+});
+
 describe("draft and displayed input differences", () => {
   beforeEach(() => vi.restoreAllMocks());
 
