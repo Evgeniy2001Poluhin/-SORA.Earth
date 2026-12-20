@@ -29,6 +29,14 @@ for (const spec of specs) {
   }
 }
 
+function isolationAttempt(rows) {
+  return rows.find(s => s.file === '03-isolation.spec.ts' && s.title.startsWith('isolation:')).tests[0].results[0];
+}
+isolationAttempt(specs).steps = [
+  {title: 'owner downloads exactly the saved CSV from the history page', duration: 10},
+  {title: 'after switching accounts the browser downloads only the CSV header', duration: 11},
+];
+
 function generate(t, report, {run, exit, begin = false} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sora-report-test-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
@@ -123,6 +131,26 @@ function sameRevision(run) {
     config: {metadata: {...inventory.config.metadata, soraRun: run}},
     errors: [], suites: [{specs}],
   };
+}
+
+for (const [label, change] of [
+  ['both steps missing', r => { delete r.steps; }],
+  ['owner download missing', r => r.steps.shift()],
+  ['second download missing', r => r.steps.pop()],
+  ['duplicate instead of account switch', r => { r.steps[1] = r.steps[0]; }],
+  ['reversed accounts', r => r.steps.reverse()],
+  ['failed second download', r => { r.steps[1].error = {message: 'private CSV cell'}; }],
+  ['unfinished step', r => { r.steps[0].duration = -1; }],
+]) {
+  test('CSV evidence rejects ' + label + ' despite passing totals', t => {
+    const report = structuredClone(sameRevision('csv-check'));
+    change(isolationAttempt(report.suites[0].specs));
+    const result = generate(t, report, {run: 'csv-check', exit: '0'});
+    assert.equal(result.status, 1);
+    assert.equal(result.verification.passed, false);
+    assert.match(result.verification.issues.join(' '), /CSV/);
+    assert.ok(!JSON.stringify(result).includes('private CSV cell'));
+  });
 }
 
 test('begin invalidates previous success before local setup can fail', t => {

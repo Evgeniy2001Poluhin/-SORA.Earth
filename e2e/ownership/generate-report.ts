@@ -6,7 +6,9 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+interface PwStep { title: string; duration: number; error?: unknown }
 interface PwResult {
+  steps?: PwStep[];
   status: string;
   duration: number;
   retry: number;
@@ -56,10 +58,30 @@ function key({spec, test}: Entry): string {
   return JSON.stringify([spec.id, test.projectName, spec.file, spec.title]);
 }
 
+// Only the isolation scenario runs both downloads. Never count a similarly
+// named step in another test, or piece together two different attempts.
+const csvSteps = [
+  'owner downloads exactly the saved CSV from the history page',
+  'after switching accounts the browser downloads only the CSV header',
+];
+
+function csvDownloadsPassed(actual: Entry[]): boolean {
+  const cases = actual.filter(({spec}) =>
+    spec.file === '03-isolation.spec.ts' && spec.title.startsWith('isolation:'));
+  if (cases.length !== 1 || cases[0].test.results.length !== 1) return false;
+  const steps = cases[0].test.results[0].steps;
+  if (!Array.isArray(steps)) return false;
+  const downloads = steps.filter(step => csvSteps.includes(step?.title));
+  return downloads.length === csvSteps.length && downloads.every((step, index) =>
+    step.title === csvSteps[index] && step.error === undefined &&
+    Number.isFinite(step.duration) && step.duration >= 0);
+}
+
 function verify(raw: PwReport, actual: Entry[]): string[] {
   const issues: string[] = [];
   if (!Array.isArray(raw.errors) || raw.errors.length) issues.push('Missing or nonempty runner errors list.');
   if (!actual.length) issues.push('No test results.');
+  if (!csvDownloadsPassed(actual)) issues.push('Missing or invalid account isolation CSV download steps.');
   if (raw.stats?.expected !== actual.length || raw.stats.skipped !== 0 ||
       raw.stats.unexpected !== 0 || raw.stats.flaky !== 0) {
     issues.push('Runner counts do not confirm a complete clean run.');

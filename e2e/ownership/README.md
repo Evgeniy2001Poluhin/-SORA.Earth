@@ -93,6 +93,11 @@ run. Keep the summary produced by the runner. Manually generating a summary
 without its run ID and exit result will reject a runner-bound JSON.
 
 Each scenario must pass on attempt zero with no additional attempts or errors.
+Scenario 03 must record both CSV download steps once, in order, within the
+same isolation attempt. A missing, failed or unfinished step invalidates
+the report even when the totals show ten passes. The browser test compares
+the downloaded bytes with the API. The summary checks the recorded steps
+without copying CSV contents.
 Missing, duplicate, skipped or retried scenarios and inconsistent counts
 fail the command. Missing or broken input replaces an older success with a
 failed summary. Read `verification.passed` and `verification.issues` alongside
