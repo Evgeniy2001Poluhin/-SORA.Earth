@@ -31,7 +31,7 @@ import { useServiceSnapshot } from "./useServiceHealth";
 import { HealthPill } from "./HealthPill";
 import { fmtNum, fmtMoney, clamp, isEsgScore, recordedScore } from "@/lib/format";
 import "./evaluate.css";
-import type { HistoryItem, ProvenanceValue } from "@/api/endpoints/history";
+import type { CalculationProvenance, HistoryItem, ProvenanceValue } from "@/api/endpoints/history";
 
 const PRESETS: { id:string; label:string; body:EvaluateRequest & { category: string } }[] = [
   { id:"solar",  label:"Solar Energy",     body:{ project_name:"Solar Farm", category:"Solar Energy",           country:"Sweden",  budget_usd:150000, co2_reduction_tons_per_year:340, social_impact_score:9, project_duration_months:18 } },
@@ -323,6 +323,12 @@ export function EvaluatePage() {
     if (!w) return;
     w.opener = null;
     const provenance = result.calculation_provenance;
+    const macroRows = provenance && isMacroV1(provenance)
+      ? ["Submitted macro inputs", "Applied macro values"].map((label, index) => {
+        const entries = printedMacroEntries(provenance, index === 1).map(escapeHtml).join("<br>");
+        return `<tr><td class="k">${label}</td><td>${entries}</td></tr>`;
+      }).join("")
+      : "";
     const rows = recommendations.map(r=>`<li>${escapeHtml(r)}</li>`).join("");
     const estimate = formula ? "formula estimate" : identity ? "model estimate" : "estimate, source unverified";
     const printedProbability = probability === undefined ? probabilityUnavailable
@@ -353,6 +359,7 @@ export function EvaluatePage() {
         <tr><td class="k">CO₂ Reduction</td><td>${escapeHtml(inputs.co2_reduction_tons_per_year)} t/yr</td></tr>
         <tr><td class="k">Social Impact</td><td>${escapeHtml(inputs.social_impact_score)} / 10</td></tr>
         <tr><td class="k">Duration</td><td>${escapeHtml(inputs.project_duration_months)} months</td></tr>
+        ${macroRows}
         <tr><td class="k">Environment</td><td>${escapeHtml(recordedScore(result.environment_score))}</td></tr>
         <tr><td class="k">Social</td><td>${escapeHtml(recordedScore(result.social_score))}</td></tr>
         <tr><td class="k">Economic</td><td>${escapeHtml(recordedScore(result.economic_score))}</td></tr>
@@ -746,6 +753,37 @@ function provenanceValue(value: unknown) {
   return String(value);
 }
 
+const MACRO_INPUTS = new Set([
+  "co2_per_capita", "renewable_share", "gdp_per_capita", "forest_area", "industrial_share",
+  "energy_intensity", "political_stability", "rule_of_law",
+]);
+
+function isMacroV1(snapshot?: CalculationProvenance | null) {
+  return snapshot?.schema_version === 1 && snapshot.methodology?.id === "sora-esg-macro-v1"
+    && snapshot.methodology.calculation_kind === "macro_formula";
+}
+
+function submittedValue(item: ProvenanceValue, snapshot: CalculationProvenance) {
+  // A nonempty string and a number can produce different effective values in macro v1.
+  return isMacroV1(snapshot) && MACRO_INPUTS.has(item.name.trim())
+    && typeof item.value === "string" && item.value.trim()
+    ? JSON.stringify(item.value) : provenanceValue(item.value);
+}
+
+function printedMacroEntries(snapshot: CalculationProvenance, applied: boolean) {
+  const items = recordedItems(applied ? snapshot.calculation_values : snapshot.inputs)
+    .filter(item => MACRO_INPUTS.has(item.name.trim()));
+  const repeated = repeatedNames(items);
+  const lines = items.map(item => {
+    const value = applied ? provenanceValue(item.value) : submittedValue(item, snapshot);
+    const unit = typeof item.unit === "string" && item.unit ? " " + item.unit : "";
+    const source = applied ? "; " + recordedText(item.source) : "";
+    return item.name.trim() + ": " + value + unit + source;
+  });
+  if (repeated.size) lines.unshift("Repeated entries for " + [...repeated].sort().join(", ") + ". Check all entries.");
+  return lines.length ? lines : ["Not recorded"];
+}
+
 function CalculationProvenancePanel({ provenance, source = probabilitySource(provenance), stored = true }: {
   provenance: HistoryItem["calculation_provenance"];
   source?: ProbabilitySource;
@@ -787,7 +825,7 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
       {inputs.length === 0 && <p>Not recorded</p>}
       <ul>
         {inputs.map((item, index) => <li key={`${item.name}:${index}`}>
-          <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
+          <strong>{item.name}</strong>: {submittedValue(item, provenance)}{item.unit ? ` ${item.unit}` : ""}
         </li>)}
       </ul>
       <h5>Values used in the calculation</h5>
@@ -811,7 +849,7 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
             } else if (submitted.value === null || submitted.value === "") {
               defaultReason = "input empty";
             } else {
-              defaultReason = `submitted: ${provenanceValue(submitted.value)}${submitted.unit ? ` ${submitted.unit}` : ""}`;
+              defaultReason = `submitted: ${submittedValue(submitted, provenance)}${submitted.unit ? ` ${submitted.unit}` : ""}`;
             }
           }
           return <li key={`${item.name}:${index}`}>

@@ -567,6 +567,51 @@ async function printedReportWith(
 describe("the formula-based probability", () => {
   beforeEach(() => vi.restoreAllMocks());
 
+  it("distinguishes typed macro inputs from applied values on the card and in print", async () => {
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, {
+      ...SCORED, model_identity: "formula:macro", calculation_provenance: {
+        schema_version: 1,
+        methodology: { id: "sora-esg-macro-v1", calculation_kind: "macro_formula", weights: {} },
+        inputs: [
+          { name: "co2_per_capita", value: "0", unit: "tCO2e/person/year" },
+          { name: "renewable_share", value: 0, unit: "%" },
+          { name: "category", value: "Solar Energy" },
+        ],
+        calculation_values: [
+          { name: "co2_per_capita", value: 0, unit: "tCO2e/person/year", source: "request" },
+          { name: "renewable_share", value: 35, unit: "%", source: "SORA.Earth methodology default" },
+          { name: "energy_intensity", value: 3, unit: "index", source: "<b>source</b>" },
+        ],
+        model: { status: "not_applicable" },
+      },
+    });
+    const panel = screen.getByRole("region", { name: "Calculation provenance" });
+    const printed = new DOMParser().parseFromString(html, "text/html");
+    expect(panel).toHaveTextContent("category: Solar Energy");
+    for (const text of ['co2_per_capita: "0" tCO2e/person/year', "renewable_share: 0 %",
+      "co2_per_capita: 0 tCO2e/person/year; request", "renewable_share: 35 %; SORA.Earth methodology default"]) {
+      expect(panel).toHaveTextContent(text);
+      expect(printed.body.textContent).toContain(text);
+    }
+    expect(printed.body.textContent).toContain("<b>source</b>");
+    expect(printed.querySelector("b")).toBeNull();
+  });
+
+  it("does not infer applied macro values from repeated or absent records in print", async () => {
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, {
+      ...SCORED, calculation_provenance: {
+        schema_version: 1,
+        methodology: { id: "sora-esg-macro-v1", calculation_kind: "macro_formula", weights: {} },
+        inputs: [{ name: "forest_area", value: "0" }, { name: " forest_area ", value: 20 }],
+        calculation_values: null,
+      },
+    });
+    const printed = new DOMParser().parseFromString(html, "text/html");
+    expect(printed.body.textContent).toContain("Repeated entries for forest_area");
+    expect(printed.body.textContent).toContain("Applied macro valuesNot recorded");
+    expect(printed.body.textContent).not.toContain("SORA.Earth methodology default");
+  });
+
   it("uses formula attribution on the assessment and in its printed report", async () => {
     const html = await printedReportWith(
       () => jsonResponse(HEALTHY), undefined, { ...SCORED, model_identity: "formula:macro" },

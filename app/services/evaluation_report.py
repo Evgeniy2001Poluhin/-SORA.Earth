@@ -7,11 +7,11 @@ from fpdf import FPDF
 from matplotlib import get_data_path
 
 from app.services.evaluation_comparison import _input_text, comparison_evidence, repeated_names, score_text
-from app.services.evaluation_provenance import is_project_v1
+from app.services.evaluation_provenance import display_input_value, is_project_v1
 
 
-def _recorded_value(item):
-    value = item.get("value")
+def _recorded_value(item, *, submitted_to=None):
+    value = display_input_value(submitted_to, item) if submitted_to is not None else item.get("value")
     if value is None or value == "":
         return "Not recorded"
     unit = item.get("unit")
@@ -200,7 +200,7 @@ def render_saved_evaluation(row):
             pdf.multi_cell(0, 6, "Not recorded")
         for item in inputs:
             pdf.set_x(pdf.l_margin)
-            pdf.multi_cell(0, 6, f"{item.get('name')}: {_recorded_value(item)}")
+            pdf.multi_cell(0, 6, f"{item.get('name')}: {_recorded_value(item, submitted_to=provenance)}")
         # Keep the short benchmark list with its heading and each series with its retrieval date.
         with pdf.unbreakable() as block:
             block.set_font("DejaVu", "B", 11)
@@ -240,7 +240,7 @@ def render_saved_evaluation(row):
                     elif submitted["value"] is None or submitted["value"] == "":
                         reason = "input empty"
                     else:
-                        reason = f"submitted: {_recorded_value(submitted)}"
+                        reason = f"submitted: {_recorded_value(submitted, submitted_to=provenance)}"
                     parts.append(f"Default applied ({reason})")
                 block.set_x(block.l_margin)
                 line = "; ".join(parts)

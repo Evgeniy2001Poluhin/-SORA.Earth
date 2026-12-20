@@ -264,6 +264,24 @@ def _macro_record(submitted, applied, source):
     return row
 
 
+@pytest.mark.parametrize("version, submitted, expected", [
+    (1, "0", '"0"'), (1, 0, "0"), (2, "0", "0"),
+])
+def test_macro_input_type_in_individual_pdf(version, submitted, expected):
+    row = _macro_record(submitted, 0 if submitted else 7.5,
+                        "request" if submitted else "SORA.Earth methodology default")
+    snapshot = row.calculation_provenance
+    snapshot["schema_version"] = version
+    snapshot["inputs"].append(dict(name="category", value="Solar Energy"))
+    pages = PdfReader(BytesIO(render_saved_evaluation(row))).pages
+    text = " ".join(" ".join(page.extract_text() for page in pages).split())
+    inputs, used = text.split("Values used in the calculation")
+    assert f"co2_per_capita: {expected} tCO2e/person/year" in inputs
+    assert "category: Solar Energy" in inputs
+    assert "co2_per_capita: " + ("0" if submitted else "7.5") + " tCO2e/person/year" in used
+    assert snapshot["inputs"][0]["value"] == submitted
+
+
 def test_macro_zero_comparison_preserves_input_type_and_explains_the_applied_pair():
     a = _macro_record(0, 7.5, "SORA.Earth methodology default")
     b = _macro_record("0", 0, "request")

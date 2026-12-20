@@ -305,6 +305,28 @@ describe("saved comparison", () => {
     expect(summary).not.toHaveTextContent("points)");
   });
 
+  it("keeps typed macro inputs and the applied pair visible together", async () => {
+    const point = "CO₂ per capita used 7.5 tCO2e/person/year (default) then 0 tCO2e/person/year (submitted).";
+    const method = { ...METHOD, id: "sora-esg-macro-v1", calculation_kind: "macro_formula" };
+    const macro = (value: string | number) => ({
+      ...PROVENANCE, methodology: method, model: { status: "not_applicable" },
+      inputs: [{ name: "co2_per_capita", value, unit: "tCO2e/person/year" }],
+      calculation_values: [{ name: "co2_per_capita", value: value ? 0 : 7.5, unit: "tCO2e/person/year",
+        source: value ? "request" : "SORA.Earth methodology default" }],
+    });
+    serve({
+      original: { ...ORIGINAL, calculation_provenance: macro(0) },
+      variant: { ...VARIANT, calculation_provenance: { ...macro("0"), variant_of: { evaluation_id: ORIGINAL.id } } },
+      evidence: { ...EVIDENCE, review_points: [point], changes: [
+        { label: "CO₂ per capita", original: "0 tCO2e/person/year", variant: '"0" tCO2e/person/year' },
+      ] },
+    });
+    openComparison();
+    const summary = await screen.findByRole("region", { name: "Decision summary" });
+    expect(summary).toHaveTextContent('0 tCO2e/person/year → "0" tCO2e/person/year');
+    expect(summary).toHaveTextContent(point);
+  });
+
   it("keeps a legacy missing value distinct from a recorded zero", async () => {
     serve({
       original: { ...ORIGINAL, calculation_provenance: null, total_score: null, co2_reduction: null },
