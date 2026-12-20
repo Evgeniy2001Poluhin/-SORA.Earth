@@ -468,3 +468,42 @@ def test_density_is_ignored_beside_a_used_indicator_and_null_preserves_project_m
     response = client.post("/api/v1/evaluate", json={**PROJECT, "population_density": None})
     assert response.status_code == 200
     assert response.json()["calculation_provenance"]["methodology"]["id"] == "sora-esg-project-v1"
+
+
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize("payload", [
+    {"project": PROJECT}, {"projects": [PROJECT]}, {}, {"project_name": "PRIVATE-VALUE"},
+    {k: v for k, v in PROJECT.items() if k != "duration_months"},
+    {**PROJECT, "budget_usd": 12345.25}, {**PROJECT, "co2_reduction_tons_per_year": 0},
+    {**PROJECT, "social_impact_score": 1}, {**PROJECT, "project_duration_months": 49},
+    {**PROJECT, "country": "France"}, {**PROJECT, "project_name": "PRIVATE-VALUE"},
+    {**PROJECT, "social_impact": True}, {**PROJECT, "co2_reduction": False},
+    {**PROJECT, "duration_months": True}, {**PROJECT, "budget": "PRIVATE-VALUE"},
+    {**PROJECT, "region": "PRIVATE-VALUE"}, {**PROJECT, "budget": 10**400},
+    {**PROJECT, "country": "France", "renewable_share": 25},
+])
+def test_bad_project_never_becomes_a_default_assessment(client, make_account, monkeypatch, save, payload):
+    owner = make_account(prefix="input-contract")
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+    with database.SessionLocal() as session:
+        def counts():
+            return tuple(session.query(table).count() for table in (Evaluation, PredictionLog))
+
+        before = counts()
+        result = client.post("/api/v1/evaluate", params={"save": save}, json=payload,
+                             headers=bearer(owner.username))
+        assert result.status_code == 422
+        assert result.headers["cache-control"] == "private, no-store"
+        assert "PRIVATE-VALUE" not in result.text
+        assert counts() == before
+
+
+def test_equal_project_aliases_preserve_requested_zero_and_cents(client, make_account, monkeypatch):
+    owner = make_account(prefix="alias-match")
+    payload = {**PROJECT, "budget": 12345.25, "budget_usd": "12345.25", "country": PROJECT["region"],
+               "co2_reduction": "0", "co2_reduction_tons_per_year": 0, "project_name": PROJECT["name"]}
+    saved = _detail(client, owner, _save(client, owner, monkeypatch, payload))
+    inputs = {item["name"]: item["value"] for item in saved["calculation_provenance"]["inputs"]}
+    assert inputs["co2_reduction"] == 0
+    assert inputs["budget"] == 12345.25
+    assert saved["name"] == payload["name"]

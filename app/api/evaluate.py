@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi import Response
 from fastapi.responses import StreamingResponse, JSONResponse
-from pydantic import WrapValidator
+from pydantic import ValidationError, WrapValidator
 from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -161,10 +161,35 @@ def _macro_esg_from_payload(payload: dict, calculation_context_out=None):
 NO_STORE = {"Cache-Control": "private, no-store"}
 
 
+def _assessment_body(value, handler, *, preview_pdf=False):
+    """Check all submitted spellings before Project can discard extras or supply defaults."""
+    from app.services.evaluation_provenance import MACRO_INPUT_UNITS
+    from app.validators import normalize_flat_project
+
+    try:
+        fields = normalize_flat_project(value)
+        macro = any(fields.get(key) is not None for key in MACRO_INPUT_UNITS)
+        if preview_pdf and (macro or fields.get("population_density") is not None):
+            raise HTTPException(422, "A project PDF cannot represent a macro assessment", headers=NO_STORE)
+        required = {"budget", "co2_reduction", "social_impact", "duration_months"}
+        if not macro and not required.issubset(fields):
+            raise HTTPException(422, "Include budget, CO2 reduction, social impact and duration", headers=NO_STORE)
+        return handler(fields)
+    except ValidationError as error:
+        # Never echo the original input, including a rejected project or country name.
+        errors = error.errors(include_input=False, include_context=False, include_url=False)
+        if any(e["loc"] and e["loc"][0] in ("country", "region") for e in errors):
+            from app.countries import COUNTRIES
+            raise HTTPException(422, {"supported_countries": sorted(COUNTRIES)}, headers=NO_STORE) from None
+        raise HTTPException(422, "Invalid project fields", headers=NO_STORE) from None
+    except (ValueError, OverflowError):
+        raise HTTPException(422, "Expected a single project with consistent fields", headers=NO_STORE) from None
+
+
 @router.post("/evaluate", summary="Evaluate a project; with ?save=true, save it as yours")
 async def evaluate_project(
     request: Request,
-    project: Project,
+    project: Annotated[Project, WrapValidator(_assessment_body)],
     save: bool = Query(False, description="Save the evaluation under the signed-in account. "
                                           "Specialist and admin only; 401 without a Bearer, "
                                           "403 for analyst and viewer."),
@@ -172,6 +197,9 @@ async def evaluate_project(
     variant_of: Optional[int] = Query(None, gt=0, description="Save a new variant of an evaluation owned by this account; requires save=true."),
 ):
     """Compute an evaluation, and save it only when asked to by its owner.
+
+    Submit a flat project with its budget, CO2 reduction, social impact and duration.
+    Macro assessments use the supplied indicators instead of those four project metrics.
 
     Two operations on one route, chosen by `save`:
 
@@ -896,22 +924,10 @@ def countries_list():
 
 
 def _report_project(value, handler):
-    from app.services.evaluation_provenance import MACRO_INPUT_UNITS
-    from app.validators import normalize_flat_project
-
-    # Accept the public single-project envelope, never a partial mix of both shapes.
+    # Only the preview API supports the legacy single-project envelope.
     if isinstance(value, dict) and set(value) == {"project"}:
         value = value["project"]
-    try:
-        fields = normalize_flat_project(value)
-        required = {"budget", "co2_reduction", "social_impact", "duration_months"}
-        if not required.issubset(fields):
-            raise ValueError("Missing project metrics")
-        if any(fields.get(key) is not None for key in (*MACRO_INPUT_UNITS, "population_density")):
-            raise ValueError("Macro assessment is not a project preview")
-        return handler(fields)
-    except (ValueError, OverflowError):
-        raise HTTPException(422, "Expected one complete project without macro indicators", headers=NO_STORE) from None
+    return _assessment_body(value, handler, preview_pdf=True)
 
 
 @router.post("/report/pdf", response_class=Response, responses={
