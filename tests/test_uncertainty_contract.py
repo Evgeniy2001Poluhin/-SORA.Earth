@@ -135,6 +135,17 @@ def test_uncertainty_preserves_explicit_zeros_fractions_and_equal_aliases(monkey
     assert seen == [(1000.25, 0, 0, 1)] * 3
 
 
+@pytest.mark.parametrize("route", ["predict/uncertainty", "calibration/discrepancy"])
+def test_incomplete_champion_cannot_borrow_the_global_scaler(route, monkeypatch):
+    from dataclasses import replace
+    from app import main
+
+    monkeypatch.setattr(main, "champion", replace(main.champion, scaler=None))
+    response = client.post(f"/api/v1/{route}", json=PROJECT)
+    assert response.status_code == 503
+    assert set(response.json()) == {"detail"}
+
+
 @pytest.fixture
 def forest_votes(monkeypatch):
     from types import SimpleNamespace
@@ -150,7 +161,7 @@ def forest_votes(monkeypatch):
     def request(probability, votes):
         model = estimator(probability)
         model.estimators_ = [estimator(value) for value in votes]
-        monkeypatch.setattr(main, "champion", SimpleNamespace(model=model, scaler=None))
+        monkeypatch.setattr(main, "champion", SimpleNamespace(model=model, scaler=main.champion.scaler))
         monkeypatch.setattr(main, "model_identity", lambda *_: "stub")
         return client.post("/api/v1/predict/uncertainty", json=PROJECT)
     return request

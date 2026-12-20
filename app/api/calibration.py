@@ -166,6 +166,14 @@ def reliability_diagram():
                              "X-Metrics": json.dumps(metrics), "X-Samples": str(len(labels))})
 
 
+def _serving_forest(current):
+    # A None feature_scaler makes make_features use the mutable global.
+    # Neither a missing model nor a missing transform is a usable snapshot.
+    if getattr(current, "model", None) is None or getattr(current, "scaler", None) is None:
+        raise HTTPException(503, "Forest unavailable")
+    return current.model, current.scaler
+
+
 @router.post("/predict/uncertainty", response_model=UncertaintyOk)
 def predict_with_uncertainty(project: FlatProject):
     """RF tree-variance uncertainty for one prediction.
@@ -187,12 +195,12 @@ def predict_with_uncertainty(project: FlatProject):
         raise HTTPException(422, "Invalid project for tree vote") from None
 
     current = m.champion
-    model = getattr(current, "model", None)
+    model, scaler = _serving_forest(current)
     trees = getattr(model, "estimators_", None)
     if trees is None or len(trees) == 0:
         raise HTTPException(503, "Tree votes unavailable")
 
-    feats = m.make_features(legacy, feature_scaler=current.scaler)
+    feats = m.make_features(legacy, feature_scaler=scaler)
     base_proba = _model_probability(model, feats)
     values = feats.values if hasattr(feats, "values") else feats
     tree_preds = np.array([_model_probability(tree, values) for tree in trees])
@@ -290,9 +298,10 @@ def calibration_discrepancy(project: FlatProject):
     out = {"models": {}, "consensus": {}, "divergence": {}, "tree_uncertainty": {},
            "copied_from": copied_from}
 
-    # rf_v1
-    feats = m.make_features(p_in)
-    pr1 = _model_probability(m.rf_model, feats)
+    # Use one snapshot even if a reload lands while the ensembles run.
+    forest, scaler = _serving_forest(m.champion)
+    feats = m.make_features(p_in, feature_scaler=scaler)
+    pr1 = _model_probability(forest, feats)
     out["models"]["rf_v1"] = {"proba": round(pr1, 6), "weight": 0.2}
 
     # stacking_v2 (uncalibrated): unwrap base estimator if model is CalibratedClassifierCV
@@ -355,13 +364,13 @@ def calibration_discrepancy(project: FlatProject):
     try:
         tree_features = feats.values if hasattr(feats, "values") else feats
         tree_preds = np.array([
-            _model_probability(t, tree_features) for t in m.rf_model.estimators_
+            _model_probability(t, tree_features) for t in forest.estimators_
         ])
         out["tree_uncertainty"] = {
             "std": round(float(np.std(tree_preds)), 4),
             "ci_90": [round(float(np.percentile(tree_preds, 5)), 4),
                       round(float(np.percentile(tree_preds, 95)), 4)],
-            "n_trees": int(len(m.rf_model.estimators_)),
+            "n_trees": len(tree_preds),
         }
     except Exception:
         pass

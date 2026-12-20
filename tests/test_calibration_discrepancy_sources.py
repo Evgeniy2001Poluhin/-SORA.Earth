@@ -13,6 +13,8 @@ from app.api import calibration
 
 @contextmanager
 def _model_runtime(runtime, tmp_path):
+    if not hasattr(runtime, "champion"):
+        runtime.champion = SimpleNamespace(model=runtime.rf_model, scaler=object())
     # Restore app.main before the suite clears the real FastAPI overrides.
     with pytest.MonkeyPatch.context() as patch:
         patch.setitem(sys.modules, "app.main", runtime)
@@ -40,7 +42,7 @@ def test_estimate_origins(tmp_path, base, calibrated, expected, copies):
     runtime = SimpleNamespace(
         rf_model=model(.6),
         ensemble_model_v2=None if base is None else model(base),
-        make_features=lambda _p: [1],
+        make_features=lambda _p, *, feature_scaler: [1],
         make_features_v2=lambda *_args: [2],
     )
     api = FastAPI()
@@ -69,7 +71,7 @@ def discrepancy_request(tmp_path):
     runtime = SimpleNamespace(
         rf_model=SimpleNamespace(predict_proba=lambda _x: [[.4, .6]]),
         ensemble_model_v2=None,
-        make_features=lambda row: captured.append(row) or [1],
+        make_features=lambda row, *, feature_scaler: captured.append(row) or [1],
     )
     api = FastAPI()
     api.include_router(calibration.router)
@@ -141,7 +143,7 @@ def test_comparison_forwards_location_to_both_ensemble_rows(tmp_path, location, 
     calls = []
     model = SimpleNamespace(predict_proba=lambda _x: [[.4, .6]])
     runtime = SimpleNamespace(
-        rf_model=model, ensemble_model_v2=model, make_features=lambda _p: [1],
+        rf_model=model, ensemble_model_v2=model, make_features=lambda _p, *, feature_scaler: [1],
         make_features_v2=lambda _p, category, region: calls.append((category, region)) or [2],
     )
     api = FastAPI()
@@ -165,7 +167,7 @@ def test_invalid_probability_never_contributes_to_a_verdict(tmp_path, source, in
 
     runtime = SimpleNamespace(
         rf_model=model("rf_v1"), ensemble_model_v2=model("stacking_v2"),
-        make_features=lambda _p: [1], make_features_v2=lambda *_args: [2],
+        make_features=lambda _p, *, feature_scaler: [1], make_features_v2=lambda *_args: [2],
     )
     api = FastAPI()
     api.include_router(calibration.router)
@@ -184,7 +186,7 @@ def test_bad_tree_votes_do_not_corrupt_a_valid_comparison(tmp_path, votes, valid
     model = SimpleNamespace(predict_proba=lambda _x: [[0, 1]], estimators_=trees)
     runtime = SimpleNamespace(
         rf_model=model, ensemble_model_v2=model,
-        make_features=lambda _p: [1], make_features_v2=lambda *_args: [2],
+        make_features=lambda _p, *, feature_scaler: [1], make_features_v2=lambda *_args: [2],
     )
     api = FastAPI()
     api.include_router(calibration.router)
@@ -200,3 +202,50 @@ def test_bad_tree_votes_do_not_corrupt_a_valid_comparison(tmp_path, votes, valid
         assert summary["ci_90"] == pytest.approx([.05, .95])
     else:
         assert summary == {}
+
+
+@pytest.mark.parametrize("when", ["features", "prediction"])
+def test_comparison_keeps_one_forest_and_scaler_during_reload(tmp_path, when):
+    # A reload can happen before predict_proba or between that call and the tree summary.
+    seen = []
+    original_scaler = object()
+    replacement = SimpleNamespace(
+        model=SimpleNamespace(predict_proba=lambda _: [[.1, .9]], estimators_=[]),
+        scaler=object(),
+    )
+
+    def reload_runtime():
+        runtime.rf_model, runtime.scaler = replacement.model, replacement.scaler
+        runtime.champion = replacement
+
+    def features(_row, *, feature_scaler=None):
+        seen.append(feature_scaler)
+        if when == "features":
+            reload_runtime()
+        return [1]
+
+    def predict(_row):
+        if when == "prediction":
+            reload_runtime()
+        return [[.7, .3]]
+
+    forest = SimpleNamespace(
+        predict_proba=predict,
+        estimators_=[SimpleNamespace(predict_proba=lambda _: [[.7, .3]])],
+    )
+    runtime = SimpleNamespace(
+        champion=SimpleNamespace(model=forest, scaler=original_scaler),
+        rf_model=forest, scaler=original_scaler, ensemble_model_v2=None, make_features=features,
+    )
+    api = FastAPI()
+    api.include_router(calibration.router)
+    with _model_runtime(runtime, tmp_path), TestClient(api) as client:
+        response = client.post("/calibration/discrepancy", json={"budget": 12000})
+    assert runtime.champion is replacement
+    assert response.status_code == 200
+    data = response.json()
+    assert data["models"]["rf_v1"]["proba"] == .3
+    assert data["tree_uncertainty"]["ci_90"] == [.3, .3]
+    assert data["tree_uncertainty"]["n_trees"] == 1
+    assert seen == [original_scaler]
+    assert data["recommendation"] == "comparison_unavailable"
