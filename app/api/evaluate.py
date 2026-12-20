@@ -1,7 +1,7 @@
 import hashlib
 import logging
 from bisect import bisect_right
-from typing import Optional
+from typing import Annotated, Optional
 from typing import List
 
 import uuid
@@ -9,7 +9,8 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi import Response
-from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
+from fastapi.responses import StreamingResponse, JSONResponse
+from pydantic import WrapValidator
 from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -45,9 +46,6 @@ from app.map_position import marker_offset
 
 import csv, io, time, math
 from datetime import date, datetime, time as datetime_time, timezone
-
-from fpdf import FPDF
-import tempfile
 
 
 router = APIRouter()
@@ -897,113 +895,63 @@ def countries_list():
     return {k: v["region"] for k, v in COUNTRIES.items()}
 
 
-@router.post("/report/pdf")
-def generate_pdf_report(project: Project):
-    from app.main import (
-        calculate_esg, make_features, ensemble_model, best_threshold,
-        _sanitize_pdf, COUNTRIES,
-    )
-    from app.validators import ProjectInput as ValidatorProject
+def _report_project(value, handler):
+    from app.services.evaluation_provenance import MACRO_INPUT_UNITS
+    from app.validators import normalize_flat_project
 
-    cdata = COUNTRIES.get(project.region or "Germany", {"region": "Europe"})
-    pdf_region = cdata.get("region", "Europe")
-    esg = calculate_esg(project, pdf_region)
-    legacy = ValidatorProject(
-        budget=project.budget,
-        co2_reduction=project.co2_reduction,
-        social_impact=project.social_impact,
-        duration_months=project.duration_months,
-    )
-    feats_9 = make_features(legacy)
-    from app.main import rf_model, xgb_model, nn_model, make_features_xgb
+    # Accept the public single-project envelope, never a partial mix of both shapes.
+    if isinstance(value, dict) and set(value) == {"project"}:
+        value = value["project"]
+    try:
+        fields = normalize_flat_project(value)
+        required = {"budget", "co2_reduction", "social_impact", "duration_months"}
+        if not required.issubset(fields):
+            raise ValueError("Missing project metrics")
+        if any(fields.get(key) is not None for key in (*MACRO_INPUT_UNITS, "population_density")):
+            raise ValueError("Macro assessment is not a project preview")
+        return handler(fields)
+    except (ValueError, OverflowError):
+        raise HTTPException(422, "Expected one complete project without macro indicators", headers=NO_STORE) from None
 
-    feats_7 = make_features_xgb(legacy)
+
+@router.post("/report/pdf", response_class=Response, responses={
+    200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
+})
+def generate_pdf_report(project: Annotated[Project, WrapValidator(_report_project)]):
+    """Preview a new assessment. For a saved decision use /history/{id}/report.pdf."""
+    import app.main as m
     from app.api.predict import _base_probabilities, _blend
+    from app.services.pdf_report import render_project_preview, UnsupportedPreviewText
 
-    # Only the models that are loaded (#320): this probability is printed in the
-    # PDF the interface downloads, and a third of it used to be a random network.
-    prob = _blend(_base_probabilities(rf_model, xgb_model, nn_model, feats_9, feats_7))
-    prediction = int(prob >= best_threshold)
-    risk = "Low" if esg["total_score"] >= 70 else "Medium" if esg["total_score"] >= 40 else "High"
+    current, network = m.champion, m.nn_model
+    if current is None or current.model is None or current.scaler is None:
+        raise HTTPException(503, "Project model is unavailable", headers=NO_STORE)
 
-    pdf = FPDF()
-    _orig_normalize = pdf.normalize_text
+    country = m.COUNTRIES.get(project.region or "Germany", {})
+    region = country.get("region", "Europe")
+    context, identity = [], []
+    esg = m.calculate_esg(project, region, model_snapshot=current, provenance_out=identity,
+                          calculation_context_out=context)
+    if not 0 <= esg["success_probability"] <= 100:
+        raise HTTPException(503, "Invalid project estimate", headers=NO_STORE)
 
-    def _safe_normalize(txt):
-        return _orig_normalize(_sanitize_pdf(txt))
+    # Keep the optional stacking comparison separate from the card's estimate and risk.
+    average = None
+    if network is not None:
+        features = m.make_features(project, feature_scaler=current.scaler)
+        probabilities = _base_probabilities(current.model, m.xgb_model, network, features,
+                                            m.make_features_xgb(project))
+        if not all(0 <= value <= 1 for value in probabilities.values()):
+            raise HTTPException(503, "Invalid model comparison", headers=NO_STORE)
+        average = _blend(probabilities) * 100
 
-    pdf.normalize_text = _safe_normalize
-    pdf.add_page()
-    pdf.set_font("Helvetica", "B", 22)
-    pdf.cell(0, 15, "SORA.Earth - Project ESG Report", ln=True, align="C")
-    pdf.set_font("Helvetica", "", 10)
-    pdf.cell(0, 8, f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}", ln=True, align="C")
-    pdf.ln(10)
-
-    pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 10, "Project Overview", ln=True)
-    pdf.set_font("Helvetica", "", 11)
-    info = [
-        ("Name", project.name), ("Budget", f"${project.budget:,.0f}"),
-        ("CO2 Reduction", f"{project.co2_reduction} tons/year"),
-        ("Social Impact", f"{project.social_impact}/10"),
-        ("Duration", f"{project.duration_months} months"), ("Country", project.region),
-    ]
-    for k, v in info:
-        pdf.cell(60, 8, k + ":", 0)
-        pdf.cell(0, 8, str(v), ln=True)
-    pdf.ln(6)
-
-    pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 10, "ESG Assessment", ln=True)
-    pdf.set_font("Helvetica", "", 11)
-    scores = [
-        ("Total ESG Score", f"{esg['total_score']}/100"),
-        ("Environment", f"{esg['environment_score']}/100"),
-        ("Social", f"{esg['social_score']}/100"),
-        ("Economic", f"{esg['economic_score']}/100"),
-        ("Risk Level", risk),
-        ("ML Success Probability", f"{prob * 100:.2f}%"),
-        ("Prediction", "Success" if prediction else "Fail"),
-    ]
-    for k, v in scores:
-        pdf.cell(60, 8, k + ":", 0)
-        pdf.cell(0, 8, str(v), ln=True)
-    pdf.ln(6)
-
-    # Data provenance (built from SOURCES, not hard-coded)
-    co2_src = SOURCES["co2_per_capita"]
-    gdp_src = SOURCES["gdp_per_capita"]
-    hdi_src = SOURCES["hdi"]
-    ren_src = SOURCES["renewable_share"]
-    provenance = (
-        f"Country data: CO2 per capita - {co2_src['source']}, {co2_src['year']}; "
-        f"GDP per capita - {gdp_src['source']}, {gdp_src['year']}; "
-        f"HDI - {hdi_src['source']}, {hdi_src['year']}; "
-        f"renewable share of electricity - {ren_src['source']}, year varies by country ({ren_src['years']})."
-    )
-    pdf.set_font("Helvetica", "I", 9)
-    pdf.multi_cell(0, 6, provenance)
-    pdf.ln(4)
-
-    if esg.get("recommendations"):
-        pdf.set_font("Helvetica", "B", 14)
-        pdf.cell(0, 10, "Recommendations", ln=True)
-        pdf.set_font("Helvetica", "", 11)
-        for i, r in enumerate(esg["recommendations"], 1):
-            pdf.set_x(10)
-            pdf.multi_cell(0, 7, _sanitize_pdf(f"{i}. {r}"))
-    pdf.ln(6)
-
-    pdf.set_font("Helvetica", "I", 9)
-    pdf.cell(0, 8, "This report was generated by SORA.Earth AI Platform v2.0", ln=True, align="C")
-
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
-    pdf.output(tmp.name)
-    return FileResponse(
-        tmp.name, media_type="application/pdf",
-        filename=f"SORA_Earth_{project.name.replace(' ', '_')}_Report.pdf",
-    )
+    try:
+        document = render_project_preview(project, esg, context[0], identity[0], average)
+    except UnsupportedPreviewText:
+        raise HTTPException(422, "Project text cannot be displayed in the report", headers=NO_STORE) from None
+    return Response(document, media_type="application/pdf", headers={
+        **NO_STORE, "Content-Disposition": 'attachment; filename="SORA_Earth_Project_Report.pdf"',
+    })
 
 
 @router.post("/evaluate/ranking")

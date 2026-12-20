@@ -1,8 +1,10 @@
 # tests/test_api_public_v1.py
 
 from typing import Dict, Any
+from io import BytesIO
 
 import pytest
+from pypdf import PdfReader
 from tests._auth_tokens import access_token_for
 
 
@@ -150,13 +152,91 @@ def test_export_csv_endpoints(client):
 
 
 def test_report_pdf_generation(client):
-    resp = client.post("/api/v1/report/pdf", json={"project": PROJECT})
-    # если у тебя там синхронная генерация, скорее всего 200;
-    # если асинхронная/квота — может быть 202/429, это можно ужесточить позже
-    assert resp.status_code in (200, 202)
-    if resp.status_code == 200:
-        ct = resp.headers.get("content-type", "")
-        assert "application/pdf" in ct or "application/octet-stream" in ct
+    pilot = {
+        "name": "Пилот Север", "budget": 12345.25, "co2_reduction": 0,
+        "social_impact": 7, "duration_months": 24, "region": "France",
+    }
+    card = client.post("/api/v1/evaluate", json=pilot).json()
+    assert card["saved"] is False
+    for payload in (pilot, {"project": pilot}):
+        resp = client.post("/api/v1/report/pdf", json=payload)
+        assert resp.status_code == 200
+        assert "application/pdf" in resp.headers.get("content-type", "")
+        assert "attachment" in resp.headers.get("content-disposition", "")
+        assert resp.headers.get("cache-control") == "private, no-store"
+        text = " ".join(page.extract_text() or "" for page in PdfReader(BytesIO(resp.content)).pages)
+        assert "Пилот Север" in text
+        assert "12345.25" in text.replace(",", "")
+        assert "0 tons/year" in text
+        assert "France" in text
+        assert "unvalidated" in text.lower()
+        assert "Category unspecified" in text
+        assert card["risk_level"] in text
+        assert f"{card['total_score']}/100" in text
+        assert f"{card['success_probability']:.2f}%" in text
+        assert card["model_identity"] in text
+
+    invalid_payloads = (
+        {"project": pilot, "budget": "PRIVATE-VALUE"},
+        {"project": [pilot]},
+        {**pilot, "social_impact": "PRIVATE-VALUE", "social_impact_score": 7},
+    )
+    for payload in invalid_payloads:
+        resp = client.post("/api/v1/report/pdf", json=payload)
+        assert resp.status_code == 422
+        assert "PRIVATE-VALUE" not in resp.text
+
+
+@pytest.mark.parametrize("changes", [
+    {"project": PROJECT, "country": "France"},
+    {"project": []}, {"project": {}}, {"projects": [PROJECT]},
+    {**PROJECT, "budget_usd": 12345}, {**PROJECT, "budget": True},
+    {**PROJECT, "gdp_per_capita": 20000}, {**PROJECT, "population_density": 1},
+    {**PROJECT, "project_name": "PRIVATE-VALUE"}, {**PROJECT, "name": "PRIVATE-VALUE漢"},
+])
+def test_report_pdf_refuses_ambiguous_or_unprintable_project(client, changes):
+    response = client.post("/api/v1/report/pdf", json=changes)
+    assert response.status_code == 422
+    assert "PRIVATE-VALUE" not in response.text
+
+
+def test_report_pdf_keeps_card_risk_and_never_spools_a_private_file(client, monkeypatch, tmp_path):
+    import tempfile
+    import app.main as main
+
+    original = main.calculate_esg
+
+    def known_result(*args, **kwargs):
+        # The old PDF changed this valid Medium rating to Low at 70 points.
+        result = original(*args, **kwargs)
+        result.update(total_score=72.5, risk_level="Medium", success_probability=63.25)
+        return result
+
+    monkeypatch.setattr(main, "calculate_esg", known_result)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    payload = {
+        "project_name": "Nord <A> & B", "country": "Germany", "budget_usd": 30123.75,
+        "co2_reduction_tons_per_year": 0.25, "social_impact_score": 8.5,
+        "project_duration_months": 49,
+    }
+    response = client.post("/api/v1/report/pdf", json=payload)
+    assert response.status_code == 200
+    assert not list(tmp_path.glob("*.pdf"))
+    assert "Nord" not in response.headers["content-disposition"]
+    pdf = PdfReader(BytesIO(response.content))
+    text = " ".join(" ".join(page.extract_text() for page in pdf.pages).split())
+    for item in ("Nord <A> & B", "30,123.75", "0.25 tons/year", "8.5/10", "49 months",
+                 "72.5", "Medium", "63.25%", "0.9", "sora-esg-project-v1"):
+        assert item in text
+    assert "Prediction: Success" not in text and "Prediction: Fail" not in text
+
+
+def test_report_pdf_requires_a_complete_model_snapshot(client, monkeypatch):
+    import app.main as main
+    monkeypatch.setattr(main, "champion", None)
+    response = client.post("/api/v1/report/pdf", json=PROJECT)
+    assert response.status_code == 503
+    assert response.headers["cache-control"] == "private, no-store"
 
 
 def test_health_ready_ping(client):
