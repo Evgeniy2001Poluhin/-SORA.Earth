@@ -346,6 +346,7 @@ export function EvaluatePage() {
       <table>
         <tr><td class="k">Country</td><td>${escapeHtml(inputs.country)}</td></tr>
         <tr><td class="k">Benchmark country</td><td>${escapeHtml(recordedText(provenance?.location?.benchmark_country))}</td></tr>
+        <tr><td class="k">ESG weights</td><td>${escapeHtml(recordedWeights(provenance?.methodology?.weights))}</td></tr>
         <tr><td class="k">Methodology</td><td>${escapeHtml(recordedText(provenance?.methodology?.id))}</td></tr>
         ${inputs.category ? `<tr><td class="k">Category</td><td>${escapeHtml(inputs.category)}</td></tr>` : ""}
         <tr><td class="k">Budget (USD)</td><td>${escapeHtml(inputs.budget_usd.toLocaleString())}</td></tr>
@@ -727,6 +728,18 @@ function recordedText(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : "Not recorded";
 }
 
+function recordedWeights(weights: Record<string, number> | null | undefined) {
+  if (weights == null) return "Not recorded";
+  if (typeof weights !== "object" || Array.isArray(weights)) return "Invalid weights";
+  if (Object.keys(weights).length === 0) return "Not recorded";
+  const display = (value: unknown) => {
+    if (value == null) return "Not recorded";
+    return Number.isFinite(value) ? String(value) : "Invalid weight";
+  };
+  return ["Environment", "Social", "Economic"]
+    .map(label => label + " " + display(weights[label.toLowerCase()])).join(" · ");
+}
+
 function provenanceValue(value: unknown) {
   if (value === null || value === undefined || value === "") return "Not recorded";
   if (typeof value === "object") return JSON.stringify(value);
@@ -759,6 +772,7 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
       <h4>Calculation provenance</h4>
       <dl>
         <div><dt>Methodology</dt><dd>{recordedText(provenance.methodology?.id)}</dd></div>
+        <div><dt>ESG weights</dt><dd>{recordedWeights(provenance.methodology?.weights)}</dd></div>
         <div><dt>Snapshot schema</dt><dd>{provenanceValue(provenance.schema_version)}</dd></div>
         <div><dt>Country</dt><dd>{provenanceValue(provenance.location?.country)}</dd></div>
         <div><dt>Benchmark country</dt><dd>{recordedText(provenance.location?.benchmark_country)}</dd></div>

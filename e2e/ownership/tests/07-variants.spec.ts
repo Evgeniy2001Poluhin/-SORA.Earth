@@ -67,6 +67,10 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
  // The download must come from the visible card's button. A direct API GET
  // would pass even if the click handler were missing or selected the original.
  const card=page.getByRole('region',{name:'Saved evaluation'});
+ const {environment,social,economic}=stored.body.calculation_provenance.methodology.weights;
+ expect([environment,social,economic].every(Number.isFinite)).toBe(true);
+ const weights=`Environment ${environment} · Social ${social} · Economic ${economic}`;
+ await expect(card.getByRole('region',{name:'Calculation provenance'}).getByText(weights,{exact:true})).toBeVisible();
  const reports:string[]=[];const calculations:string[]=[];
  page.on('request',req=>{
   const url=new URL(req.url());
@@ -85,6 +89,7 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
  expect(text).toContain('Project: Вариант — larger budget');
  expect(text).toContain(`Variant of evaluation: ${source}`);
  expect(text).toContain(`Methodology: ${stored.body.calculation_provenance.methodology.id}`);
+ expect(text.replace(/\s+/gu,' ')).toContain('ESG weights: '+weights);
  expect(text).toContain('unvalidated estimate');
  const score=text.match(/Total ESG score: ([0-9]+(?:\.[0-9]+)?)\b/);
  expect(score).not.toBeNull();expect(Number(score![1])).toBe(stored.body.total_score);

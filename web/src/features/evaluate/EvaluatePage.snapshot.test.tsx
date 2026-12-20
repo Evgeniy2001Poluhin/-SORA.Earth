@@ -200,6 +200,23 @@ describe("the record as stored", () => {
     expect(within(card()).getByRole("button", { name: "Inputs incomplete: cannot reuse" })).toBeDisabled();
   });
 
+  it.each([
+    [{ economic: 0.25, social: 0.75, environment: 0 }, "Environment 0 · Social 0.75 · Economic 0.25"],
+    [{ environment: 0.125, economic: null }, "Environment 0.125 · Social Not recorded · Economic Not recorded"],
+    [{ environment: true, social: "private-marker", economic: [] }, "Environment Invalid weight · Social Invalid weight · Economic Invalid weight"],
+    [null, "Not recorded"],
+    ["private-marker", "Invalid weights"],
+  ] as const)("shows only the recorded ESG weights (%#)", async (weights, expected) => {
+    const snapshot = { ...PROVENANCE, methodology: { ...PROVENANCE.methodology, weights } };
+    const fetches = routeFetch([["GET", "/api/v1/history/7",
+      () => jsonResponse({ ...ROW, calculation_provenance: snapshot })]], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const panel = await within(card()).findByRole("region", { name: "Calculation provenance" });
+    expect(within(panel).getByText("ESG weights").nextElementSibling?.textContent).toBe(expected);
+    expect(panel).not.toHaveTextContent("private-marker");
+    expect(callsOf(fetches).filter(req => req.method === "POST")).toHaveLength(0);
+  });
+
   it("shows the stored calculation provenance without recomputing it", async () => {
     routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: PROVENANCE })]], () => jsonResponse({}));
     renderAt("/evaluate?snapshot=7");

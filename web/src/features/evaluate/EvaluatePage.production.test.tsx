@@ -269,7 +269,10 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
       region: "Europe",
       calculation_provenance: {
         schema_version: 1,
-        methodology: { id: "ESG<v1>", calculation_kind: "project", weights: {} },
+        methodology: {
+          id: "ESG<v1>", calculation_kind: "project",
+          weights: { environment: 0, social: 0.625, economic: 0.375 },
+        },
         location: { country: "France", benchmark_country: "A & B" },
         inputs: [], calculation_values: [], model: { status: "unknown" },
       },
@@ -308,6 +311,9 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     expect(writtenHtml).toContain("&lt;em&gt;Research&lt;/em&gt;");
     expect(writtenHtml).not.toContain("<em>Research</em>");
     expect(writtenHtml).not.toContain("Wind Energy");
+    const weights = "Environment 0 · Social 0.625 · Economic 0.375";
+    expect(screen.getByText(weights)).toBeVisible();
+    expect(writtenHtml).toContain('<td class="k">ESG weights</td><td>' + weights + '</td>');
     expect(writtenHtml).toContain('<td class="k">Methodology</td><td>ESG&lt;v1&gt;</td>');
     expect(writtenHtml).toContain('<td class="k">Benchmark country</td><td>A &amp; B</td>');
 
