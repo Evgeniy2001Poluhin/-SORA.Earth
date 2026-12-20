@@ -118,8 +118,9 @@ function verify(raw: PwReport, actual: Entry[]) {
   if (raw.config?.metadata?.soraRun !== run) {
     issues.push('Results belong to a different Playwright run.');
   }
-  if ((run !== undefined || exit !== undefined) && (!run || exit !== '0')) {
-    issues.push('Missing or unsuccessful Playwright runner exit.');
+  const requireRunner = expectedBuildMode === 'closed_pilot' || run !== undefined || exit !== undefined;
+  if (requireRunner && (!run?.trim() || exit !== '0')) {
+    issues.push('Missing Playwright run ID or unsuccessful runner exit.');
   }
   const listed = inventory();
   const recorded = raw.config?.metadata?.soraCommit;

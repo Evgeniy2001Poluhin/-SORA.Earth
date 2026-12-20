@@ -91,6 +91,8 @@ the script and CI bind the JSON to a single run ID and require Playwright to
 exit successfully. An older JSON from the same commit cannot certify a new
 run. Keep the summary produced by the runner. Manually generating a summary
 without its run ID and exit result will reject a runner-bound JSON.
+Closed-pilot verification always requires a nonblank run ID and runner exit
+code 0. Only standard-mode diagnostics can use an unbound manual run.
 
 CI builds the standard SPA with `E2E_CLOSED_PILOT=0`. For the closed pilot,
 run `E2E_CLOSED_PILOT=1 bash e2e/ownership/run-local.sh` from the repo root.

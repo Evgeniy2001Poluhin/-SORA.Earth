@@ -246,6 +246,24 @@ for (const [flag, mode] of [['0', 'standard'], ['1', 'closed_pilot']]) {
   });
 }
 
+for (const [name, run, exit] of [
+  ['no runner identity or exit', undefined, undefined],
+  ['blank identity', '   ', '0'],
+  ['missing exit', 'pilot-run', undefined],
+  ['failed runner', 'pilot-run', '2'],
+]) {
+  test('closed pilot cannot certify ' + name, t => {
+    const report = structuredClone(sameRevision(run));
+    report.config.metadata.soraClosedPilot = '1';
+    variantSteps(report.suites[0].specs, 'closed_pilot');
+    const result = generate(t, report, {flag: '1', run, exit});
+    assert.equal(result.status, 1);
+    assert.equal(result.verification.passed, false);
+    assert.match(result.verification.issues.join(' '), /Playwright run/);
+    assert.equal(result.verified_build_mode, null);
+  });
+}
+
 for (const [name, change] of [
   ['missing flag', meta => { delete meta.soraClosedPilot; }],
   ['opposite flag', meta => { meta.soraClosedPilot = '0'; }],
