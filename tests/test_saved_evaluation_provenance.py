@@ -401,3 +401,44 @@ def test_blocking_between_authentication_and_save_refuses_without_writing(client
     with database.SessionLocal() as session:
         assert session.query(Evaluation).filter_by(owner_user_id=owner.id).count() == 0
         assert session.query(PredictionLog).filter_by(owner_user_id=owner.id).count() == 0
+
+
+@pytest.mark.parametrize("density", [0, 237])
+@pytest.mark.parametrize("save", [False, True])
+def test_density_alone_cannot_select_an_all_default_macro_assessment(client, make_account, monkeypatch, density, save):
+    import app.api.evaluate as api
+    import app.main as main
+
+    owner = make_account(prefix="density-only")
+    headers = bearer(owner.username)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A density-only request must stop before calculation, enrichment or persistence")
+
+    monkeypatch.setattr(api, "_macro_esg_from_payload", unexpected)
+    monkeypatch.setattr(main, "calculate_esg", unexpected)
+    monkeypatch.setattr(api.external_data, "get_country_context", unexpected)
+    monkeypatch.setattr(api, "save_evaluation", unexpected)
+    response = client.post("/api/v1/evaluate", params={"save": save}, headers=headers,
+                           json={**PROJECT, "population_density": density})
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "private, no-store"
+    detail = response.json()["detail"]
+    assert detail["reason_code"] == "unsupported_macro_trigger"
+    assert "population_density" not in detail["supported_indicators"]
+    assert "co2_per_capita" in detail["supported_indicators"]
+
+
+def test_density_is_ignored_beside_a_used_indicator_and_null_preserves_project_mode(client, monkeypatch):
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+    for value in (0, 3.2):
+        data = {**PROJECT, "co2_per_capita": value}
+        direct = client.post("/api/v1/evaluate", json=data)
+        mixed = client.post("/api/v1/evaluate", json={**data, "population_density": 237})
+        assert direct.status_code == mixed.status_code == 200
+        assert direct.json()["model_identity"] == mixed.json()["model_identity"] == "formula:macro"
+        assert direct.json()["calculation_provenance"] == mixed.json()["calculation_provenance"]
+        assert direct.json()["total_score"] == mixed.json()["total_score"]
+    response = client.post("/api/v1/evaluate", json={**PROJECT, "population_density": None})
+    assert response.status_code == 200
+    assert response.json()["calculation_provenance"]["methodology"]["id"] == "sora-esg-project-v1"

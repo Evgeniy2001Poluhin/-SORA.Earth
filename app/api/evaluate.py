@@ -236,13 +236,24 @@ async def evaluate_project(
     region_name = cdata.get("region", "Europe")
 
     macro_keys = {
-        "co2_per_capita", "renewable_share", "gdp_per_capita", "population_density",
+        "co2_per_capita", "renewable_share", "gdp_per_capita",
         "forest_area", "industrial_share", "energy_intensity",
         "political_stability", "rule_of_law"
     }
 
+    use_macro = any(payload.get(key) is not None for key in macro_keys)
+    # Older clients include population density alongside actual indicators.
+    # Density alone used to select a macro estimate made entirely of defaults.
+    if not use_macro and payload.get("population_density") is not None:
+        raise HTTPException(status_code=422, detail={
+            "reason_code": "unsupported_macro_trigger",
+            "message": "Population density does not enter the macro formula. Include a supported "
+                       "indicator or remove population_density for a project assessment.",
+            "supported_indicators": sorted(macro_keys),
+        }, headers=NO_STORE)
+
     calculation_context = []
-    if any(k in payload and payload.get(k) is not None for k in macro_keys):
+    if use_macro:
         result = _macro_esg_from_payload(payload, calculation_context_out=calculation_context)
         # No model computed this probability: it is a formula over the payload.
         model_version = "formula:macro"
