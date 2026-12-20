@@ -4,8 +4,8 @@ import { isMock } from "../mock";
 const delay=<T,>(v:T,ms=300)=>new Promise<T>(r=>setTimeout(()=>r(v),ms));
 const DISC:DiscrepancyResponse={
   models:{rf_v1:{proba:0.712,weight:0.34},stacking_v2:{proba:0.723,weight:0.33},calibrated_v2:{proba:0.720,weight:0.33,near_deterministic:false}},
-  consensus:{weighted_proba:0.718,method:"weighted_average"},
-  divergence:{max_spread:0.011,std:0.006,max_pair:["rf_v1","stacking_v2"]},
+  consensus:{weighted_proba:0.7183,method:"weighted_avg"},
+  divergence:{max_spread:0.011,std:0.0046,max_pair:["stacking_v2","rf_v1"]},
   tree_uncertainty:{std:0.031,ci_90:[0.672,0.774],n_trees:100},
   recommendation:"consensus"};
 const UNC:UncertaintyResponse={

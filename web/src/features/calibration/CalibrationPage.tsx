@@ -48,11 +48,22 @@ function usableComparison(r: DiscrepancyResponse) {
     || Array.isArray(copies) || Object.keys(copies).length !== 0)) return false;
   const rows = [r.models?.rf_v1, r.models?.stacking_v2, r.models?.calibrated_v2];
   if (!rows.every(row => fraction(row?.proba) && fraction(row?.weight))) return false;
+  if (!["weighted_avg", "weighted_average"].includes(r.consensus.method)) return false;
+  const totalWeight = rows.reduce((sum, row) => sum + row.weight, 0);
+  if (Math.abs(totalWeight - 1) > 1e-9) return false;
+
+  // Match the server: a weighted estimate and an unweighted population spread.
   const values = rows.map(row => row.proba);
-  // Like the server, classify the spread before rounding it for display.
-  const spread = Math.max(...values) - Math.min(...values);
+  const weighted = rows.reduce((sum, row) => sum + row.weight * row.proba, 0) / totalWeight;
+  const mean = values.reduce((sum, p) => sum + p, 0) / values.length;
+  const std = Math.sqrt(values.reduce((sum, p) => sum + (p - mean) ** 2, 0) / values.length);
+  const spread = Math.round((Math.max(...values) - Math.min(...values)) * 1e6) / 1e6;
   const level = spread > 0.15 ? "high_disagreement" : spread > 0.07 ? "moderate_disagreement" : "consensus";
-  return level === r.recommendation && Math.abs(spread - r.divergence.max_spread) <= 0.00005 + 1e-9;
+
+  // Model rows have six decimals, but summary fields are rounded to four.
+  const matches = (computed: number, reported: number) => Math.abs(computed - reported) <= 0.00005 + 1e-9;
+  return level === r.recommendation && matches(weighted, r.consensus.weighted_proba)
+    && matches(std, r.divergence.std) && matches(spread, r.divergence.max_spread);
 }
 
 function treeSummary(tree: DiscrepancyResponse["tree_uncertainty"]) {

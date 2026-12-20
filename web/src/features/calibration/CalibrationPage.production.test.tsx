@@ -29,8 +29,8 @@ const DISCREPANCY = {
     stacking_v2: { proba: 0.723, weight: 0.33 },
     calibrated_v2: { proba: 0.72, weight: 0.33, near_deterministic: false },
   },
-  consensus: { weighted_proba: 0.718, method: "weighted_avg" },
-  divergence: { max_spread: 0.011, std: 0.006, max_pair: ["rf_v1", "stacking_v2"] },
+  consensus: { weighted_proba: 0.7183, method: "weighted_avg" },
+  divergence: { max_spread: 0.011, std: 0.0046, max_pair: ["stacking_v2", "rf_v1"] },
   tree_uncertainty: { std: 0.031, ci_90: [0.672, 0.774], n_trees: 100 },
   recommendation: "consensus",
 };
@@ -128,6 +128,44 @@ describe("CalibrationPage on the production path", () => {
     await waitFor(() => expect(queryClient.isMutating()).toBe(0));
     expect(screen.queryByText("71.8%")).toBeNull();
     expect(callsOf(stub)).toHaveLength(1);
+  });
+
+  it.each([
+    { reason: "weighted probability", patch: { consensus: { ...DISCREPANCY.consensus, weighted_proba: 0.99 } } },
+    { reason: "aggregation method", patch: { consensus: { ...DISCREPANCY.consensus, method: "unknown" } } },
+    { reason: "weights", patch: { models: {
+      ...DISCREPANCY.models, rf_v1: { ...DISCREPANCY.models.rf_v1, weight: 0.35 },
+    } } },
+    { reason: "standard deviation", patch: { divergence: { ...DISCREPANCY.divergence, std: 0.006 } } },
+  ])("rejects inconsistent $reason even with verified origins", async ({ patch }) => {
+    stubJson({ ...DISCREPANCY, ...patch, copied_from: {} });
+    const { container } = renderWithQuery(<CalibrationPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Comparison unavailable");
+    expect(container.querySelector(".rec-banner")).toBeNull();
+    expect(screen.queryByText("Weighted proba")).toBeNull();
+  });
+
+  // Independent expected values using the server's four-decimal summaries.
+  // Scores just across a boundary have identical rounded spreads.
+  it.each([
+    [0.67,     0.628, 0.0330, 0.07, "consensus", "LOW SPREAD"],
+    [0.670001, 0.628, 0.0330, 0.07, "moderate_disagreement", "MODERATE DISAGREEMENT"],
+    [0.75,     0.660, 0.0707, 0.15, "moderate_disagreement", "MODERATE DISAGREEMENT"],
+    [0.750001, 0.660, 0.0707, 0.15, "high_disagreement", "HIGH DISAGREEMENT"],
+  ])("checks the spread at calibrated_v2 = %s", async (proba, weighted, std, spread, recommendation, label) => {
+    stubJson({
+      models: {
+        rf_v1: { proba: 0.6, weight: 0.2 }, stacking_v2: { proba: 0.6, weight: 0.4 },
+        calibrated_v2: { proba, weight: 0.4 },
+      },
+      consensus: { weighted_proba: weighted, method: "weighted_avg" },
+      divergence: { max_spread: spread, std, max_pair: ["calibrated_v2", "rf_v1"] },
+      copied_from: {}, recommendation,
+    });
+    renderWithQuery(<CalibrationPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    expect(await screen.findByText(String(label))).toBeInTheDocument();
   });
 
   it("never promises independent validation from a small spread", async () => {
