@@ -316,3 +316,72 @@ def test_the_clamps_leave_a_valid_sample_alone():
     assert fields["co2_reduction_tons_per_year"] == 120
     assert fields["social_impact_score"] == 8
     assert fields["project_duration_months"] == 24
+
+
+@pytest.mark.parametrize("co2,social", [(0, 0), (0.25, 0.125)])
+def test_simulation_uses_the_same_country_and_subunit_inputs_for_both_spellings(
+    client, monkeypatch, co2, social
+):
+    samples = []
+
+    def score(req, region, jitter):
+        fields = evaluate_module._clamped_sample(req, jitter)
+        samples.append((fields["project_name"], fields["region"], fields["budget_usd"],
+                        fields["co2_reduction_tons_per_year"], fields["social_impact_score"],
+                        fields["project_duration_months"]))
+        return 73
+
+    monkeypatch.setattr(evaluate_module, "_simulate_once", score)
+    cases = (
+        dict(project_name="Nord", country="France", budget_usd=12345.25,
+             co2_reduction_tons_per_year=co2, social_impact_score=social, project_duration_months=36),
+        dict(name="Nord", region="France", budget=12345.25,
+             co2_reduction=co2, social_impact=social, duration_months=36),
+    )
+    for payload in (*cases, {**cases[0], **cases[1]}):
+        samples.clear()
+        r = client.post("/api/v1/evaluate/monte-carlo", json={**payload, "n": 50})
+        assert r.status_code == 200 and r.json()["n"] == len(samples) == 50
+        assert all(name == "Nord" and country == "France" for name, country, *_ in samples)
+        assert all(0.85 * co2 <= c <= 1.15 * co2 and 0.85 * social <= s <= 1.15 * social
+                   for _, _, _, c, s, _ in samples)
+        assert r.headers["cache-control"] == "private, no-store"
+        if payload is cases[0]:
+            reference = samples.copy()
+        else:
+            assert samples == reference
+
+
+@pytest.mark.parametrize("extra", [
+    {"country": "France"}, {"region": "PRIVATE"}, {"co2_reduction": 170},
+    {"project": REQUEST}, {"projects": [REQUEST]}, {"name": "PRIVATE"},
+    {"budget_usd": "PRIVATE"}, {"social_impact_score": True}, {"project_duration_months": False},
+    {"renewable_share": 25}, {"population_density": 0}, {"n": True}, {"noise": "NaN"},
+])
+def test_bad_simulation_input_is_private_and_never_starts_sampling(client, monkeypatch, extra):
+    def unexpected(*args, **kwargs):
+        pytest.fail("No samples or shared telemetry for a refused request")
+
+    monkeypatch.setattr(evaluate_module, "_simulate_once", unexpected)
+    monkeypatch.setattr(evaluate_module, "log_simulation", unexpected)
+    r = post(client, **extra)
+    assert r.status_code == 422
+    assert "PRIVATE" not in r.text
+    assert r.headers["cache-control"] == "private, no-store"
+
+
+@pytest.mark.parametrize("bad", [True, float("nan"), float("inf"), -0.01, 100.01])
+def test_invalid_scores_cannot_skew_the_distribution(client, monkeypatch, bad):
+    scores = iter([bad, 37] * 30)
+    monkeypatch.setattr(evaluate_module, "_simulate_once", lambda *_: next(scores))
+    r = post(client)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["reason_code"] == "partial_sample"
+    assert (data["n"], data["failed"], data["mean"]) == (30, 30, 37)
+    assert sum(data["histogram"]["counts"]) == 30
+    monkeypatch.setattr(evaluate_module, "_simulate_once", lambda *_: bad)
+    failed = post(client)
+    assert failed.status_code == 503
+    assert failed.json()["failed"] == 60 and failed.json()["n"] == 0
+    assert failed.headers["cache-control"] == "private, no-store"

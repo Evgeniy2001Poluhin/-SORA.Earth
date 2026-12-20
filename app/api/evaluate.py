@@ -981,11 +981,14 @@ def _require_project_model(current):
         raise HTTPException(503, "Project model is unavailable", headers=NO_STORE)
 
 
+def _valid_score(value):
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and 0 <= value <= 100
+
+
 def _check_scenario_result(result):
     """An incomplete or impossible score must not enter a comparison."""
     for key in ("total_score", "environment_score", "social_score", "economic_score", "success_probability"):
-        value = result.get(key)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
+        if not _valid_score(result.get(key)):
             raise ValueError("Invalid assessment value")
     if result.get("risk_level") not in ("Low", "Medium", "High"):
         raise ValueError("Invalid risk level")
@@ -1059,13 +1062,33 @@ from pydantic import BaseModel as _BM_MC
 class _MCRequest(_BM_MC):
     project_name: str = "Project"
     category: str | None = Project.model_fields["category"].default
-    region: str = "Sweden"
+    region: str = Project.model_fields["region"].default
     budget_usd: float
     co2_reduction_tons_per_year: float
     social_impact_score: float
     project_duration_months: int
     n: int = 500
     noise: float = 0.15
+
+
+def _simulation_body(value, handler):
+    # The simulation accepts the assessment spellings but retains its own
+    # per-draw clamps and sampling controls.
+    def parse(fields):
+        if any(isinstance(fields.get(key), bool) for key in ("n", "noise")):
+            raise ValueError("Invalid simulation controls")
+        for key in _PROJECT_METRICS:
+            fields[Project.model_fields[key].alias] = fields[key]
+        if "name" in fields:
+            fields["project_name"] = fields["name"]
+        request = handler(fields)
+        if not math.isfinite(request.noise):
+            raise ValueError("Invalid noise")
+        Project.validate_country(request.region)
+        return request
+
+    return _assessment_body(value, parse, allow_macro=False)
+
 
 def _region_name(region: str) -> str:
     """The continent a country belongs to, or Europe.
@@ -1088,15 +1111,20 @@ def _clamped_sample(req: "_MCRequest", jitter) -> dict:
     a social score of 400 is clamped rather than rejected, so it never becomes
     one exception per sample.
 
-    Use the assessment ceilings when jitter would exceed them.
+    Use the assessment ceilings when jitter would exceed them. Keep
+    zero and small positive draws. Only negative legacy values need the
+    old fallback of one for carbon and social impact.
     """
+    def bounded(value, ceiling):
+        return min(ceiling, value) if value >= 0 else 1.0
+
     return {
         "project_name": req.project_name,
         "category": req.category,
         "region": req.region,
         "budget_usd": min(PROJECT_BUDGET_MAX, max(1000.0, jitter(req.budget_usd))),
-        "co2_reduction_tons_per_year": min(PROJECT_CO2_MAX, max(1.0, jitter(req.co2_reduction_tons_per_year))),
-        "social_impact_score": max(1.0, min(10.0, jitter(req.social_impact_score))),
+        "co2_reduction_tons_per_year": bounded(jitter(req.co2_reduction_tons_per_year), PROJECT_CO2_MAX),
+        "social_impact_score": bounded(jitter(req.social_impact_score), 10.0),
         "project_duration_months": min(PROJECT_DURATION_MAX, max(1, round(jitter(req.project_duration_months)))),
     }
 
@@ -1121,8 +1149,8 @@ def _simulate_once(req: "_MCRequest", region_name: str, jitter) -> float:
     responses={503: {"model": MonteCarloUnavailable, "description": "No simulation produced a score."}},
     summary="Distribution of the ESG score under input noise",
 )
-async def evaluate_monte_carlo(req: _MCRequest,
-                              caller: Optional[UserInfo] = Depends(optional_auth)):
+async def evaluate_monte_carlo(req: Annotated[_MCRequest, WrapValidator(_simulation_body)],
+                              response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
     """Run N simulations with triangular noise on inputs, return distribution stats.
 
     Two things this contract fixes (docs/API_CONTRACT_ROADMAP.md). "Every
@@ -1132,6 +1160,7 @@ async def evaluate_monte_carlo(req: _MCRequest,
     it, so a distribution built from a fraction of the sample says so.
     """
     import random, statistics, uuid
+    response.headers.update(NO_STORE)
     started = time.perf_counter()
     event_id = uuid.uuid4().hex[:12]
     rname = _region_name(req.region)
@@ -1146,7 +1175,10 @@ async def evaluate_monte_carlo(req: _MCRequest,
             lo = v * (1 - noise); hi = v * (1 + noise)
             return rng.triangular(lo, hi, v)
         try:
-            scores.append(_simulate_once(req, rname, jit))
+            score = _simulate_once(req, rname, jit)
+            if not _valid_score(score):
+                raise ValueError("Invalid simulation score")
+            scores.append(score)
         except Exception as exc:  # noqa: PERF203 - one bad sample must not end the run
             if _first_failure is None:
                 _first_failure = exc
@@ -1179,6 +1211,7 @@ async def evaluate_monte_carlo(req: _MCRequest,
             )
         return JSONResponse(
             status_code=503,
+            headers=NO_STORE,
             content=MonteCarloUnavailable(
                 status="unavailable", requested=n, n=0, failed=_failed,
                 reason_code="no_successful_runs",
