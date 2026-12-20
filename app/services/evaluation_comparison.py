@@ -4,6 +4,7 @@ from collections import Counter
 from math import isfinite
 
 from app.schemas import ComparisonEvidence, ComparisonInput, ComparisonScore
+from app.services.evaluation_provenance import is_project_v1
 
 _PROJECT_INPUTS = {
     "budget": ("Budget", "USD"),
@@ -307,9 +308,7 @@ def comparison_evidence(original, variant) -> ComparisonEvidence:
         ))
     reference_changes, review_points, warnings = _reference_evidence(
         original, variant,
-        compare_multipliers=same_method and a_method[:2] == (
-            "sora-esg-project-v1", "project_formula_with_experimental_model"
-        ),
+        compare_multipliers=same_method and is_project_v1(original.calculation_provenance),
     )
     # The one-page brief shows only the first three checks. Name both affected
     # sides and any ambiguous evidence before method or reference differences.

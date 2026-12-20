@@ -327,3 +327,24 @@ def test_do_not_claim_unsupported_multiplier_changes(case):
     evidence = comparison_evidence(a, b)
     assert not any("multiplier changed" in point for point in evidence.review_points)
     assert not evidence.reference_changes
+
+
+@pytest.mark.parametrize("case", ["archive", "current", "unknown_method", "unknown_schema"])
+def test_regional_bonus_disclosure_is_specific_to_archived_project_v1(case):
+    from copy import deepcopy
+
+    row = _project_factors(36, 1, bonus=0)
+    snapshot = row.calculation_provenance
+    if case == "current":
+        del snapshot["calculation_values"][1]["value"]["renewable_bonus"]
+    elif case == "unknown_method":
+        snapshot["methodology"]["id"] = "another-method"
+    elif case == "unknown_schema":
+        snapshot["schema_version"] = True
+    before = deepcopy(snapshot)
+    pages = PdfReader(BytesIO(render_saved_evaluation(row))).pages
+    text = " ".join(" ".join(page.extract_text() for page in pages).split())
+    assert ("Archived renewable_bonus did not enter the project score." in text) == (case == "archive")
+    assert ("'renewable_bonus': 0" in text) == (case != "current")
+    assert "'env_mult': 1.1" in text
+    assert row.calculation_provenance == before

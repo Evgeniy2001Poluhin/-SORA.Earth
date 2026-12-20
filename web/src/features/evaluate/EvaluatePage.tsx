@@ -759,6 +759,8 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
   );
   const { formula, identity } = source;
   const model = calculationModelText(identity, formula ? "not_applicable" : undefined);
+  const projectV1 = provenance.schema_version === 1 && provenance.methodology?.id === "sora-esg-project-v1"
+    && provenance.methodology.calculation_kind === "project_formula_with_experimental_model";
   const inputs = recordedItems(provenance.inputs);
   const values = recordedItems(provenance.calculation_values);
   const inputsRecorded = Array.isArray(provenance.inputs) && inputs.length === provenance.inputs.length;
@@ -795,6 +797,9 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
         {values.map((item, index) => {
           const submitted = submittedInputs.get(item.name.trim());
           const series = typeof item.series === "string" ? item.series.trim() : "";
+          const archivedBonus = projectV1 && item.name.trim() === "regional_factors"
+            && item.source === "SORA.Earth methodology" && item.value != null
+            && typeof item.value === "object" && Object.hasOwn(item.value, "renewable_bonus");
           let defaultReason;
           if (item.source === "SORA.Earth methodology default") {
             if (repeatedInputs.has(item.name.trim())) {
@@ -812,6 +817,7 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
           return <li key={`${item.name}:${index}`}>
             <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
             {`; ${item.source ?? "source unknown"}; ${item.period ?? "period unknown"}`}
+            {archivedBonus && <span> Archived renewable_bonus did not enter the project score.</span>}
             {series && `; Series ${series}`}
             {item.retrieved_at && `; Retrieved ${item.retrieved_at}`}
             {defaultReason && `; Default applied (${defaultReason})`}

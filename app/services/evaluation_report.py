@@ -7,6 +7,7 @@ from fpdf import FPDF
 from matplotlib import get_data_path
 
 from app.services.evaluation_comparison import _input_text, comparison_evidence, repeated_names, score_text
+from app.services.evaluation_provenance import is_project_v1
 
 
 def _recorded_value(item):
@@ -243,6 +244,10 @@ def render_saved_evaluation(row):
                     parts.append(f"Default applied ({reason})")
                 block.set_x(block.l_margin)
                 line = "; ".join(parts)
+                if (is_project_v1(provenance) and name.strip() == "regional_factors"
+                        and source == "SORA.Earth methodology"
+                        and "renewable_bonus" in _mapping(item.get("value"))):
+                    line += "\nArchived renewable_bonus did not enter the project score."
                 if reference:
                     line += "\n" + " · ".join(reference)
                 block.multi_cell(0, 6, line, align="L")

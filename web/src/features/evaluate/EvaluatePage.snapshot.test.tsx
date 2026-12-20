@@ -217,6 +217,23 @@ describe("the record as stored", () => {
     expect(callsOf(fetches).filter(req => req.method === "POST")).toHaveLength(0);
   });
 
+  it.each(["archive", "current", "unknown_method", "unknown_schema"])(
+    "explains the archived renewable_bonus only for project v1 (%s)", async mode => {
+      const value = { env_mult: 1.1, soc_mult: 1.05, eco_mult: 1, ...(mode === "current" ? {} : { renewable_bonus: 0 }) };
+      const snapshot = {
+        ...PROVENANCE, schema_version: mode === "unknown_schema" ? 2 : 1,
+        methodology: mode === "unknown_method" ? { ...PROVENANCE.methodology, id: "another-method" } : PROVENANCE.methodology,
+        calculation_values: [{ name: "regional_factors", source: "SORA.Earth methodology", status: "known", value }],
+      };
+      routeFetch([["GET", "/api/v1/history/7",
+        () => jsonResponse({ ...ROW, calculation_provenance: snapshot })]], () => jsonResponse({}));
+      renderAt("/evaluate?snapshot=7");
+      const panel = await within(card()).findByRole("region", { name: "Calculation provenance" });
+      expect(panel).toHaveTextContent(JSON.stringify(value));
+      expect(panel.textContent?.includes("Archived renewable_bonus did not enter the project score.")).toBe(mode === "archive");
+    },
+  );
+
   it("shows the stored calculation provenance without recomputing it", async () => {
     routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: PROVENANCE })]], () => jsonResponse({}));
     renderAt("/evaluate?snapshot=7");

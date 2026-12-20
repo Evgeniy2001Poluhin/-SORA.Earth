@@ -20,6 +20,15 @@ PROJECT_INPUT_UNITS = {
 }
 
 
+def is_project_v1(snapshot):
+    """Recognize only the archived schema and formula we can interpret."""
+    method = snapshot.get("methodology")
+    version = snapshot.get("schema_version")
+    return (type(version) is int and version == 1 and isinstance(method, dict)
+            and method.get("id") == "sora-esg-project-v1"
+            and method.get("calculation_kind") == "project_formula_with_experimental_model")
+
+
 def _input(name, value):
     return {"name": name, "value": value, "unit": PROJECT_INPUT_UNITS[name]}
 
