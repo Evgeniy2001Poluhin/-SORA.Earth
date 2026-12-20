@@ -368,10 +368,35 @@ describe("WhatIf on the production path", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/could not be verified/);
   });
 
+  it.each([
+    { budget_usd: 999 }, { co2_reduction_tons_per_year: -1 }, { social_impact_score: 11 },
+    { project_duration_months: 1.5 }, { project_duration_months: undefined },
+  ])("holds both sensitivity requests for incomplete or invalid metrics %j", async invalid => {
+    const fetch = stubJson(SERVER_WHATIF);
+    renderWithQuery(<WhatIf form={{ ...FORM, ...invalid }} lastRun={null} />);
+    expect(screen.getByRole("button", { name: "Run sweep" })).toBeDisabled();
+    expect(screen.getByText(/duration/i)).toBeVisible();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 450)); });
+    expect(callsOf(fetch)).toHaveLength(0);
+  });
+
+  it("keeps a valid effect but hides impossible inputs and score changes with no input change", async () => {
+    stubJson({ base: { total_score: 50 }, variations: {
+      budget: variation(180000, 1.5),
+      co2_reduction: variation(120, 4),
+      duration_months: variation(12.5, 2),
+      social_impact: variation(11, 0.3),
+    } });
+    const { container } = renderWithQuery(<WhatIf form={FORM} lastRun={FORM} />);
+    expect(await screen.findByText("Budget +$30,000")).toBeVisible();
+    expect(container.querySelectorAll(".wi-row")).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not be verified/);
+  });
+
   it("asks for the missing inputs before making a sensitivity request", () => {
     const fetchStub = stubJson({});
     renderWithQuery(<WhatIf form={{ ...FORM, country: "" }} lastRun={null} />);
-    expect(screen.getByText("Enter a country, budget, CO₂ reduction and social impact to calculate sensitivity.")).toBeInTheDocument();
+    expect(screen.getByText("Check the country, budget, CO₂ reduction, social impact and duration before comparing scenarios.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry sensitivity" })).not.toBeInTheDocument();
     expect(callsOf(fetchStub)).toHaveLength(0);
   });

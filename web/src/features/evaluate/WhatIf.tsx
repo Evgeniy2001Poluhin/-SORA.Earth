@@ -6,6 +6,7 @@ import type { EvaluateRequest, EvaluateProjectRequest } from "@/api/types";
 import { immediateCalculationOptions } from "@/app/queryClient";
 import { ApiError } from "@/api/client";
 import { isEsgScore } from "@/lib/format";
+import { projectNumberError, type ProjectNumber } from "@/lib/projectNumbers";
 import { isSessionEnded, session } from "@/lib/session";
 
 /** The evaluate form and the last scored run, both possibly incomplete. */
@@ -25,6 +26,20 @@ const PARAMS: Array<{ key: SweepKey; label: string; min: number; max: number; st
 
 /** A finite number, and nothing a missing field would have been coerced into. */
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+const metric = {
+  budget: "budget_usd",
+  co2_reduction: "co2_reduction_tons_per_year",
+  social_impact: "social_impact_score",
+  duration_months: "project_duration_months",
+} as const satisfies Record<string, ProjectNumber>;
+
+function validMetric(key: keyof typeof metric, value: unknown): value is number {
+  if (!isNum(value)) return false;
+  // Saved projects on the API's 0–10 scale can include values below the form minimum.
+  if (key === "social_impact" && value >= 0 && value < 1) return true;
+  return projectNumberError(metric[key], value) === null;
+}
 
 const signed = (d: number, body: string) => (d > 0 ? "+" : d < 0 ? "-" : "") + body;
 
@@ -62,14 +77,15 @@ export function WhatIf({ form, lastRun }: Props) {
   const country = base?.country ?? form.country;
   const category = base.category;
   const tornadoRequest = useMemo(() => {
-    if (!country || !isNum(budget) || !isNum(co2) || !isNum(social)) return null;
+    if (!country?.trim() || !validMetric("budget", budget) || !validMetric("co2_reduction", co2)
+        || !validMetric("social_impact", social) || !validMetric("duration_months", duration)) return null;
     return {
       region: country,
       ...(category === undefined ? {} : { category }),
       budget,
       co2_reduction: co2,
       social_impact: social,
-      ...(isNum(duration) ? { duration_months: duration } : {}),
+      duration_months: duration,
     };
   }, [budget, co2, social, duration, country, category]);
   const { mutate: requestTornado, reset: resetTornado } = wi;
@@ -113,7 +129,7 @@ export function WhatIf({ form, lastRun }: Props) {
     setSweepLoading(true);
     const points: SweepPoint[] = [];
     const xs = sweepXs;
-    if (!country || ![budget, co2, social, duration].every(Number.isFinite)) {
+    if (!tornadoRequest || !country) {
       setSweepLoading(false);
       return;
     }
@@ -122,10 +138,10 @@ export function WhatIf({ form, lastRun }: Props) {
       country,
       region: country,
       ...(category === undefined ? {} : { category }),
-      budget_usd: budget as number,
-      co2_reduction_tons_per_year: co2 as number,
-      social_impact_score: social as number,
-      project_duration_months: duration as number,
+      budget_usd: tornadoRequest.budget,
+      co2_reduction_tons_per_year: tornadoRequest.co2_reduction,
+      social_impact_score: tornadoRequest.social_impact,
+      project_duration_months: tornadoRequest.duration_months,
     };
     for (const x of xs) {
       if (!live()) return stop();
@@ -171,16 +187,13 @@ export function WhatIf({ form, lastRun }: Props) {
         if (!Object.hasOwn(variations, row.key)) continue;
         const variation = variations[row.key];
         const before = wi.variables?.[row.key];
-        // An omitted duration can be defaulted by the service. There is no
-        // submitted value to compare that default with.
-        if (row.key === "duration_months" && before === undefined) continue;
         const after = variation?.new_value;
         const score = variation?.new_score;
         const delta = variation?.score_change;
         // The API reports scores and changes to two decimals. Only allow
         // floating point noise in the subtraction, never a change of 0.01 points.
-        if (!isNum(before) || !isNum(after) || !isEsgScore(score) || !isNum(delta)
-            || Math.abs(score - sensitivityBase - delta) > 1e-9) {
+        if (!validMetric(row.key, before) || !validMetric(row.key, after) || !isEsgScore(score) || !isNum(delta)
+            || (after === before && delta !== 0) || Math.abs(score - sensitivityBase - delta) > 1e-9) {
           invalidEffects = true;
           continue;
         }
@@ -212,7 +225,7 @@ export function WhatIf({ form, lastRun }: Props) {
       {/* Tornado */}
       <div className="eyebrow" style={{marginBottom:12}}>Sensitivity Tornado</div>
       {!tornadoRequest && (
-        <p className="muted">Enter a country, budget, CO₂ reduction and social impact to calculate sensitivity.</p>
+        <p className="muted">Check the country, budget, CO₂ reduction, social impact and duration before comparing scenarios.</p>
       )}
       {tornadoRequest && (wi.isIdle || wi.isPending) && (
         <p className="muted" role="status">Calculating sensitivity…</p>
@@ -248,7 +261,7 @@ export function WhatIf({ form, lastRun }: Props) {
           </button>
         ))}
         <button className="ev-btn" style={{marginLeft:"auto",padding:"8px 16px",fontSize:12}}
-          onClick={runSweep} disabled={sweepLoading || !base?.country}>
+          onClick={runSweep} disabled={sweepLoading || !tornadoRequest}>
           {sweepLoading ? "Sweeping…" : "Run sweep"}
         </button>
       </div>
