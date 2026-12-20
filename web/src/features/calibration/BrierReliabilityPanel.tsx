@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { calibrationQualityApi, type ReliabilityResult } from "@/api/endpoints/calibration";
 import { ReliabilityChart } from "./ReliabilityChart";
-import { toast } from "sonner";
+import { isSessionEnded } from "@/lib/session";
 
 // A small seeded generator (mulberry32). The panel's disclaimer calls its data
 // a fixed illustrative dataset, so every click on a scenario must send the same
@@ -35,20 +35,22 @@ function generateSynthetic(n = 80, miscalibration = 0.0) {
 
 export function BrierReliabilityPanel() {
   const [data, setData] = useState<ReliabilityResult | null>(null);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [scenario, setScenario] = useState<"perfect" | "moderate" | "biased">("perfect");
 
   async function run(scn: "perfect" | "moderate" | "biased") {
     setScenario(scn);
+    setData(null);
+    setFailed(false);
     setLoading(true);
     const mis = scn === "perfect" ? 0.0 : scn === "moderate" ? 0.15 : 0.35;
     const ds = generateSynthetic(80, mis);
     try {
       const r = await calibrationQualityApi.reliability({ ...ds, n_bins: 10 });
       setData(r);
-      toast.success(`Synthetic demo: Brier=${r.brier.toFixed(3)}, ECE=${r.ece.toFixed(3)}`);
     } catch (e: unknown) {
-      toast.error(`Failed: ${e instanceof Error ? e.message : String(e)}`);
+      if (!isSessionEnded(e)) setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -79,7 +81,9 @@ export function BrierReliabilityPanel() {
         </div>
       )}
 
-      <ReliabilityChart data={data} />
+      {loading && <p role="status">Calculating synthetic example…</p>}
+      {failed && <p role="alert">Synthetic analysis unavailable. Select a scenario to try again.</p>}
+      {!loading && !failed && <ReliabilityChart data={data} />}
     </section>
   );
 }

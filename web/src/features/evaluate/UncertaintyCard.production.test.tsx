@@ -171,6 +171,25 @@ describe("UncertaintyCard on the production path", () => {
     expect(screen.queryByText(/TREE AGREEMENT/)).not.toBeInTheDocument();
   });
 
+  it.each([201, 202, 206, 200])("requires a complete tree vote before showing HTTP %i data", async status => {
+    let calls = 0;
+    const stub = routeFetch([["POST", "/api/v1/predict/uncertainty", () => {
+      if (++calls > 1) return jsonResponse(SERVER_UNCERTAINTY);
+      const response = jsonResponse(SERVER_UNCERTAINTY, status);
+      if (status === 200) response.headers.set("Content-Range", "bytes 0-12/80");
+      return response;
+    }]]);
+    renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
+    await waitFor(() => expect(screen.queryByText("Loading tree vote…")).not.toBeInTheDocument());
+    expect(screen.queryByText(/of 33 trees vote/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/TREE AGREEMENT/)).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Tree vote is unavailable.");
+    expect(callsOf(stub)).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Retry tree vote" }));
+    expect(await screen.findByText("20 of 33 trees vote for success")).toBeVisible();
+    expect(callsOf(stub)).toHaveLength(2);
+  });
+
   it("labels a failed request and retries the same model inputs", async () => {
     let calls = 0;
     const fetchStub = routeFetch([

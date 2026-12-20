@@ -1,4 +1,4 @@
-import { api, postCalculation } from "../client";
+import { IncompleteResponseError, postCalculation } from "../client";
 import type { DiscrepancyResponse, UncertaintyResponse, ExplainLocalRequest } from "../types";
 import { isMock } from "../mock";
 const delay=<T,>(v:T,ms=300)=>new Promise<T>(r=>setTimeout(()=>r(v),ms));
@@ -17,7 +17,7 @@ const UNC:UncertaintyResponse={
   reliability:"high"};
 export const calibrationApi={
   discrepancy:(b:ExplainLocalRequest)=>isMock?delay(DISC):postCalculation<DiscrepancyResponse>("/calibration/discrepancy", b),
-  uncertainty:(b:ExplainLocalRequest)=>isMock?delay(UNC):api<UncertaintyResponse>("/predict/uncertainty",{method:"POST",body:JSON.stringify(b)}),
+  uncertainty:(b:ExplainLocalRequest)=>isMock?delay(UNC):postCalculation<UncertaintyResponse>("/predict/uncertainty", b),
 };
 export interface CalibrationDataset{probs:number[];labels:number[];n_bins?:number}
 export interface BrierResult{brier:number;ece:number;n_samples:number;n_bins:number}
@@ -30,7 +30,60 @@ const mockReliability=(d:CalibrationDataset):ReliabilityResult=>({
     mean_observed:[.25,.14,.16,.57,null,.66,.74,.78,1,1],
     count:[6,8,10,9,0,11,12,8,9,7]},
   murphy:{reliability:0.032,resolution:0.099,uncertainty:0.234}});
-export const calibrationQualityApi={
-  brier:(d:CalibrationDataset)=>isMock?delay(mockBrier(d)):api<BrierResult>("/calibration/brier",{method:"POST",body:JSON.stringify(d)}),
-  reliability:(d:CalibrationDataset)=>isMock?delay(mockReliability(d)):api<ReliabilityResult>("/calibration/reliability",{method:"POST",body:JSON.stringify(d)}),
+
+function fraction(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+function matchesDataset(summary: BrierResult, dataset: CalibrationDataset) {
+  return summary?.n_samples === dataset.probs.length && summary.n_samples > 0
+    && summary.n_samples === dataset.labels.length
+    && summary.n_bins === (dataset.n_bins ?? 10) && Number.isInteger(summary.n_bins)
+    && summary.n_bins >= 2 && summary.n_bins <= 50
+    && fraction(summary.brier) && fraction(summary.ece);
+}
+
+function completeDiagram(result: ReliabilityResult) {
+  const { curve, murphy, n_bins: bins } = result;
+  if (!fraction(result.base_rate) || !fraction(murphy?.reliability)
+    || !fraction(murphy.resolution) || !fraction(murphy.uncertainty) || !curve) return false;
+
+  const { bin_lower, bin_upper, count, mean_predicted, mean_observed } = curve;
+  if (![bin_lower, bin_upper, count, mean_predicted, mean_observed]
+    .every(column => Array.isArray(column) && column.length === bins)) return false;
+
+  let total = 0;
+  // The API rounds equal-width boundaries and bin means to four decimal places.
+  const rounding = 0.00005 + Number.EPSILON;
+  for (let i = 0; i < bins; i++) {
+    const low = bin_lower[i], high = bin_upper[i];
+    const predicted = mean_predicted[i], observed = mean_observed[i];
+    if (!fraction(low) || !fraction(high) || Math.abs(low - i / bins) > rounding
+      || Math.abs(high - (i + 1) / bins) > rounding) return false;
+    if (!Number.isSafeInteger(count[i]) || count[i] < 0) return false;
+    total += count[i];
+    if (count[i] === 0) {
+      if (predicted !== null || observed !== null) return false;
+    } else if (!fraction(predicted) || !fraction(observed) || predicted < low || predicted > high) {
+      return false;
+    }
+  }
+  return total === result.n_samples;
+}
+
+export const calibrationQualityApi = {
+  async brier(dataset: CalibrationDataset) {
+    if (isMock) return delay(mockBrier(dataset));
+    const result = await postCalculation<BrierResult>("/calibration/brier", dataset);
+    if (!matchesDataset(result, dataset)) throw new IncompleteResponseError("Invalid Brier summary");
+    return result;
+  },
+  async reliability(dataset: CalibrationDataset) {
+    if (isMock) return delay(mockReliability(dataset));
+    const result = await postCalculation<ReliabilityResult>("/calibration/reliability", dataset);
+    if (!matchesDataset(result, dataset) || !completeDiagram(result)) {
+      throw new IncompleteResponseError("Invalid reliability diagram");
+    }
+    return result;
+  },
 };
