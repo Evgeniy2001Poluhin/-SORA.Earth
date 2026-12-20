@@ -21,6 +21,40 @@ async function finish(requests: ReturnType<typeof pending>, start=0, bStatus=200
 async function difference() { await screen.findByText("Higher ESG index: Offshore Wind · Δ (B − A) +10.0"); }
 beforeEach(()=>vi.restoreAllMocks());
 describe("comparison run consistency",()=>{
+ it("sends the displayed categories instead of silently defaulting both projects to solar",async()=>{
+  const requests=pending();
+  renderWithQuery(<ComparePage/>);
+  await finish(requests);
+  await difference();
+  expect(requests.map(r=>r.body.category)).toEqual(["Solar Energy","Wind Energy"]);
+  const [left,right]=screen.getAllByLabelText("Category");
+  expect(left).toHaveValue("Solar Energy");
+  expect(right).toHaveValue("Wind Energy");
+  await userEvent.click(screen.getAllByRole("button",{name:"Reforest"})[0]);
+  await userEvent.click(screen.getAllByRole("button",{name:"Water"})[1]);
+  expect(left).toHaveValue("Reforestation");
+  expect(right).toHaveValue("Water Treatment");
+  expect(requests).toHaveLength(2);
+  await userEvent.click(screen.getByRole("button",{name:"Run both"}));
+  await finish(requests,2);
+  expect(requests.slice(2).map(r=>r.body.category)).toEqual(["Reforestation","Water Treatment"]);
+ });
+
+ it("withdraws the comparison on a category edit and keeps an absent category explicit",async()=>{
+  const requests=pending();
+  const {container}=renderWithQuery(<ComparePage/>);
+  await finish(requests);
+  await difference();
+  const [left,right]=screen.getAllByLabelText("Category");
+  fireEvent.change(left,{target:{value:"Other"}});
+  expect(container.querySelector(".cmp-diff")).toBeNull();
+  fireEvent.change(right,{target:{value:""}});
+  expect(requests).toHaveLength(2);
+  await userEvent.click(screen.getByRole("button",{name:"Run both"}));
+  await finish(requests,2);
+  expect(requests[2].body.category).toBe("Other");
+  expect(requests[3].body.category).toBeNull();
+ });
  it("exposes valid numeric settings on both initial examples",async()=>{
   const requests=pending();
   renderWithQuery(<ComparePage/>);

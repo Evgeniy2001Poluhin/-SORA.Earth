@@ -13,11 +13,11 @@ import {
 import { PROJECT_NUMBERS, validProjectNumbers, type ProjectNumber } from "@/lib/projectNumbers";
 import "./compare.css";
 
-const PRESETS: { id: string; label: string; body: EvaluateRequest }[] = [
-  { id: "solar",  label: "Solar",        body: { project_name: "Solar Farm",   country: "Sweden",  budget_usd: 150000, co2_reduction_tons_per_year: 120, social_impact_score: 9, project_duration_months: 18 } },
-  { id: "wind",   label: "Wind",         body: { project_name: "Offshore Wind", country: "Germany", budget_usd: 280000, co2_reduction_tons_per_year: 310, social_impact_score: 8, project_duration_months: 24 } },
-  { id: "refo",   label: "Reforest",     body: { project_name: "Boreal",       country: "Canada",  budget_usd: 80000,  co2_reduction_tons_per_year: 200, social_impact_score: 7, project_duration_months: 36 } },
-  { id: "water",  label: "Water",        body: { project_name: "Water Grid",   country: "Spain",   budget_usd: 120000, co2_reduction_tons_per_year: 60,  social_impact_score: 9, project_duration_months: 20 } },
+const PRESETS: { id: string; label: string; body: EvaluateRequest & { category: string } }[] = [
+  { id: "solar",  label: "Solar",        body: { project_name: "Solar Farm", category: "Solar Energy",   country: "Sweden",  budget_usd: 150000, co2_reduction_tons_per_year: 120, social_impact_score: 9, project_duration_months: 18 } },
+  { id: "wind",   label: "Wind",         body: { project_name: "Offshore Wind", category: "Wind Energy", country: "Germany", budget_usd: 280000, co2_reduction_tons_per_year: 310, social_impact_score: 8, project_duration_months: 24 } },
+  { id: "refo",   label: "Reforest",     body: { project_name: "Boreal", category: "Reforestation",       country: "Canada",  budget_usd: 80000,  co2_reduction_tons_per_year: 200, social_impact_score: 7, project_duration_months: 36 } },
+  { id: "water",  label: "Water",        body: { project_name: "Water Grid", category: "Water Treatment",   country: "Spain",   budget_usd: 120000, co2_reduction_tons_per_year: 60,  social_impact_score: 9, project_duration_months: 20 } },
 ];
 
 type Side = "A" | "B";
@@ -186,6 +186,9 @@ export function ComparePage() {
       </header>
       <PresetRow active={S.active} onPick={(b, id) => { S.setForm(b); S.setActive(id); }} />
       <div className="cmp-fields">
+        <label className="cmp-field"><span>Category</span>
+          <input value={S.form.category ?? ""} onChange={e => S.setForm({ ...S.form, category: e.target.value || null })} />
+        </label>
         <label className="cmp-field"><span>Country</span>
           <input value={S.form.country} onChange={e => S.setForm({ ...S.form, country: e.target.value })} />
         </label>
