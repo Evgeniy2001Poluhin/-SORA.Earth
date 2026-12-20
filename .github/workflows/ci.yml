@@ -1575,6 +1575,10 @@ jobs:
           done
           npx playwright install chromium --with-deps
 
+      - name: Check ownership report validation
+        working-directory: e2e/ownership
+        run: node --test generate-report.test.mjs
+
       - name: Start backend with SPA
         # REDIS_URL is not set at all: an empty value fails startup.
         # Importing app.main loads torch, SHAP and the models, so readiness
