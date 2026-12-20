@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi import Response
 from fastapi.responses import StreamingResponse, JSONResponse
-from pydantic import ValidationError, WrapValidator
+from pydantic import BaseModel, Field, ValidationError, WrapValidator
 from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -801,44 +801,126 @@ def _shared_telemetry(caller) -> bool:
     return not isinstance(caller, UserInfo)
 
 
-@router.post("/what-if")
-def what_if(project: Project, caller: Optional[UserInfo] = Depends(optional_auth)):
-    import uuid
+def _require_project_model(current):
+    if current is None or current.model is None or current.scaler is None:
+        raise HTTPException(503, "Project model is unavailable", headers=NO_STORE)
 
+
+def _valid_score(value):
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and 0 <= value <= 100
+
+
+def _check_scenario_result(result):
+    """An incomplete or impossible score must not enter a comparison."""
+    for key in ("total_score", "environment_score", "social_score", "economic_score", "success_probability"):
+        if not _valid_score(result.get(key)):
+            raise ValueError("Invalid assessment value")
+    if result.get("risk_level") not in ("Low", "Medium", "High"):
+        raise ValueError("Invalid risk level")
+
+
+class _BudgetChange(BaseModel, extra="forbid"):
+    delta_budget: float = Field(strict=True, allow_inf_nan=False, gt=-1, description="Fractional budget change, e.g. 0.1 for +10%")
+
+
+def _scenario_project(value, handler):
+    if isinstance(value, dict) and ("scenarios" in value or "delta_budget" in value):
+        raise HTTPException(422, "Specify changes only in the scenarios list", headers=NO_STORE)
+    return _assessment_body(value, handler, allow_macro=False)
+
+
+class _BudgetPlan(BaseModel, extra="forbid"):
+    project: Annotated[Project, WrapValidator(_scenario_project)]
+    # Bound this request to the same number of scores as the standard sweep.
+    scenarios: list[_BudgetChange] = Field(min_length=1, max_length=4)
+
+
+def _what_if_body(value, handler):
+    # Project has defaults. Do not let a failed plan fall through to an empty Project.
+    if isinstance(value, dict) and ("scenarios" in value or "project" in value):
+        try:
+            return _BudgetPlan.model_validate(value)
+        except (ValidationError, OverflowError):
+            raise HTTPException(422, "Expected one project and 1 to 4 budget changes", headers=NO_STORE) from None
+    def flat(fields):
+        # The original flat client makes duration optional, unlike an explicit plan.
+        if "delta_budget" in fields or not {"budget", "co2_reduction", "social_impact"}.issubset(fields):
+            raise ValueError("Invalid sensitivity request")
+        return handler(fields)
+
+    return _assessment_body(value, flat, allow_macro=False, allow_partial=True)
+
+
+def _budget_variants(plan):
+    from decimal import Decimal
+
+    inputs = plan.project.model_dump()
+    start = Decimal(str(plan.project.budget))
+    variants = []
+    for change in plan.scenarios:
+        amount = start * (1 + Decimal(str(change.delta_budget)))
+        try:
+            variants.append(Project(**{**inputs, "budget": float(amount)}))
+        except (ValidationError, OverflowError):
+            raise HTTPException(422, "Scenario budget is outside the project range", headers=NO_STORE) from None
+    return variants
+
+
+@router.post("/what-if")
+def what_if(body: Annotated[_BudgetPlan | Project, WrapValidator(_what_if_body)], response: Response,
+            caller: Optional[UserInfo] = Depends(optional_auth)):
+    """A flat project returns the four standard variations. A project with a scenarios
+    list returns those budget scenarios in input order, each relative to the same base.
+    An omitted duration on the flat request is disclosed in defaulted_inputs.
+    """
     from app.main import COUNTRIES, calculate_esg, champion, model_identity
 
+    response.headers.update(NO_STORE)
     started = time.perf_counter()
     event_id = uuid.uuid4().hex[:12]
+    plan = body if isinstance(body, _BudgetPlan) else None
+    project = plan.project if plan else body
+    if plan:
+        variants = [("budget", variant) for variant in _budget_variants(plan)]
+    else:
+        inputs = project.model_dump()
+        scenarios = {
+            "budget": min(project.budget * 1.2, PROJECT_BUDGET_MAX),
+            "co2_reduction": min(project.co2_reduction + 20, PROJECT_CO2_MAX),
+            "social_impact": min(project.social_impact + 2, 10),
+            "duration_months": max(project.duration_months - 6, 1),
+        }
+        variants = [(key, Project(**{**inputs, key: value})) for key, value in scenarios.items()]
+
+    _require_project_model(champion)
     cdata = COUNTRIES.get(project.region or "Germany", {"region": "Europe"})
     wi_region = cdata.get("region", "Europe")
     identity = model_identity(champion.model, champion)
-    base = calculate_esg(project, wi_region, model_snapshot=champion)
+
+    def score(data):
+        try:
+            result = calculate_esg(data, wi_region, model_snapshot=champion)
+            _check_scenario_result(result)
+            if not _valid_score(result["success_probability_v2"]):
+                raise ValueError("Invalid secondary probability")
+            return result
+        except (KeyError, TypeError, ValueError, RuntimeError, ArithmeticError):
+            raise HTTPException(503, "Scenario calculation unavailable", headers=NO_STORE) from None
+
+    base = score(project)
     base["model_identity"] = identity
-    variations = {}
-    inputs = project.model_dump()
-    scenarios = {
-        "budget": min(project.budget * 1.2, PROJECT_BUDGET_MAX),
-        "co2_reduction": min(project.co2_reduction + 20, PROJECT_CO2_MAX),
-        "social_impact": min(project.social_impact + 2, 10),
-        "duration_months": max(project.duration_months - 6, 1),
-    }
-    for field, value in scenarios.items():
-        mod = Project(**{**inputs, field: value})
-        mr = calculate_esg(mod, wi_region, model_snapshot=champion)
-        variations[field] = {
-            "new_value": value,
+    variations = []
+    for field, variant in variants:
+        mr = score(variant)
+        variations.append({
+            "new_value": getattr(variant, field),
             "new_score": mr["total_score"],
             "score_change": round(mr["total_score"] - base["total_score"], 2),
             "new_probability": mr["success_probability"],
-            "prob_change": round(
-                mr["success_probability"] - base["success_probability"], 2
-            ),
-        }
-    # One event for the sweep (#258). This used to write five evaluations --
-    # the baseline and four variants -- because `calculate_esg` logged each
-    # call itself. The aggregate is what a reader of the experiment wants
-    # anyway: where the baseline sat and how far the variants moved it.
-    changes = [v["score_change"] for v in variations.values()]
+            "prob_change": round(mr["success_probability"] - base["success_probability"], 2),
+        })
+    # One event for the entire sweep. Neither project nor scenario values are logged.
+    changes = [v["score_change"] for v in variations]
     if _shared_telemetry(caller):
         log_simulation(
             "what_if",
@@ -852,7 +934,15 @@ def what_if(project: Project, caller: Optional[UserInfo] = Depends(optional_auth
             tags={"event_id": event_id, "region": wi_region,
                   "model_version": identity},
         )
-    return {"base": base, "variations": variations}
+    if plan:
+        return {"base": base, "scenarios": [
+            {"delta_budget": change.delta_budget, **row}
+            for change, row in zip(plan.scenarios, variations, strict=True)
+        ]}
+    response_data = {"base": base, "variations": dict(zip(scenarios, variations, strict=True))}
+    if "duration_months" not in project.model_fields_set:
+        response_data["defaulted_inputs"] = {"duration_months": project.duration_months}
+    return response_data
 
 
 @router.post("/ghg-calculate")
@@ -976,24 +1066,6 @@ def _ranking_project(value, handler):
     return _assessment_body(value, handler, allow_macro=False, allow_partial=True)
 
 
-def _require_project_model(current):
-    if current is None or current.model is None or current.scaler is None:
-        raise HTTPException(503, "Project model is unavailable", headers=NO_STORE)
-
-
-def _valid_score(value):
-    return not isinstance(value, bool) and isinstance(value, (int, float)) and 0 <= value <= 100
-
-
-def _check_scenario_result(result):
-    """An incomplete or impossible score must not enter a comparison."""
-    for key in ("total_score", "environment_score", "social_score", "economic_score", "success_probability"):
-        if not _valid_score(result.get(key)):
-            raise ValueError("Invalid assessment value")
-    if result.get("risk_level") not in ("Low", "Medium", "High"):
-        raise ValueError("Invalid risk level")
-
-
 @router.post("/evaluate/ranking")
 def evaluate_ranking(project: Annotated[Project, WrapValidator(_ranking_project)], response: Response,
                      caller: Optional[UserInfo] = Depends(optional_auth)):
@@ -1058,8 +1130,7 @@ def evaluate_ranking(project: Annotated[Project, WrapValidator(_ranking_project)
     return result
 
 
-from pydantic import BaseModel as _BM_MC
-class _MCRequest(_BM_MC):
+class _MCRequest(BaseModel):
     project_name: str = "Project"
     category: str | None = Project.model_fields["category"].default
     region: str = Project.model_fields["region"].default
