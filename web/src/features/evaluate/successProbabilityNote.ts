@@ -1,9 +1,10 @@
 // Wording for every place the ML success probability is shown.
 //
-// The model learned "success" from an administrative proxy (a project closed
-// after its scheduled end), not from independently verified outcomes. Until a
-// model trained on real outcomes replaces it, each display of the number says
-// so. Import these constants rather than copying the text.
+// scripts/fetch_wb_projects.py compares the recorded closing date to the
+// date of extraction. It never compares actual and planned completion dates.
+// Keep this example consistent across the assessment, print and metrics views.
+const PROXY_EXAMPLE =
+  "For example, a World Bank project with a positive budget can receive a positive label once its status is Closed and its closing date has passed.";
 
 // All assessment endpoints return percentages. Check before rounding so
 // e.g. 100.01 cannot become a seemingly valid 100%.
@@ -26,9 +27,11 @@ export const UNRECORDED_PROBABILITY_NOTE =
 export const SUCCESS_PROBABILITY_LABEL = "ML success probability · unvalidated";
 
 export const SUCCESS_PROBABILITY_NOTE =
-  "Model estimate, not a validated forecast. The model learned \"success\" from an administrative proxy (a project closed after its scheduled end), not from independently verified outcomes. Treat it as indicative.";
+  "The model uses an administrative proxy for success. " + PROXY_EXAMPLE +
+  " This estimate has not been validated against independently verified outcomes.";
 
 // Under the training-time metrics. Those scores are measured against the same
 // proxy label, so the note states the split and the limit, not the prediction.
 export const TRAINING_METRICS_NOTE =
-  "Training-time evaluation on a held-out split of the training data. The label is an administrative proxy (a project closed after its scheduled end), not an independently verified outcome, so these scores measure agreement with that proxy.";
+  "These scores measure agreement with an administrative proxy for success on a held-out split of the training data. " +
+  PROXY_EXAMPLE + " The scores do not show whether projects met their objectives.";

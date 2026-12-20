@@ -48,7 +48,7 @@ import { SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
 
 /** The words the page must show under the training-time metrics, exactly. */
 const TRAINING_NOTE =
-  "Training-time evaluation on a held-out split of the training data. The label is an administrative proxy (a project closed after its scheduled end), not an independently verified outcome, so these scores measure agreement with that proxy.";
+  "These scores measure agreement with an administrative proxy for success on a held-out split of the training data. For example, a World Bank project with a positive budget can receive a positive label once its status is Closed and its closing date has passed. The scores do not show whether projects met their objectives.";
 
 const META = {
   retrained_at: "20260712_200332",

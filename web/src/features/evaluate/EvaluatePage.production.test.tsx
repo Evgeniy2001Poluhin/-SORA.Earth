@@ -344,7 +344,11 @@ describe("the success probability is labelled as an unvalidated estimate", () =>
     await waitFor(() => expect(screen.getByText(SUCCESS_PROBABILITY_LABEL)).toBeInTheDocument(), {
       timeout: 3000,
     });
-    expect(screen.getByText(SUCCESS_PROBABILITY_NOTE)).toBeInTheDocument();
+    const note = screen.getByText(SUCCESS_PROBABILITY_NOTE);
+    expect(note).toBeVisible();
+    expect(note).toHaveTextContent("status is Closed and its closing date has passed");
+    expect(note).toHaveTextContent("has not been validated against independently verified outcomes");
+    expect(note).not.toHaveTextContent(/after its scheduled end/);
     expect(container.querySelector(".ev-prob")).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
   });
 
@@ -367,6 +371,8 @@ describe("the success probability is labelled as an unvalidated estimate", () =>
     expect(openSpy).toHaveBeenCalled();
     const writtenHtml = mockWindow.document.write.mock.calls[0][0];
     expect(writtenHtml).toContain("66.5% success probability (unvalidated model estimate)");
+    expect(writtenHtml).toContain("status is Closed and its closing date has passed");
+    expect(writtenHtml).not.toContain("after its scheduled end");
 
     openSpy.mockRestore();
   });
@@ -564,6 +570,7 @@ describe("the formula-based probability", () => {
     expect(document.querySelector(".ev-hero")).not.toHaveTextContent(/experimental ML estimate/i);
     expect(screen.queryByText(SUCCESS_PROBABILITY_LABEL)).not.toBeInTheDocument();
     expect(html).toContain("66.5% success probability (unvalidated formula estimate)");
+    expect(html).not.toContain("administrative proxy");
     expect(html).not.toContain("experimental ML estimate");
     expect(html).toContain("Not used (formula-based probability)");
   });
@@ -648,6 +655,7 @@ describe("probability origin on screen and paper", () => {
     const panel = screen.queryByRole("region", { name: "Calculation provenance" });
     if ("calculation_provenance" in source) expect(panel).toHaveTextContent("Not recorded for this calculation");
     expect(html).toContain("66.5% success probability (unvalidated estimate, source unverified)");
+    expect(html).not.toContain("administrative proxy");
     expect(html).not.toMatch(/experimental ML estimate|formula-based estimate|seed:other|active:one|Recorded for this calculation\./);
     expect(html).toContain("Not recorded for this calculation");
   });
