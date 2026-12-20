@@ -45,6 +45,11 @@ def is_macro_v1(snapshot):
             and method.get("calculation_kind") == "macro_formula")
 
 
+def format_project_number(number):
+    # Group thousands without discarding fractional dollars or small reductions.
+    return f"{number:,}".removesuffix(".0")
+
+
 def display_input_value(snapshot, item):
     # Macro v1 interprets numeric zero and the nonempty string "0" differently.
     value = item.get("value")

@@ -797,6 +797,8 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
     the prediction -- not re-read afterwards, when a reload may have replaced it.
     Scenario comparisons can pass one model_snapshot for all their probabilities.
     """
+    from app.services.evaluation_provenance import format_project_number
+
     total, (score_env, score_soc, score_eco), cb, rf = _project_scores(
         project, region_name, calculation_context_out
     )
@@ -830,7 +832,7 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
                 target_co2 = t
                 break
         if target_co2 is not None:
-            recommendations.append(f"Increase CO2 reduction from {project.co2_reduction:.0f} to {target_co2}+ t/yr to reach a Strong environmental rating")
+            recommendations.append(f"Increase CO2 reduction from {format_project_number(project.co2_reduction)} to {target_co2}+ t/yr to reach a Strong environmental rating")
         else:
             s_env_max, _, _ = _esg_components(project.budget, 500, project.social_impact, cb, rf)
             country_name = getattr(project, "region", None) or "this country"
@@ -845,7 +847,7 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
                 target_si = t
                 break
         if target_si is not None:
-            recommendations.append(f"Raise social impact from {project.social_impact:g} to {target_si}+ to reach a Strong social rating (community engagement, job creation programs)")
+            recommendations.append(f"Raise social impact from {format_project_number(project.social_impact)} to {target_si}+ to reach a Strong social rating (community engagement, job creation programs)")
         else:
             _, s_soc_max, _ = _esg_components(project.budget, project.co2_reduction, 10, cb, rf)
             country_name = getattr(project, "region", None) or "this country"
@@ -874,7 +876,7 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
             # Verify the target
             _, _, s_eco_verify = _esg_components(target_budget, project.co2_reduction, project.social_impact, cb, rf)
             if s_eco_verify >= 0.7:
-                recommendations.append(f"Increase budget from ${project.budget:,.0f} to ${target_budget:,.0f}+ to reach a Strong economic rating")
+                recommendations.append(f"Increase budget from ${format_project_number(project.budget)} to ${target_budget:,.0f}+ to reach a Strong economic rating")
             else:
                 # Should not happen, but fall back to unreachable
                 country_name = getattr(project, "region", None) or "this country"

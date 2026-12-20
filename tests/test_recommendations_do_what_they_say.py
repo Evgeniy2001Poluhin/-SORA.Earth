@@ -122,6 +122,18 @@ PATTERNS = {
 }
 
 
+@pytest.mark.parametrize("phrase", [
+    "Increase CO2 reduction from 0.25 to ",
+    "Raise social impact from 3.1234567 to ",
+    "Increase budget from $12,345.25 to ",
+])
+def test_advice_keeps_the_submitted_starting_value(stub_model_for_grid, phrase):
+    project = ProjectInput(region="France", budget=12345.25, co2_reduction=0.25,
+                           social_impact=3.1234567, duration_months=36)
+    advice = calculate_esg(project, "Europe")["recommendations"]
+    assert any(line.startswith(phrase) for line in advice), advice
+
+
 @pytest.fixture(scope="module")
 def grid_records(stub_model_for_grid):
     """Compute the grid ONCE and return pre-computed records for all property tests.

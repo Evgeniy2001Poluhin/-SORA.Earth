@@ -171,6 +171,7 @@ def test_report_pdf_generation(client):
         assert "France" in text
         assert "unvalidated" in text.lower()
         assert "Category unspecified" in text
+        assert "Increase budget from $12,345.25 to" in text
         assert card["risk_level"] in text
         assert f"{card['total_score']}/100" in text
         assert f"{card['success_probability']:.2f}%" in text

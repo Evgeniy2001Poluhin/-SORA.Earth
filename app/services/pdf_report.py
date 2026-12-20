@@ -54,15 +54,11 @@ class UnsupportedPreviewText(ValueError):
     """The preview must never silently drop or substitute project text."""
 
 
-def _preview_number(number):
-    # Group thousands without discarding fractional dollars or small reductions.
-    return f"{number:,}".removesuffix(".0")
-
-
 def render_project_preview(project, esg, context, model_version, average) -> bytes:
     """Render the caller's fresh calculation, without writing a project file to disk."""
     from html import escape
     from pathlib import Path
+    from app.services.evaluation_provenance import format_project_number
     from matplotlib import get_data_path
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
@@ -122,9 +118,9 @@ def render_project_preview(project, esg, context, model_version, average) -> byt
                                "This average does not determine the risk level.", 9))
     story.extend([
         heading("Submitted project inputs"),
-        paragraph(f"Budget: ${_preview_number(project.budget)} USD    /    Duration: {project.duration_months} months"),
-        paragraph(f"CO2 reduction: {_preview_number(project.co2_reduction)} tons/year    /    "
-                  f"Social impact: {_preview_number(project.social_impact)}/10"),
+        paragraph(f"Budget: ${format_project_number(project.budget)} USD    /    Duration: {project.duration_months} months"),
+        paragraph(f"CO2 reduction: {format_project_number(project.co2_reduction)} tons/year    /    "
+                  f"Social impact: {format_project_number(project.social_impact)}/10"),
         heading("Score calculation"),
         paragraph("    +    ".join(
             f"{key.title()} {esg[key + '_score']} × {weights[key]:.0%}"
