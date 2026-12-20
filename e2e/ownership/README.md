@@ -7,7 +7,7 @@ Browser-based end-to-end tests for SORA.Earth accounts and project ownership.
 Ten browser tests cover eight workflows for account isolation and saved evaluations.
 
 1. **Anonymous**: Calculate works, save requires auth
-2. **Specialist A**: Saves once on double-click, persists across sessions
+2. **Specialist A** saves once on double-click, sees nine contributions to the same model estimate on desktop and mobile, and reopens the record after signing in again.
 3. **Isolation**: Specialist B cannot access A's records; admin can, with audit
 4. **Context switch**: A→B clears all A's data, stops in-flight requests
 5. **Revocation**: Blocking A invalidates their session immediately

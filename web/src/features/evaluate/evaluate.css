@@ -100,12 +100,15 @@
 .ev-empty p{font-size:14px;color:var(--muted);max-width:40ch;margin:0 auto}
 
 .shap{display:flex;flex-direction:column;gap:10px}
-.shap-head{display:flex;justify-content:space-between;color:var(--faint);font-size:11px;
+.shap-head{display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;color:var(--faint);font-size:11px;
   padding-bottom:12px;border-bottom:1px solid var(--line);margin-bottom:6px}
 .shap-rows{display:flex;flex-direction:column;gap:10px}
 .shap-row{display:grid;grid-template-columns:260px 1fr;gap:16px;align-items:center}
 @media(max-width:720px){.shap-row{grid-template-columns:1fr}}
-.shap-label{color:var(--text);font-size:13.5px}
+.shap-label{display:flex;align-items:baseline;justify-content:space-between;gap:8px;
+  min-width:0;overflow-wrap:anywhere;color:var(--text);font-size:13.5px}
+.shap-label .mono{color:var(--muted);font-size:12px}
+.shap-val.neutral{color:var(--muted)}
 .shap-track{position:relative;height:22px;background:rgba(255,255,255,.03);border-radius:6px;overflow:hidden}
 .shap-fill{display:block;height:100%;border-radius:6px}
 .shap-fill.pos{background:linear-gradient(90deg,rgba(47,224,166,.25),rgba(47,224,166,.6))}

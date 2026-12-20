@@ -931,13 +931,29 @@ function Empty() {
 // `shap_value` as fractions of 1 (app/api/explain.py). Everything here is shown
 // in percent, like the headline estimate, so base + contributions = f(x).
 const pct = (fraction:number) => fraction*100;
+const forestLabels: Record<string, string> = {
+  budget: "Budget",
+  co2_reduction: "Annual CO₂ reduction",
+  social_impact: "Social impact",
+  duration_months: "Project duration",
+  budget_per_month: "Budget per month",
+  co2_per_dollar: "CO₂ reduction per $1,000",
+  efficiency_score: "Efficiency score",
+  year: "Calculation year (UTC)",
+  quarter: "Calculation quarter (UTC)",
+};
+
+function signedEffect(fraction: number) {
+  // The API rounds effects to six decimals in probability units. Preserve
+  // even a one-millionth shift when one decimal place would suggest zero.
+  const points = pct(fraction);
+  const digits = points !== 0 && Math.abs(points) < 0.05 ? 4 : 1;
+  return (points > 0 ? "+" : "") + points.toFixed(digits) + " pp";
+}
+
 export function ShapWaterfall({data}:{data:ExplainResponse}) {
-  const sorted = [...data.explanation].sort((a,b)=>Math.abs(b.shap_value)-Math.abs(a.shap_value));
-  const feats = sorted.slice(0,8);
-  const rest = sorted.slice(8);
-  const restSum = rest.reduce((s,f)=>s+f.shap_value,0);
+  const feats = [...data.explanation].sort((a,b)=>Math.abs(b.shap_value)-Math.abs(a.shap_value));
   const max = Math.max(...feats.map(f=>Math.abs(f.shap_value))) || 1;
-  const signed = (fraction:number) => (fraction>0?"+":"")+pct(fraction).toFixed(1)+" pp";
   return (
     <div className="shap">
       <p className="muted">Values beside feature names are scaled model inputs. Each bar shows the change from the model baseline in percentage points (pp). Displayed values are rounded.</p>
@@ -947,22 +963,21 @@ export function ShapWaterfall({data}:{data:ExplainResponse}) {
       </div>
       <div className="shap-rows">
         {feats.map(f => {
-          const w = Math.abs(f.shap_value)/max*100; const pos = f.direction==="positive";
+          const width = Math.abs(f.shap_value) / max * 100;
+          const tone = f.shap_value === 0 ? "neutral" : f.shap_value > 0 ? "pos" : "neg";
           return (
-            <div className="shap-row" key={f.feature}>
-              <div className="shap-label"><span className="mono" style={{color:"var(--faint)",marginRight:4}}>{f.value.toFixed(3)}</span> = <b>{f.feature}</b></div>
+            <div className="shap-row" key={f.feature} data-feature={f.feature}>
+              <div className="shap-label">
+                <b title={f.feature}>{forestLabels[f.feature] ?? f.feature}</b>
+                <span className="mono">{f.value.toFixed(3)}</span>
+              </div>
               <div className="shap-track">
-                <motion.span className={"shap-fill "+(pos?"pos":"neg")} initial={{width:0}} animate={{width:`${w}%`}} transition={{duration:.7,ease:[.16,1,.3,1]}}/>
-                <span className={"shap-val "+(pos?"pos":"neg")}>{signed(f.shap_value)}</span>
+                <motion.span className={"shap-fill " + tone} initial={{width:0}} animate={{width:`${width}%`}} transition={{duration:.7,ease:[.16,1,.3,1]}}/>
+                <span className={"shap-val " + tone}>{signedEffect(f.shap_value)}</span>
               </div>
             </div>
           );
         })}
-        {rest.length>0 && (
-          <div className="shap-row shap-rest mono" style={{color:"var(--faint)"}}>
-            {rest.length} other features: {signed(restSum)}
-          </div>
-        )}
       </div>
     </div>
   );

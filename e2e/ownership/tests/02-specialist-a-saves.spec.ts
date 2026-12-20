@@ -63,6 +63,9 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   page.on('request', (req) => { if (isSaveRequest(req)) saveRequests.push(req.url()); });
   const saved = page.waitForResponse((r) => isSaveRequest(r.request()));
 
+  const explained = page.waitForResponse(r =>
+    r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/predict/explain');
+
   // A real double-click on the one "Calculate and save" button.
   await saveButton(page).dblclick();
   const res = await saved;
@@ -80,6 +83,48 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
 
   await expect(page.getByRole('link', { name: 'Open saved evaluation', exact: true }))
     .toHaveAttribute('href', `/evaluate?snapshot=${evalId}`);
+
+  await test.step('the nine visible forest contributions explain this saved estimate', async () => {
+    const response = await explained;
+    expect(response.status()).toBe(200);
+    expect(response.headers()['cache-control']).toBe('private, no-store');
+    expect(response.request().postDataJSON()).toEqual(res.request().postDataJSON());
+    const explanation = await response.json();
+    expect(explanation.model_identity).toBe(model.identity);
+    expect(explanation.probability).toBe(body.success_probability);
+    expect(explanation.base_value).toBeGreaterThanOrEqual(0);
+    expect(explanation.base_value).toBeLessThanOrEqual(1);
+    const rows: { feature: string; shap_value: number; value: number }[] = explanation.explanation;
+    const names = ['budget', 'co2_reduction', 'social_impact', 'duration_months',
+      'budget_per_month', 'co2_per_dollar', 'efficiency_score', 'year', 'quarter'];
+    expect(rows.map(row => row.feature).sort()).toEqual(names.sort());
+    const total = rows.reduce((sum, row) => sum + row.shap_value, explanation.base_value as number);
+    // API rounding in percentage points, including the pre-rounding tolerance.
+    expect(Math.abs(total * 100 - body.success_probability)).toBeLessThanOrEqual(0.00551 + 1e-12);
+
+    const panel = page.getByRole('region', { name: 'SHAP · Feature contributions' });
+    await expect(panel).toContainText(model.identity);
+    await expect(panel.locator('.shap-head')).toContainText(`f(x) = ${body.success_probability.toFixed(1)}%`);
+    await expect(panel.locator('.shap-row')).toHaveCount(names.length);
+    for (const row of rows) {
+      expect(Number.isFinite(row.value) && Number.isFinite(row.shap_value)).toBe(true);
+      const chartRow = panel.locator(`[data-feature="${row.feature}"]`);
+      await expect(chartRow.locator('.shap-label b')).toBeVisible();
+      await expect(chartRow.locator('.shap-label .mono')).toHaveText(row.value.toFixed(3));
+      const effect = await chartRow.locator('.shap-val').innerText();
+      expect(effect).toMatch(/^[+-]?\d+\.\d+ pp$/);
+      const points = Number(effect.slice(0, -3));
+      expect(Math.sign(points)).toBe(Math.sign(row.shap_value) || 0);
+      expect(Math.abs(points - row.shap_value * 100)).toBeLessThanOrEqual(0.05 + 1e-12);
+    }
+    const original = page.viewportSize()!;
+    for (const viewport of [{ width: 390, height: 844 }, original]) {
+      await page.setViewportSize(viewport);
+      expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      expect(await panel.locator('.shap-val').evaluateAll(nodes =>
+        nodes.every(el => el.getBoundingClientRect().width <= el.parentElement!.clientWidth))).toBe(true);
+    }
+  });
 
   await test.step('the printed summary identifies this exact saved calculation', async () => {
     const opened = page.context().waitForEvent('page');

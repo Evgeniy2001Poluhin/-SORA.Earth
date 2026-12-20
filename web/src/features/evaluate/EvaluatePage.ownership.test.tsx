@@ -713,7 +713,7 @@ describe("SHAP explanation failures", () => {
     await user.click(screen.getByRole("button", { name: "Retry SHAP explanation" }));
     expect(await screen.findByText("f(x) = 66.5%")).toBeInTheDocument();
     expect(screen.getByText("Model match to this evaluation could not be verified.")).toBeInTheDocument();
-    expect(screen.getAllByText("0.0 pp")).toHaveLength(8);
+    expect(screen.getAllByText("0.0 pp")).toHaveLength(9);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     const calls = callsOf(stub);
