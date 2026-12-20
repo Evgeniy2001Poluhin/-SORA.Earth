@@ -1,8 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { calibrationApi } from "@/api/endpoints/calibration";
-import type { EvaluateResponse } from "@/api/types";
+import type { EvaluateResponse, UncertaintyResponse } from "@/api/types";
 import { calculationModelText, compareModelPrediction } from "./calculationModel";
 import { SUCCESS_PROBABILITY_NOTE } from "./successProbabilityNote";
+import { PROJECT_NUMBERS, projectNumberError } from "@/lib/projectNumbers";
 import "./uncertainty.css";
 
 interface Props {
@@ -22,33 +23,61 @@ const CONF_COLOR: Record<string, string> = {
   low:    "#EF4444",
 };
 
-export function UncertaintyCard({ payload, evaluation, revision }: Props) {
-  const body = {
-    budget: Number(payload.budget_usd ?? 0),
-    co2_reduction: Number(payload.co2_reduction_tons_per_year ?? 0),
-    social_impact: Number(payload.social_impact_score ?? 0),
-    duration_months: Number(payload.project_duration_months ?? 1),
-  };
+function usableVotes(mean: unknown, trees?: UncertaintyResponse["tree_distribution"]): mean is number {
+  if (!trees || typeof mean !== "number" || !Number.isFinite(mean) || mean < 0 || mean > 1) return false;
+  const { n_trees: count, votes_for: yes, min, max } = trees;
+  if (!Number.isSafeInteger(count) || count <= 0 ||
+      !Number.isSafeInteger(yes) || yes < 0 || yes > count) return false;
 
-  const hasBudget = Number.isFinite(body.budget) && body.budget > 0;
+  // Older responses omit both extremes. When available, they also tell us
+  // if every tree (or no tree) reached the inclusive 0.5 voting threshold.
+  const hasRange = min !== undefined || max !== undefined;
+  if (hasRange && (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max > 1 || min > max ||
+      (min >= 0.5) !== (yes === count) || (max >= 0.5) !== (yes > 0))) return false;
+
+  // A vote is not a probability. Bound the mean by the possible values
+  // in each voting group rather than requiring it to equal the vote share.
+  const share = yes / count;
+  const low = hasRange ? min : 0;
+  const high = hasRange ? max : 1;
+  const least = share * Math.max(low, 0.5) + (1 - share) * low;
+  const most = share * high + (1 - share) * Math.min(high, 0.5);
+  return mean >= least - 1e-12 && mean <= most + 1e-12;
+}
+
+export function UncertaintyCard({ payload, evaluation, revision }: Props) {
+  const { budget_usd, co2_reduction_tons_per_year, social_impact_score, project_duration_months } = payload;
+  // Historical records use the full API social scale, including zero.
+  const hasValidInputs =
+    budget_usd !== undefined && !projectNumberError("budget_usd", budget_usd) &&
+    co2_reduction_tons_per_year !== undefined && !projectNumberError("co2_reduction_tons_per_year", co2_reduction_tons_per_year) &&
+    social_impact_score !== undefined && Number.isFinite(social_impact_score) &&
+    social_impact_score >= 0 && social_impact_score <= PROJECT_NUMBERS.social_impact_score.max &&
+    project_duration_months !== undefined && !projectNumberError("project_duration_months", project_duration_months);
+  const body = hasValidInputs ? {
+    budget: budget_usd,
+    co2_reduction: co2_reduction_tons_per_year,
+    social_impact: social_impact_score,
+    duration_months: project_duration_months,
+  } : undefined;
   const isFormulaEstimate = evaluation?.model_identity === "formula:macro";
   const q = useQuery({
     queryKey: ["uncertainty", body, revision, evaluation?.model_identity, evaluation?.success_probability],
-    queryFn: () => calibrationApi.uncertainty(body),
-    enabled: hasBudget && !isFormulaEstimate,
+    queryFn: body && !isFormulaEstimate ? () => calibrationApi.uncertainty(body) : skipToken,
     refetchOnMount: "always",
   });
-  if (!hasBudget) return null;
+  if (budget_usd === undefined || !Number.isFinite(budget_usd) || budget_usd <= 0) return null;
+  if (!body && !isFormulaEstimate) {
+    return <p className="muted" role="status">Tree vote is unavailable. Check the project inputs.</p>;
+  }
 
   const mean = q.data?.prediction?.mean;
-  const nTrees = q.data?.tree_distribution?.n_trees;
-  const votesFor = q.data?.tree_distribution?.votes_for;
-  // A unanimous vote against success can legitimately return zero.
-  const usable = typeof mean === "number" && Number.isFinite(mean) && mean >= 0 && mean <= 1 &&
-    typeof nTrees === "number" && Number.isInteger(nTrees) && nTrees > 0 &&
-    typeof votesFor === "number" && Number.isInteger(votesFor) && votesFor >= 0 && votesFor <= nTrees;
+  const trees = q.data?.tree_distribution;
+  const usable = usableVotes(mean, trees);
   const confidence = q.data?.confidence;
-  const showAgreement = confidence === "high" || confidence === "medium" || confidence === "low";
+  const std = trees?.std;
+  const showAgreement = typeof std === "number" && Number.isFinite(std) && std >= 0 && std <= 0.5 &&
+    confidence === (std < 0.1 ? "high" : std < 0.2 ? "medium" : "low");
   const loading = q.isPending || q.isFetching;
   const match = compareModelPrediction(evaluation, q.data);
   const mismatch = usable && (match === "model_mismatch" || match === "prediction_mismatch");
@@ -83,7 +112,7 @@ export function UncertaintyCard({ payload, evaluation, revision }: Props) {
           </div>
           <div className="muted">Mean probability across trees</div>
           <div style={{ color: "var(--muted)" }}>
-            {votesFor} of {nTrees} trees vote for success
+            {trees?.votes_for} of {trees?.n_trees} trees vote for success
           </div>
         </div>
       ) : (

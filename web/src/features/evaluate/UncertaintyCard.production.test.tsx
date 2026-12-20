@@ -34,9 +34,9 @@ const PAYLOAD = {
 const SERVER_UNCERTAINTY = {
   probability: 60,
   prediction: { mean: 0.6, median: 0.6, lower_90: 0.5, upper_90: 0.7 },
-  tree_distribution: { std: 0.02, n_trees: 33, min: 0.45, max: 0.75, p5: 0.5, p95: 0.7, votes_for: 20 },
+  tree_distribution: { std: 0.12, n_trees: 33, min: 0.45, max: 0.75, p5: 0.5, p95: 0.7, votes_for: 20 },
   confidence: "medium",
-  uncertainty: { method: "RF tree variance", mean: 60, std: 2, ci_90: [50, 70], n_trees: 33 },
+  uncertainty: { method: "RF tree variance", mean: 60, std: 12, ci_90: [50, 70], n_trees: 33 },
   reliability: "medium",
 };
 
@@ -49,6 +49,47 @@ describe("the guard on these tests", () => {
 describe("UncertaintyCard on the production path", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    [{ ...PAYLOAD, co2_reduction_tons_per_year: undefined }],
+    [{ ...PAYLOAD, social_impact_score: undefined }],
+    [{ ...PAYLOAD, project_duration_months: undefined }],
+    [{ ...PAYLOAD, co2_reduction_tons_per_year: Number.NaN }],
+    [{ ...PAYLOAD, social_impact_score: Number.POSITIVE_INFINITY }],
+    [{ ...PAYLOAD, project_duration_months: 0 }],
+    [{ ...PAYLOAD, project_duration_months: 1.5 }],
+    [{ ...PAYLOAD, budget_usd: 999 }],
+    [{ ...PAYLOAD, co2_reduction_tons_per_year: 10001 }],
+    [{ ...PAYLOAD, social_impact_score: 11 }],
+    [{ ...PAYLOAD, budget_usd: Number.NaN }],
+  ])("does not request or offer retry for invalid inputs %j", (payload) => {
+    const fetchStub = stubJson(SERVER_UNCERTAINTY);
+    renderWithQuery(<UncertaintyCard payload={payload} />);
+
+    expect(callsOf(fetchStub)).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Retry tree vote" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/trees vote for success/)).not.toBeInTheDocument();
+  });
+
+  it("preserves valid zero and fractional inputs", async () => {
+    const fetchStub = stubJson(SERVER_UNCERTAINTY);
+    renderWithQuery(<UncertaintyCard payload={{ ...PAYLOAD, budget_usd: 150000.5, co2_reduction_tons_per_year: 0, social_impact_score: 0 }} />);
+
+    await waitFor(() => expect(callsOf(fetchStub)).toHaveLength(1));
+    expect(callsOf(fetchStub)[0].body).toMatchObject({ budget: 150000.5, co2_reduction: 0, social_impact: 0, duration_months: 24 });
+  });
+
+  it("clears old votes and prevents retry when inputs become invalid", async () => {
+    const fetchStub = stubJson(SERVER_UNCERTAINTY);
+    const { rerender } = renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
+    expect(await screen.findByText("20 of 33 trees vote for success")).toBeInTheDocument();
+
+    rerender(<UncertaintyCard payload={{ ...PAYLOAD, co2_reduction_tons_per_year: undefined }} />);
+    expect(screen.getByRole("status")).toHaveTextContent(/check the project inputs/i);
+    expect(screen.queryByText("20 of 33 trees vote for success")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry tree vote" })).not.toBeInTheDocument();
+    expect(callsOf(fetchStub)).toHaveLength(1);
   });
 
   it("asks the uncertainty endpoint rather than answering from canned data", async () => {
@@ -68,7 +109,6 @@ describe("UncertaintyCard on the production path", () => {
 
     const { container } = renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
 
-    // 20 of 33 trees vote for success, not the canned 72 of 100.
     await waitFor(() => expect(screen.getByText("20 of 33 trees vote for success")).toBeInTheDocument(), { timeout: 3000 });
     expect(screen.getByText("60.0%")).toBeInTheDocument();
     // The badge reads the spread of the tree votes, not a confidence level (F033).
@@ -105,6 +145,12 @@ describe("UncertaintyCard on the production path", () => {
     {},
     { prediction: { mean: 0.6 }, tree_distribution: { n_trees: 33 } },
     { prediction: { mean: 0.6 }, tree_distribution: { n_trees: 33, votes_for: 34 } },
+    { prediction: { mean: 0 }, tree_distribution: { n_trees: 10, votes_for: 1 } },
+    { prediction: { mean: 0.99 }, tree_distribution: { n_trees: 10, votes_for: 8 } },
+    { prediction: { mean: 0.6 }, tree_distribution: { n_trees: 10, votes_for: 8, min: 0.51, max: 0.75 } },
+    { prediction: { mean: 0.4 }, tree_distribution: { n_trees: 10, votes_for: 1, min: 0.1, max: 0.49 } },
+    { prediction: { mean: 0.6 }, tree_distribution: { n_trees: 10, votes_for: 8, min: 0, max: 0.55 } },
+    { prediction: { mean: 0.6 }, tree_distribution: { n_trees: 1e17, votes_for: 1e17 } },
   ])("labels unusable votes in a successful response %j", async (payload) => {
     stubJson(payload);
     const { container } = renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
@@ -112,6 +158,17 @@ describe("UncertaintyCard on the production path", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("No usable tree votes were returned.");
     expect(screen.getByRole("button", { name: "Retry tree vote" })).toBeVisible();
     expect(container.textContent ?? "").not.toMatch(/\d+\.\d%|trees vote for success/);
+  });
+
+  it("counts a tree at the threshold as a yes and hides contradictory agreement", async () => {
+    stubJson({
+      prediction: { mean: 0.5 },
+      tree_distribution: { n_trees: 4, votes_for: 4, min: 0.5, max: 0.5, std: 0 },
+      confidence: "low",
+    });
+    renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
+    expect(await screen.findByText("4 of 4 trees vote for success")).toBeVisible();
+    expect(screen.queryByText(/TREE AGREEMENT/)).not.toBeInTheDocument();
   });
 
   it("labels a failed request and retries the same model inputs", async () => {
@@ -206,7 +263,7 @@ describe("UncertaintyCard on the production path", () => {
     const unanimousNo = {
       ...SERVER_UNCERTAINTY,
       prediction: { mean: 0, median: 0, lower_90: 0, upper_90: 0 },
-      tree_distribution: { ...SERVER_UNCERTAINTY.tree_distribution, votes_for: 0 },
+      tree_distribution: { std: 0, min: 0, max: 0, p5: 0, p95: 0, n_trees: 33, votes_for: 0 },
     };
     stubJson(unanimousNo);
 

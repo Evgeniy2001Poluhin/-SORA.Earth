@@ -32,6 +32,9 @@ describe("UncertaintyCard in mock mode", () => {
     expect(Number.isFinite(data.tree_distribution.votes_for)).toBe(true);
     expect(data.tree_distribution.votes_for).toBeGreaterThanOrEqual(0);
     expect(data.tree_distribution.votes_for).toBeLessThanOrEqual(data.tree_distribution.n_trees);
+    // Every tree in the synthetic example assigns at least 0.5 to class 1.
+    expect(data.tree_distribution.min).toBeGreaterThanOrEqual(0.5);
+    expect(data.tree_distribution.votes_for).toBe(data.tree_distribution.n_trees);
   });
 
   it("renders the mean probability and tree vote", async () => {
