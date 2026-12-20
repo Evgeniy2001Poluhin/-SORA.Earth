@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceDot, ResponsiveContainer } from "recharts";
 import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateProjectRequest } from "@/api/types";
+import { immediateCalculationOptions } from "@/app/queryClient";
 import { ApiError } from "@/api/client";
 import { isEsgScore } from "@/lib/format";
 import { isSessionEnded, session } from "@/lib/session";
@@ -40,7 +41,7 @@ const TORNADO_ROWS = [
 ] as const;
 
 export function WhatIf({ form, lastRun }: Props) {
-  const wi = useMutation({ mutationFn: evaluateApi.whatIf });
+  const wi = useMutation({ ...immediateCalculationOptions, mutationFn: evaluateApi.whatIf });
   const base = lastRun || form;
   const [paramKey, setParamKey] = useState<SweepKey>("budget_usd");
   const [sweepData, setSweepData] = useState<SweepPoint[]>([]);

@@ -259,6 +259,31 @@ describe("analysis uses the submitted evaluation", () => {
     expect(saves(stub)).toHaveLength(2);
   });
 
+  it.each([
+    ["Monte Carlo", "Run 100", SIM_URL],
+    ["Country Ranking", null, "/api/v1/evaluate/ranking"],
+    ["Project", "Retry SHAP explanation", "/api/v1/predict/explain"],
+  ] as const)("does not replay the offline %s analysis after leaving the evaluation", async (tab, action, endpoint) => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201));
+    const { queryClient, rerender } = renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    await screen.findByRole("button", { name: "Retry SHAP explanation" });
+    const attempts = () => callsOf(stub).filter(c => c.url === endpoint).length;
+    const before = attempts();
+    try {
+      onlineManager.setOnline(false);
+      if (tab !== "Project") await user.click(screen.getByRole("button", { name: tab }));
+      if (action) await user.click(screen.getByRole("button", { name: action }));
+      rerender(<p>Left evaluation</p>);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(attempts()).toBe(before);
+    expect(saves(stub)).toHaveLength(1);
+  });
+
   it("uses the last submitted values for Monte Carlo and the tree vote after a draft edit", async () => {
     const stub = serve(() => jsonResponse({}), [
       ["POST", SIM_URL, () => jsonResponse(SIMULATION)],

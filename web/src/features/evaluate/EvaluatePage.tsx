@@ -176,9 +176,9 @@ export function EvaluatePage() {
       evaluateApi.save(payload, { variantOf: source }),
   });
   const { data: ranking, status: rankingStatus, mutate: requestRanking, reset: resetRanking } =
-    useMutation({ mutationFn: evaluateApi.ranking });
-  const mcMut = useMutation({ mutationFn: evaluateApi.monteCarlo });
-  const explainMut = useMutation({ mutationFn: evaluateApi.explain });
+    useMutation({ ...immediateCalculationOptions, mutationFn: evaluateApi.ranking });
+  const mcMut = useMutation({ ...immediateCalculationOptions, mutationFn: evaluateApi.monteCarlo });
+  const explainMut = useMutation({ ...immediateCalculationOptions, mutationFn: evaluateApi.explain });
   // A scored result is one that carries a score. `evalMut.data` being `{}` —
   // a 200 with an empty body — used to pass the `!result` guard below, reach
   // `fmtNum(result.budget_usd)` with `undefined`, and take the whole page

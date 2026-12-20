@@ -12,7 +12,8 @@
  * request from rendering three bars all reading "no effect" as if measured.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -238,6 +239,36 @@ describe("WhatIf on the production path", () => {
     // is a control, not a tornado row, so the labels are read from .wi-lbl.
     const labels = Array.from(container.querySelectorAll(".wi-lbl")).map((n) => n.textContent);
     expect(labels).toEqual(["CO2 +20 t/yr", "Budget +$30,000"]);
+  });
+
+  it("discards offline sensitivity after the debounce even if the page closes before reconnect", async () => {
+    const fetch = stubJson(SERVER_WHATIF);
+    const { queryClient, rerender } = renderWithQuery(<WhatIf form={FORM} lastRun={FORM} />);
+    try {
+      onlineManager.setOnline(false);
+      await waitFor(() => expect(queryClient.isMutating() > 0 || !!screen.queryByRole("alert")).toBe(true));
+      rerender(<p>Left sensitivity</p>);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("lets a user retry offline sensitivity with the last submitted values", async () => {
+    const fetch = stubJson(SERVER_WHATIF);
+    try {
+      onlineManager.setOnline(false);
+      renderWithQuery(<WhatIf form={{ ...FORM, budget_usd: 250000 }} lastRun={FORM} />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Sensitivity calculation failed.");
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Retry sensitivity" }));
+    expect(await screen.findByText("CO2 +20 t/yr")).toBeVisible();
+    expect(callsOf(fetch)).toHaveLength(1);
+    expect(callsOf(fetch)[0].body).toMatchObject({ budget: 150000 });
   });
 
   it("identifies a failed sensitivity request and retries the same submitted inputs", async () => {
