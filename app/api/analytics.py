@@ -1,13 +1,14 @@
 """Analytics endpoints for ESG benchmarking and model health."""
-from typing import List
+from typing import Annotated, List
 
 from fastapi import APIRouter, Query, HTTPException, Request, Depends, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, WrapValidator, model_validator
 
 from app.api.infra import admin_auth
 from app.auth import UserInfo, require_auth
 from app.project_access import shared_data_predicate
-from app.schemas import PredictionLogView
+from app.schemas import PROJECT_CO2_MAX, PredictionLogView
+from app.validators import normalize_flat_project
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -37,12 +38,24 @@ class MonteCarloRequest(BaseModel):
 
 
 class ModelCompareRequest(BaseModel):
+    """One project, using either comparison or evaluation field names."""
+
     name: str = "Test Project"
-    budget: float = Field(100000, gt=0)
-    co2_reduction: float = Field(50, gt=0)
+    budget: float = Field(100000, gt=0, le=1e12)
+    co2_reduction: float = Field(50, ge=0, le=PROJECT_CO2_MAX)
     social_impact: float = Field(7, ge=1, le=10)
     duration_months: int = Field(24, ge=1, le=360)
     region: str = "Germany"
+
+    _normalize = model_validator(mode="before")(normalize_flat_project)
+
+
+def _comparison_body(value, handler):
+    # A default validation failure can include the whole project or a field value.
+    try:
+        return handler(value)
+    except ValidationError:
+        raise HTTPException(422, "Invalid project for model comparison") from None
 
 
 @router.post("/monte-carlo", summary="Monte Carlo risk simulation (GONE)")
@@ -67,7 +80,7 @@ async def monte_carlo_simulation(req: MonteCarloRequest, _: None = Depends(monte
 
 
 @router.post("/model-compare", summary="Compare all ML models on a project")
-async def model_compare(project: ModelCompareRequest):
+async def model_compare(project: Annotated[ModelCompareRequest, WrapValidator(_comparison_body)]):
     # The real models, not hand-written linear formulas (#323). This used to
     # compute four "probabilities" from a weighted sum of the inputs and label
     # them RandomForest / XGBoost / NeuralNet / StackingEnsemble -- numbers with
@@ -82,15 +95,20 @@ async def model_compare(project: ModelCompareRequest):
         budget=project.budget, co2_reduction=project.co2_reduction,
         social_impact=project.social_impact, duration_months=project.duration_months,
     )
-    feats_9 = m.make_features_base(legacy)
+    # Capture the forest, its transform and its threshold before a reload
+    # can replace the individual compatibility globals.
+    current = m.champion
+    if current is None or current.model is None or current.scaler is None:
+        raise HTTPException(503, "Forest unavailable")
+    feats_9 = m.make_features(legacy, feature_scaler=current.scaler)
     feats_7 = m.make_features_xgb(legacy)
 
     # RandomForest, and neural network only when its weights are loaded (#320).
     # XGBoost removed (FINDING-9): returns constant 93.73%. The ensemble is the
     # blend of whatever ran, as /predict/stacking serves it.
-    probabilities = _base_probabilities(m.rf_model, m.xgb_model, m.nn_model, feats_9, feats_7)
+    probabilities = _base_probabilities(current.model, m.xgb_model, m.nn_model, feats_9, feats_7)
     ens_p = _blend(probabilities)
-    thr = m.best_threshold
+    thr = current.best_threshold
 
     display = {"rf": "RandomForest", "nn": "NeuralNet"}
     models = {

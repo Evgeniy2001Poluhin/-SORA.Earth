@@ -47,6 +47,60 @@ def test_the_neural_network_appears_only_when_loaded(client):
         assert "NeuralNet" in body["models"]
 
 
+def test_reload_during_features_keeps_rf_transform_and_threshold_on_one_champion(client, monkeypatch):
+    from types import SimpleNamespace
+    import app.main as m
+    import app.api.predict as predict
+
+    old = SimpleNamespace(model=object(), scaler=object(), best_threshold=0.25)
+    new = SimpleNamespace(model=object(), scaler=object(), best_threshold=0.75)
+    monkeypatch.setattr(m, "champion", old)
+    monkeypatch.setattr(m, "rf_model", old.model)
+    monkeypatch.setattr(m, "scaler", old.scaler)
+    monkeypatch.setattr(m, "best_threshold", old.best_threshold)
+    transformed = object()
+    seen_scalers = []
+
+    def build(*args, **kwargs):
+        seen_scalers.append(kwargs.get("feature_scaler"))
+        monkeypatch.setattr(m, "champion", new)
+        monkeypatch.setattr(m, "rf_model", new.model)
+        monkeypatch.setattr(m, "scaler", new.scaler)
+        monkeypatch.setattr(m, "best_threshold", new.best_threshold)
+        return transformed
+
+    monkeypatch.setattr(m, "make_features_base", build)
+    monkeypatch.setattr(m, "make_features", build)
+    monkeypatch.setattr(m, "make_features_xgb", lambda *_: object())
+    observed = {}
+
+    def probabilities(rf, _xgb, _nn, features, _xgb_features):
+        observed.update(model=rf, features=features)
+        return {"rf": 0.6}
+
+    monkeypatch.setattr(predict, "_base_probabilities", probabilities)
+    monkeypatch.setattr(predict, "_blend", lambda probs: probs["rf"])
+    response = client.post(URL, json=PAYLOAD)
+
+    assert response.status_code == 200, response.text
+    assert observed == {"model": old.model, "features": transformed}
+    assert seen_scalers == [old.scaler]
+    assert response.json()["threshold"] == old.best_threshold
+    assert response.json()["models"]["RandomForest"] == {"probability": 60.0, "prediction": 1}
+
+
+def test_unusable_champion_scaler_returns_503_without_estimates(client, monkeypatch):
+    from dataclasses import replace
+    import app.main as m
+
+    monkeypatch.setattr(m, "champion", replace(m.champion, scaler=None))
+    response = client.post(URL, json=PAYLOAD)
+
+    assert response.status_code == 503
+    assert "models" not in response.json()
+    assert "threshold" not in response.json()
+
+
 def test_the_shape_and_ensemble_are_preserved(client):
     body = client.post(URL, json=PAYLOAD).json()
     assert set(body) == {"models", "best_model", "threshold"}

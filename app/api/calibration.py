@@ -1,6 +1,5 @@
 """Calibration & uncertainty endpoints for thesis."""
 import io
-import math
 from typing import Annotated
 
 from fastapi import Response
@@ -13,6 +12,7 @@ from pydantic import BeforeValidator
 
 from app.paths import data_dir, models_dir
 from app.schemas import PROJECT_CO2_MAX, UncertaintyOk
+from app.validators import normalize_flat_project
 
 router = APIRouter(tags=["calibration"])
 
@@ -21,35 +21,11 @@ MAX_RELIABILITY_ROWS = 200
 
 
 def _flat_project(value: object) -> dict:
-    """Check both spellings before Pydantic picks one or coerces a boolean.
-
-    Keep the raw fields for each route's own limits and omission defaults.
-    Reject non-objects here, before a default 422 can echo the entire body.
-    """
-    if not isinstance(value, dict) or "project" in value or "projects" in value:
-        raise HTTPException(422, "Expected one flat project")
-    if "country" in value and "region" in value and value["country"] != value["region"]:
-        raise HTTPException(422, "Conflicting country and region")
-
-    for field, alias in (
-        ("budget", "budget_usd"),
-        ("co2_reduction", "co2_reduction_tons_per_year"),
-        ("social_impact", "social_impact_score"),
-        ("duration_months", "project_duration_months"),
-    ):
-        number = None
-        for key in (field, alias):
-            if key not in value:
-                continue
-            raw = value[key]
-            try:
-                current = float(raw)
-            except (TypeError, ValueError, OverflowError):
-                raise HTTPException(422, f"Invalid {field}") from None
-            if isinstance(raw, bool) or not math.isfinite(current) or (number is not None and current != number):
-                raise HTTPException(422, f"Invalid or conflicting {field}")
-            number = current
-    return value
+    # Do not let a default Pydantic error echo the submitted project.
+    try:
+        return normalize_flat_project(value)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 FlatProject = Annotated[dict, BeforeValidator(_flat_project)]
@@ -265,23 +241,20 @@ def calibration_discrepancy(project: FlatProject):
     from app.schemas import ProjectInput as EvaluationInput
     from app.validators import ProjectInput as PI
 
-    def project_value(field, alias, default):
-        return float(project.get(field, project.get(alias, default)))
-
     try:
-        carbon = project_value("co2_reduction", "co2_reduction_tons_per_year", 50)
+        carbon = float(project.get("co2_reduction", 50))
         if carbon > PROJECT_CO2_MAX:
             raise ValueError("co2_reduction")
         p_in = PI(
-            budget=project_value("budget", "budget_usd", 10000),
+            budget=float(project.get("budget", 10000)),
             co2_reduction=carbon,
-            social_impact=project_value("social_impact", "social_impact_score", 5),
-            duration_months=project_value("duration_months", "project_duration_months", 12),
+            social_impact=float(project.get("social_impact", 5)),
+            duration_months=float(project.get("duration_months", 12)),
         )
     except (TypeError, ValueError, OverflowError):
         raise HTTPException(422, "Invalid project measurements") from None
     cat = project.get("category", "Solar Energy")
-    reg = project.get("region", project.get("country", "Europe"))
+    reg = project.get("region", "Europe")
     if any(v is not None and not isinstance(v, str) for v in (cat, reg)):
         raise HTTPException(422, "Invalid category or region")
     if "country" in project:
