@@ -28,7 +28,7 @@ PG_PORT="${E2E_PG_PORT:-15433}"
 BACKEND_PORT="${E2E_BACKEND_PORT:-18765}"  # never 8000: the development stack owns that
 PG_MODE="${E2E_PG_MODE:-docker}"
 SERVE_ONLY="${E2E_SERVE_ONLY:-0}"
-CLOSED_PILOT="${E2E_CLOSED_PILOT:-0}"
+CLOSED_PILOT="${E2E_CLOSED_PILOT-0}"
 SKIP_BROWSER_INSTALL="${E2E_SKIP_BROWSER_INSTALL:-0}"
 PG_PASSWORD="test2026"
 DATABASE_URL="postgresql://sora:${PG_PASSWORD}@127.0.0.1:${PG_PORT}/sora_earth"
@@ -51,7 +51,7 @@ LOG_DIR="$(mktemp -d /tmp/sora-e2e-ownership.XXXXXX)"
 # Invalidate earlier success even if setup exits before Playwright starts.
 RUN_ID="${LOG_DIR##*/}"
 if [ "$SERVE_ONLY" = 0 ]; then
-  (cd "$SCRIPT_DIR" && SORA_E2E_RUN_ID="$RUN_ID" node --experimental-strip-types generate-report.ts --begin)
+  (cd "$SCRIPT_DIR" && E2E_CLOSED_PILOT="$CLOSED_PILOT" SORA_E2E_RUN_ID="$RUN_ID" node --experimental-strip-types generate-report.ts --begin)
 fi
 UVICORN_LOG="$LOG_DIR/uvicorn.log"
 UVICORN_PID=""
@@ -205,5 +205,5 @@ cd "$SCRIPT_DIR"
 status=0
 "${SAFE_ENV[@]}" BASE_URL="$BASE" E2E_PYTHON="$PY" E2E_CLOSED_PILOT="$CLOSED_PILOT" \
   SORA_E2E_RUN_ID="$RUN_ID" npx playwright test || status=$?
-SORA_E2E_RUN_ID="$RUN_ID" SORA_E2E_RUNNER_EXIT="$status" node --experimental-strip-types generate-report.ts
+E2E_CLOSED_PILOT="$CLOSED_PILOT" SORA_E2E_RUN_ID="$RUN_ID" SORA_E2E_RUNNER_EXIT="$status" node --experimental-strip-types generate-report.ts
 exit "$status"

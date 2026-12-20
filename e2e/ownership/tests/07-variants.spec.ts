@@ -9,18 +9,20 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
  await createSpecialist(baseURL!,admin,owner);await createSpecialist(baseURL!,admin,other);
  await signInUI(page,owner,SPECIALIST_PASSWORD,'/history');
  const banner=page.getByRole('complementary',{name:'Условия закрытого пилота'});
- const checkPilotBanner=async()=>{
-  if(process.env.E2E_CLOSED_PILOT==='1'){
+ const closedPilot=process.env.E2E_CLOSED_PILOT==='1';
+ const mode=closedPilot?'closed_pilot':'standard';
+ const checkPilotBanner=(screen:'history'|'evaluation')=>test.step('pilot banner: '+screen+' '+mode,async()=>{
+  if(closedPilot){
    await expect(banner).toBeVisible();
    await expect(banner).toContainText('Вводите вымышленные данные. Модельная вероятность экспериментальная.');
   }else{
    await expect(banner).toHaveCount(0);
   }
- };
- await checkPilotBanner();
+ });
+ await checkPilotBanner('history');
  const token=(await sessionToken(page))!;
  const source=await saveThroughUI(page,'Оригинал — solar');
- await checkPilotBanner();
+ await checkPilotBanner('evaluation');
  const before=await getRecord(baseURL!,token,source);expect(before.status).toBe(200);
  // Use SPA navigation: repeated full reloads also charge all static assets
  // to the real 100/minute request budget; the limiter remains unchanged.

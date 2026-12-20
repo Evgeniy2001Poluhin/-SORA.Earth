@@ -92,6 +92,17 @@ exit successfully. An older JSON from the same commit cannot certify a new
 run. Keep the summary produced by the runner. Manually generating a summary
 without its run ID and exit result will reject a runner-bound JSON.
 
+CI builds the standard SPA with `E2E_CLOSED_PILOT=0`. For the closed pilot,
+run `E2E_CLOSED_PILOT=1 bash e2e/ownership/run-local.sh` from the repo root.
+The same flag drives the build, Playwright and the report. Scenario 07 checks
+the banner on History and again after saving on Evaluate at 1280 and 390 px.
+The pilot requires the warning text and the standard build requires the
+banner to be absent. The report records the requested `expected_build_mode`.
+Use `verified_build_mode` only after verification passes. It stays null for
+incomplete or rejected runs, including older results without mode evidence.
+A verified mode describes the tested UI only. It cannot certify a deployment
+or validate the model with real projects.
+
 Each scenario must pass on attempt zero with no additional attempts or errors.
 Scenario 03 must record both CSV download steps once, in order, within the
 same isolation attempt. A missing, failed or unfinished step invalidates
@@ -116,6 +127,8 @@ The example below abbreviates the scenario list.
 {
   "timestamp": "2026-10-28T...",
   "commit_sha": "abc123...",
+  "expected_build_mode": "standard",
+  "verified_build_mode": "standard",
   "node_version": "v22.x.x",
   "playwright_version": "^1.50.0",
   "scenarios": [

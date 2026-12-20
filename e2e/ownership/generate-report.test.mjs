@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const inventory = JSON.parse(execFileSync(process.execPath, [
   'node_modules/@playwright/test/cli.js', 'test', '--list', '--reporter=json',
-], {cwd: root, encoding: 'utf8', env: {...process.env, SORA_E2E_RUN_ID: 'fixture'}}));
+], {cwd: root, encoding: 'utf8', env: {...process.env, E2E_CLOSED_PILOT: '0', SORA_E2E_RUN_ID: 'fixture'}}));
 assert.equal(inventory.config.metadata.soraRun, 'fixture');
+assert.equal(inventory.config.metadata.soraClosedPilot, '0');
 // Manual fixtures have no runner. The launch-specific cases set their own ID.
 delete inventory.config.metadata.soraRun;
 function discovered(suite) {
@@ -37,7 +38,19 @@ isolationAttempt(specs).steps = [
   {title: 'after switching accounts the browser downloads only the CSV header', duration: 11},
 ];
 
-function generate(t, report, {run, exit, begin = false} = {}) {
+function variantSteps(rows, mode) {
+  const variants = rows.filter(s => s.file === '07-variants.spec.ts');
+  assert.equal(variants.length, 2);
+  for (const spec of variants) {
+    spec.tests[0].results[0].steps = ['history', 'evaluation'].map(screen => ({
+      title: 'pilot banner: ' + screen + ' ' + mode, duration: 1,
+    }));
+  }
+  return variants;
+}
+variantSteps(specs, 'standard');
+
+function generate(t, report, {run, exit, begin = false, flag = '0'} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sora-report-test-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   mkdirSync(join(dir, 'test-results'));
@@ -47,7 +60,7 @@ function generate(t, report, {run, exit, begin = false} = {}) {
     writeFileSync(join(dir, 'test-results/results.json'),
       typeof report === 'string' ? report : JSON.stringify({stats, ...report}));
   }
-  const env = {...process.env, SORA_E2E_RUN_ID: run, SORA_E2E_RUNNER_EXIT: exit};
+  const env = {...process.env, E2E_CLOSED_PILOT: flag, SORA_E2E_RUN_ID: run, SORA_E2E_RUNNER_EXIT: exit};
   const result = spawnSync(process.execPath, [
     '--experimental-strip-types', join(root, 'generate-report.ts'),
     ...(begin ? ['--begin'] : []),
@@ -159,6 +172,8 @@ test('begin invalidates previous success before local setup can fail', t => {
   assert.equal(result.verification.passed, false);
   assert.equal(result.summary.total, 0);
   assert.equal(result.run_id, 'current');
+  assert.equal(result.expected_build_mode, 'standard');
+  assert.equal(result.verified_build_mode, null);
 });
 
 test('same revision and matching run with clean exit can certify the suite', t => {
@@ -216,5 +231,44 @@ for (const field of ['title', 'file', 'revision', 'status', 'duration']) {
     assert.equal(result.status, 1);
     assert.equal(result.verification.passed, false);
     assert.ok(!JSON.stringify(result).includes(marker));
+  });
+}
+
+for (const [flag, mode] of [['0', 'standard'], ['1', 'closed_pilot']]) {
+  test('build mode matches the browser evidence for ' + mode, t => {
+    const report = structuredClone(sameRevision('mode'));
+    report.config.metadata.soraClosedPilot = flag;
+    variantSteps(report.suites[0].specs, mode);
+    const result = generate(t, report, {flag, run: 'mode', exit: '0'});
+    assert.equal(result.status, 0);
+    assert.equal(result.expected_build_mode, mode);
+    assert.equal(result.verified_build_mode, mode);
+  });
+}
+
+for (const [name, change] of [
+  ['missing flag', meta => { delete meta.soraClosedPilot; }],
+  ['opposite flag', meta => { meta.soraClosedPilot = '0'; }],
+  ['boolean flag', meta => { meta.soraClosedPilot = true; }],
+  ['missing mobile checks', (_, mobile) => { delete mobile.steps; }],
+  ['failed desktop check', (_, _mobile, desktop) => { desktop.steps[1].error = {message: 'fixture'}; }],
+  ['extra opposite mode', (_, mobile) => {
+    mobile.steps.push({title: 'pilot banner: history standard', duration: 1});
+  }],
+  ['reversed checks', (_, mobile) => mobile.steps.reverse()],
+  ['unfinished check', (_, mobile) => { mobile.steps[0].duration = -1; }],
+  ['ordinary banner evidence', (_, mobile) => { mobile.steps[0].title = 'pilot banner: history standard'; }],
+]) {
+  test('build mode rejects ' + name + ' with matching SHA and run', t => {
+    const report = structuredClone(sameRevision('mode'));
+    report.config.metadata.soraClosedPilot = '1';
+    const rows = variantSteps(report.suites[0].specs, 'closed_pilot');
+    const attempt = width => rows.find(r => r.title.includes(width + 'px')).tests[0].results[0];
+    change(report.config.metadata, attempt(390), attempt(1280));
+    const result = generate(t, report, {flag: '1', run: 'mode', exit: '0'});
+    assert.equal(result.status, 1);
+    assert.equal(result.verification.passed, false);
+    assert.match(result.verification.issues.join(' '), /build mode|banner/);
+    assert.equal(result.verified_build_mode, null);
   });
 }

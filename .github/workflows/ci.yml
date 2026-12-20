@@ -1511,6 +1511,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
+      E2E_CLOSED_PILOT: "0"
       SORA_E2E_RUN_ID: "${{ github.run_id }}-${{ github.run_attempt }}"
       DATABASE_URL: "postgresql://sora:sora2026@localhost:5432/sora_earth"
     steps:
@@ -1552,6 +1553,7 @@ jobs:
         # app/main.py serves at / and every SPA route.
         env:
           VITE_API_BASE: /api/v1
+          VITE_CLOSED_PILOT: "${{ env.E2E_CLOSED_PILOT }}"
         run: |
           cd web
           npm ci

@@ -22,8 +22,11 @@ interface PwReport {
   suites: PwSuite[];
   stats: {expected: number; skipped: number; unexpected: number; flaky: number};
   errors: unknown[];
-  config?: {metadata?: {soraCommit?: string; soraRun?: string}};
+  config?: {metadata?: {soraCommit?: string; soraRun?: string; soraClosedPilot?: string}};
 }
+const pilotFlag = process.env.E2E_CLOSED_PILOT ?? '0';
+const expectedBuildMode = pilotFlag === '1' ? 'closed_pilot' : pilotFlag === '0' ? 'standard' : null;
+
 interface Entry { spec: PwSpec; test: PwTest }
 
 function playwrightVersion(): string {
@@ -65,16 +68,30 @@ const csvSteps = [
   'after switching accounts the browser downloads only the CSV header',
 ];
 
-function csvDownloadsPassed(actual: Entry[]): boolean {
-  const cases = actual.filter(({spec}) =>
-    spec.file === '03-isolation.spec.ts' && spec.title.startsWith('isolation:'));
+function orderedStepsPassed(cases: Entry[], expected: string[], matches: (title: string) => boolean): boolean {
   if (cases.length !== 1 || cases[0].test.results.length !== 1) return false;
   const steps = cases[0].test.results[0].steps;
   if (!Array.isArray(steps)) return false;
-  const downloads = steps.filter(step => csvSteps.includes(step?.title));
-  return downloads.length === csvSteps.length && downloads.every((step, index) =>
-    step.title === csvSteps[index] && step.error === undefined &&
-    validDuration(step.duration));
+  const evidence = steps.filter(step => typeof step?.title === 'string' && matches(step.title));
+  return evidence.length === expected.length && evidence.every((step, index) =>
+    step.title === expected[index] && step.error === undefined && validDuration(step.duration));
+}
+
+function csvDownloadsPassed(actual: Entry[]): boolean {
+  const cases = actual.filter(({spec}) =>
+    spec.file === '03-isolation.spec.ts' && spec.title.startsWith('isolation:'));
+  return orderedStepsPassed(cases, csvSteps, title => csvSteps.includes(title));
+}
+
+// Check both screens in each viewport. Include contradictory steps in the
+// count so a mix of ordinary and pilot assertions cannot pass.
+function bannerChecksPassed(actual: Entry[], mode: string): boolean {
+  const required = ['pilot banner: history ' + mode, 'pilot banner: evaluation ' + mode];
+  return [1280, 390].every(width => {
+    const cases = actual.filter(({spec}) => spec.file === '07-variants.spec.ts' &&
+      spec.title.startsWith('linked variant journey ' + width + 'px:'));
+    return orderedStepsPassed(cases, required, title => title.startsWith('pilot banner:'));
+  });
 }
 
 function validDuration(value: number): boolean {
@@ -86,6 +103,11 @@ function verify(raw: PwReport, actual: Entry[]) {
   if (!Array.isArray(raw.errors) || raw.errors.length) issues.push('Missing or nonempty runner errors list.');
   if (!actual.length) issues.push('No test results.');
   if (!csvDownloadsPassed(actual)) issues.push('Missing or invalid account isolation CSV download steps.');
+  if (!expectedBuildMode || raw.config?.metadata?.soraClosedPilot !== pilotFlag) {
+    issues.push('Missing or mismatched build mode.');
+  } else if (!bannerChecksPassed(actual, expectedBuildMode)) {
+    issues.push('Missing or invalid pilot banner checks.');
+  }
   if (raw.stats?.expected !== actual.length || raw.stats.skipped !== 0 ||
       raw.stats.unexpected !== 0 || raw.stats.flaky !== 0) {
     issues.push('Runner counts do not confirm a complete clean run.');
@@ -180,6 +202,8 @@ function main(): void {
     timestamp: new Date().toISOString(),
     commit_sha: commit,
     run_id: process.env.SORA_E2E_RUN_ID,
+    expected_build_mode: expectedBuildMode,
+    verified_build_mode: issues.length === 0 ? expectedBuildMode : null,
     node_version: process.version,
     playwright_version: playwrightVersion(),
     scenarios,
