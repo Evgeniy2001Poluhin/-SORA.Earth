@@ -43,6 +43,29 @@ def _example_record(value):
     )
 
 
+@pytest.mark.parametrize("weights, expected", [
+    ({"economic": 0.25, "social": 0.75, "environment": 0},
+     "Environment 0 · Social 0.75 · Economic 0.25"),
+    ({"environment": 0.125, "economic": None},
+     "Environment 0.125 · Social Not recorded · Economic Not recorded"),
+    ({"environment": True, "social": "private-marker", "economic": float("inf")},
+     "Environment Invalid weight · Social Invalid weight · Economic Invalid weight"),
+    (None, "Not recorded"),
+])
+def test_saved_pdf_prints_recorded_weights_without_filling_gaps(weights, expected):
+    row = _example_record(60)
+    row.calculation_provenance = {
+        "schema_version": 1,
+        "methodology": {"id": "test-version", "weights": weights},
+    }
+    pages = PdfReader(BytesIO(render_saved_evaluation(row))).pages
+    text = " ".join(" ".join(page.extract_text() for page in pages).split())
+    assert f"ESG weights: {expected}" in text
+    assert "private-marker" not in text
+    assert "Environment 0.4" not in text
+    assert "Total ESG score: 60" in text
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_repeated_values_keep_their_sources_without_choosing_a_submitted_value(reverse):
     row = _example_record(0)

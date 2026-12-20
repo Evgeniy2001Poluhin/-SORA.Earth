@@ -1,5 +1,6 @@
 """PDF for a persisted evaluation. No scoring, external data or model calls."""
 from datetime import datetime, timezone
+from math import isfinite
 from pathlib import Path
 
 from fpdf import FPDF
@@ -49,6 +50,28 @@ def _complete_pdf(pdf):
 
 def _mapping(value):
     return value if isinstance(value, dict) else {}
+
+
+def _recorded_weights(methodology):
+    weights = methodology.get("weights")
+    if weights is None or weights == {}:
+        return "Not recorded"
+    if not isinstance(weights, dict):
+        return "Invalid weights"
+
+    def display(value):
+        if value is None:
+            return "Not recorded"
+        if type(value) is int:
+            return str(value)
+        if type(value) is float and isfinite(value):
+            return str(int(value)) if value.is_integer() else str(value)
+        return "Invalid weight"
+
+    # Preserve the coefficients, including zeros. Never infer a missing
+    # coefficient from the others or normalize a partial snapshot.
+    return " · ".join(f"{key.title()} {display(weights.get(key))}"
+                      for key in ("environment", "social", "economic"))
 
 
 def _named_items(items):
@@ -143,6 +166,7 @@ def render_saved_evaluation(row):
         provenance_fields = [
             ("Snapshot schema", provenance.get("schema_version")),
             ("Methodology", methodology.get("id")),
+            ("ESG weights", _recorded_weights(methodology)),
             ("Country", location.get("country")),
             ("Benchmark country", location.get("benchmark_country")),
             ("Region", location.get("region")),
