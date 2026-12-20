@@ -4,7 +4,9 @@ from collections import Counter
 from math import isfinite
 
 from app.schemas import ComparisonEvidence, ComparisonInput, ComparisonScore
-from app.services.evaluation_provenance import is_project_v1
+from app.services.evaluation_provenance import (
+    MACRO_INPUT_UNITS, display_input_value, is_macro_v1, is_project_v1,
+)
 
 _PROJECT_INPUTS = {
     "budget": ("Budget", "USD"),
@@ -56,7 +58,7 @@ def _inputs(row):
         if not isinstance(name, str) or not name.strip() or name.strip() in repeated:
             continue
         if _number(value) or isinstance(value, str) and value.strip():
-            values[name.strip()] = (value, item.get("unit") or "")
+            values[name.strip()] = (display_input_value(row.calculation_provenance, item), item.get("unit") or "")
     return values, repeated
 
 
@@ -198,7 +200,36 @@ def _project_multipliers(items, excluded):
     return result
 
 
-def _reference_evidence(original, variant, *, compare_multipliers):
+def _macro_default_changes(left, right, excluded):
+    def recorded(items):
+        result = {}
+        for item in items:
+            name = item.get("name")
+            if not isinstance(name, str):
+                continue
+            name = name.strip()
+            if (name not in MACRO_INPUT_UNITS or name in excluded
+                    or item.get("unit") != MACRO_INPUT_UNITS[name]
+                    or item.get("status") != "known" or not _number(item.get("value"))
+                    or item.get("source") not in ("request", _DEFAULT)):
+                continue
+            result[name] = item
+        return result
+
+    def applied(item):
+        source = "default" if item["source"] == _DEFAULT else "submitted"
+        return f"{_reference_value_text(item)} ({source})"
+
+    before, after = recorded(left), recorded(right)
+    for name in before:
+        if name not in after:
+            continue
+        a, b = before[name], after[name]
+        if _DEFAULT in (a["source"], b["source"]) and (a["source"], a["value"]) != (b["source"], b["value"]):
+            yield f"{_input_label(name)} used {applied(a)} then {applied(b)}."
+
+
+def _reference_evidence(original, variant, *, same_method):
     points = []
     changes = []
     first, second = _benchmark_country(original), _benchmark_country(variant)
@@ -273,7 +304,10 @@ def _reference_evidence(original, variant, *, compare_multipliers):
     if different:
         # Keep the summary for older clients that only display review points.
         points.append("Check differing reference values or sources for " + ", ".join(different) + ".")
-    if compare_multipliers:
+    if same_method and is_macro_v1(original.calculation_provenance):
+        # Put the applied pair before the long list of defaults in the brief.
+        points[:0] = _macro_default_changes(left, right, excluded)
+    if same_method and is_project_v1(original.calculation_provenance):
         before = _project_multipliers(left, excluded)
         after = _project_multipliers(right, excluded)
         for label in ("Duration", "Regional environment", "Regional social", "Regional economic"):
@@ -308,7 +342,7 @@ def comparison_evidence(original, variant) -> ComparisonEvidence:
         ))
     reference_changes, review_points, warnings = _reference_evidence(
         original, variant,
-        compare_multipliers=same_method and is_project_v1(original.calculation_provenance),
+        same_method=same_method,
     )
     # The one-page brief shows only the first three checks. Name both affected
     # sides and any ambiguous evidence before method or reference differences.

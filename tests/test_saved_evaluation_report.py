@@ -247,6 +247,77 @@ def test_snapshot_version_must_support_score_comparison_in_summary_and_pdf(versi
         assert "+5.00" not in text
 
 
+def _macro_record(submitted, applied, source):
+    row = _example_record(60)
+    unit = "tCO2e/person/year"
+    row.calculation_provenance = {
+        "schema_version": 1,
+        "methodology": {
+            "id": "sora-esg-macro-v1", "calculation_kind": "macro_formula",
+            "weights": {"environment": 0.4, "social": 0.3, "economic": 0.3},
+        },
+        "inputs": [dict(name="co2_per_capita", value=submitted, unit=unit)],
+        "calculation_values": [
+            dict(name="co2_per_capita", value=applied, source=source, unit=unit, status="known"),
+        ],
+    }
+    return row
+
+
+def test_macro_zero_comparison_preserves_input_type_and_explains_the_applied_pair():
+    a = _macro_record(0, 7.5, "SORA.Earth methodology default")
+    b = _macro_record("0", 0, "request")
+    b.id = 2
+    evidence = comparison_evidence(a, b)
+    assert [(item.original, item.variant) for item in evidence.changes] == [
+        ("0 tCO2e/person/year", '"0" tCO2e/person/year'),
+    ]
+    assert not evidence.reference_changes
+    expected = "CO₂ per capita used 7.5 tCO2e/person/year (default) then 0 tCO2e/person/year (submitted)."
+    assert evidence.review_points[0] == expected
+    pages = PdfReader(BytesIO(render_saved_comparison(a, b))).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert 'CO₂ per capita 0 tCO2e/person/year "0" tCO2e/person/year' in text
+    assert expected in text
+    assert b.calculation_provenance["inputs"][0]["value"] == "0"
+
+
+def test_identical_effective_macro_value_can_come_from_different_sources():
+    a = _macro_record(7.5, 7.5, "request")
+    b = _macro_record(0, 7.5, "SORA.Earth methodology default")
+    assert comparison_evidence(a, b).review_points[0] == (
+        "CO₂ per capita used 7.5 tCO2e/person/year (submitted) then 7.5 tCO2e/person/year (default)."
+    )
+
+
+@pytest.mark.parametrize("case", ["missing", "unknown", "wrong_source", "wrong_unit", "duplicate",
+                                   "wrong_method", "invalid", "unchanged"])
+def test_no_unsupported_macro_pair(case):
+    a = _macro_record(0, 7.5, "SORA.Earth methodology default")
+    b = _macro_record("0", 0, "request")
+    data = b.calculation_provenance
+    value = data["calculation_values"][0]
+    if case == "missing":
+        data["calculation_values"].clear()
+    elif case == "unknown":
+        value["status"] = "unknown"
+    elif case == "wrong_source":
+        value["source"] = "Archive"
+    elif case == "wrong_unit":
+        value["unit"] = "%"
+    elif case == "duplicate":
+        data["calculation_values"].append({**value, "name": " co2_per_capita "})
+    elif case == "wrong_method":
+        for row in (a, b):
+            row.calculation_provenance["methodology"]["id"] = "other"
+    elif case == "invalid":
+        value["value"] = False
+    elif case == "unchanged":
+        b = _macro_record(0, 7.5, "SORA.Earth methodology default")
+    assert not any("per capita used" in p for p in comparison_evidence(a, b).review_points)
+
+
 def _project_factors(months, duration, env=1.1, social=1.05, economic=1.0, bonus=0.05):
     row = _example_record(60)
     row.duration_months = months

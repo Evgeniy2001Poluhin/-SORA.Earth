@@ -70,13 +70,7 @@ def _macro_esg_from_payload(payload: dict, calculation_context_out=None):
     rule = float(payload.get("rule_of_law", 1.0) or 1.0)
 
     if calculation_context_out is not None:
-        from app.services.evaluation_provenance import CO2_PER_PERSON_YEAR_UNIT
-        units = {
-            "co2_per_capita": CO2_PER_PERSON_YEAR_UNIT, "renewable_share": "%",
-            "gdp_per_capita": "current USD/person", "forest_area": "%",
-            "industrial_share": "%", "energy_intensity": "index",
-            "political_stability": "estimate", "rule_of_law": "estimate",
-        }
+        from app.services.evaluation_provenance import MACRO_INPUT_UNITS
         effective = {
             "co2_per_capita": co2, "renewable_share": renewable,
             "gdp_per_capita": gdp, "forest_area": forest,
@@ -91,11 +85,11 @@ def _macro_esg_from_payload(payload: dict, calculation_context_out=None):
             # defaults for missing/null/zero values. Recording a zero as the
             # effective value would misdescribe the score that actually ran.
             "inputs": [
-                {"name": name, "value": payload[name], "unit": units[name]}
+                {"name": name, "value": payload[name], "unit": MACRO_INPUT_UNITS[name]}
                 for name in effective if name in payload
             ],
             "calculation_values": [
-                {"name": name, "value": value, "unit": units[name],
+                {"name": name, "value": value, "unit": MACRO_INPUT_UNITS[name],
                  "source": "request" if payload.get(name) else "SORA.Earth methodology default",
                  "series": None, "period": None,
                  "retrieved_at": None, "status": "known"}
@@ -235,16 +229,12 @@ async def evaluate_project(
     )
     region_name = cdata.get("region", "Europe")
 
-    macro_keys = {
-        "co2_per_capita", "renewable_share", "gdp_per_capita",
-        "forest_area", "industrial_share", "energy_intensity",
-        "political_stability", "rule_of_law"
-    }
+    from app.services.evaluation_provenance import MACRO_INPUT_UNITS, build_snapshot
 
     # Macro fields arrive through the raw body, outside ProjectInput.
     # Check before computing or saving, keeping the original values for provenance.
     invalid_indicators = []
-    for key in macro_keys:
+    for key in MACRO_INPUT_UNITS:
         value = payload.get(key)
         if value is None:
             continue
@@ -261,7 +251,7 @@ async def evaluate_project(
             "fields": sorted(invalid_indicators),
         }, headers=NO_STORE)
 
-    use_macro = any(payload.get(key) is not None for key in macro_keys)
+    use_macro = any(payload.get(key) is not None for key in MACRO_INPUT_UNITS)
     # Older clients include population density alongside actual indicators.
     # Density alone used to select a macro estimate made entirely of defaults.
     if not use_macro and payload.get("population_density") is not None:
@@ -269,7 +259,7 @@ async def evaluate_project(
             "reason_code": "unsupported_macro_trigger",
             "message": "Population density does not enter the macro formula. Include a supported "
                        "indicator or remove population_density for a project assessment.",
-            "supported_indicators": sorted(macro_keys),
+            "supported_indicators": sorted(MACRO_INPUT_UNITS),
         }, headers=NO_STORE)
 
     calculation_context = []
@@ -295,8 +285,6 @@ async def evaluate_project(
     offset = marker_offset(project.name)
     lat = cdata["lat"] + offset
     lon = cdata["lon"] + offset
-
-    from app.services.evaluation_provenance import build_snapshot
 
     # Capture these from the completed calculation. Previewing a result does
     # not persist this snapshot or reread today's inputs from another service.
