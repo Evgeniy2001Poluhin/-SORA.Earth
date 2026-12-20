@@ -1,9 +1,14 @@
-from fastapi import APIRouter, HTTPException, Query
-from typing import Dict
 import threading
+from typing import Annotated, Dict
+
 import numpy as np
 import pandas as pd
 import shap
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import FiniteFloat, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
+
+from app.schemas import PROJECT_CO2_MAX
+from app.validators import ProjectInput
 
 router = APIRouter()
 
@@ -108,34 +113,46 @@ def explain_global(top_n: int = Query(10, ge=1, le=11), nsamples: int = 30):
     }
 
 
+def _measurements(raw: object, validate: ValidatorFunctionWrapHandler) -> Dict[str, float]:
+    # Catch booleans before they become 0/1. Keep numeric strings and the
+    # public number-map schema without echoing invalid project data.
+    if isinstance(raw, dict) and any(isinstance(v, bool) for v in raw.values()):
+        raise HTTPException(422, "Expected finite numeric measurements")
+    try:
+        return validate(raw)
+    except (ValidationError, OverflowError):
+        raise HTTPException(422, "Expected finite numeric measurements") from None
+
+
 @router.post("/explain/local", tags=["explainability"])
-def explain_local(features: Dict[str, float], top_n: int = 10, nsamples: int = 100):
-    # Check for missing base features
+def explain_local(
+    features: Annotated[Dict[str, FiniteFloat], WrapValidator(_measurements)],
+    top_n: Annotated[int, Query(ge=1)] = 10,
+    nsamples: Annotated[int, Query(ge=1)] = 100,
+):
+    """Explain a numeric project on the 0–10 social scale, with CO₂ in tonnes/year.
+
+    CO₂ must be within the same 0–10,000 range as the evaluation form.
+    Additional numeric fields are listed as ignored.
+    """
     missing = [f for f in BASE_FEATURES if f not in features]
     if missing:
         raise HTTPException(422, f"Missing required features: {missing}")
 
-    # Validate social_impact is on API scale (0-10)
-    si = features.get("social_impact", 0.0)
-    if si < 0 or si > 10:
-        raise HTTPException(422, f"social_impact must be 0-10, got {si}")
+    # The legacy serving validator only sets a lower bound for CO₂.
+    if features["co2_reduction"] > PROJECT_CO2_MAX:
+        raise HTTPException(422, f"co2_reduction must be at most {PROJECT_CO2_MAX} tonnes/year")
 
-    # Identify extra keys (not base features)
-    ignored = sorted([k for k in features.keys() if k not in BASE_FEATURES])
-
-    # Build ProjectInput from the four base features
-    from app.validators import ProjectInput
-    pi = ProjectInput(
-        budget=features["budget"],
-        co2_reduction=features["co2_reduction"],
-        social_impact=features["social_impact"],
-        duration_months=features["duration_months"],
-    )
+    ignored = sorted(features.keys() - BASE_FEATURES)
+    try:
+        pi = ProjectInput(**{name: features[name] for name in BASE_FEATURES})
+    except ValidationError as exc:
+        fields = [str(error["loc"][0]) for error in exc.errors(include_input=False)]
+        raise HTTPException(422, f"Invalid project measurements: {', '.join(fields)}") from None
 
     expl, kind, _ = _get_explainer()
     model, scaler = _resolve_state()
 
-    # Get raw features using the serving builder with serving defaults
     from app.main import make_features_v2_raw
     df_raw = make_features_v2_raw(pi, category="Solar Energy", region="Europe")
 
