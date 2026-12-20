@@ -1,4 +1,5 @@
-import { api, apiStream } from '../client';
+import { usableExplanation } from "../forestExplanation";
+import { api, apiStream, postCalculation } from '../client';
 import { session, SessionChangedError } from '@/lib/session';
 import type { ExplainResponse } from '../types';
 
@@ -23,25 +24,17 @@ export interface CopilotHealth { ok: boolean; llm_enabled: boolean; explanation_
 export interface CopilotSessionSummary { id: string; title: string; created_at: number; updated_at: number; }
 export interface CopilotSessionMessage { id: string; role: 'user' | 'assistant'; content: string; citations: string[]; created_at: number; }
 export interface CopilotSessionFull extends CopilotSessionSummary { messages: CopilotSessionMessage[]; }
-/** The SHAP values a copilot request carries, read from a `/predict/explain` answer.
- *  Throws unless every entry names a feature and has a finite value: a request
- *  built from less would present attributions nobody computed. */
+/** Forward only a complete explanation of the model's own estimate. */
 export function shapValuesFromExplain(answer: ExplainResponse): CopilotShapValue[] {
-  const rows = answer?.explanation;
-  if (!Array.isArray(rows) || rows.length === 0) {
-    throw new Error('the explain answer carried no SHAP values');
+  if (!usableExplanation(answer)) {
+    throw new Error("The feature contributions could not be verified against the model estimate.");
   }
-  return rows.map((r) => {
-    if (typeof r?.feature !== 'string' || r.feature === '' || typeof r.shap_value !== 'number' || !Number.isFinite(r.shap_value)) {
-      throw new Error('the explain answer carried an unusable SHAP value');
-    }
-    return { feature: r.feature, shap_value: r.shap_value };
-  });
+  return answer.explanation.map(({ feature, shap_value }) => ({ feature, shap_value }));
 }
 
 export const copilotApi = {
   /** The model's own attributions for these inputs (the endpoint the Explain page uses). */
-  shapFor: (b: ShapInputs) => api<ExplainResponse>('/predict/explain', { method: 'POST', body: JSON.stringify(b) }),
+  shapFor: (b: ShapInputs, signal?: AbortSignal) => postCalculation<ExplainResponse>('/predict/explain', b, signal),
   explain: (b: CopilotRequest) => api<CopilotResponse>('/copilot/explain', { method: 'POST', body: JSON.stringify(b) }),
   health: () => api<CopilotHealth>('/copilot/health'),
   listSessions: () => api<{ sessions: CopilotSessionSummary[] }>('/copilot/sessions'),

@@ -8,7 +8,7 @@ import { copilotApi, shapValuesFromExplain } from "@/api/endpoints/copilot";
 import type { CopilotCompliance, CopilotRequest, CopilotResponse, CopilotShapValue } from "@/api/endpoints/copilot";
 import "./copilot.css";
 import { errorMessage } from "@/lib/errors";
-import { isSessionEnded } from "@/lib/session";
+import { isSessionEnded, session, SessionChangedError } from "@/lib/session";
 
 interface FormValues {
   probability: number;
@@ -35,6 +35,7 @@ const PRESET_KEYS: PresetKey[] = ["HIGH", "MODERATE", "LOW"];
  *  "unknown": never a stand-in value (F018, F019, F021). */
 interface ShownResult extends Omit<CopilotResponse, "probability" | "model_version"> {
   probability: number | null;
+  forestPercent?: number;
   model_version: string | null;
 }
 
@@ -65,21 +66,29 @@ function heuristicScreen(c: CopilotCompliance) {
 /** Raised when no usable SHAP values came back, so the explanation was never requested. */
 class ExplainUnavailableError extends Error {
   constructor(detail: string) {
-    super("No SHAP values came back for these inputs, so no explanation was requested. " + detail);
+    super(detail);
     this.name = "ExplainUnavailableError";
   }
 }
 
 /** The model's own attributions for the form's current inputs (F016, F017). The copilot
  *  request carries these, never constants. A failure stops the flow before any copilot call. */
-async function shapFor(v: FormValues): Promise<CopilotShapValue[]> {
+async function shapFor(v: FormValues, signal?: AbortSignal) {
+  let answer;
   try {
-    return shapValuesFromExplain(await copilotApi.shapFor({
+    answer = await copilotApi.shapFor({
       budget_usd: Number(v.budget),
       co2_reduction_tons_per_year: Number(v.co2_reduction),
       social_impact_score: Number(v.social_impact),
       project_duration_months: Number(v.duration_months),
-    }));
+    }, signal);
+  } catch (e: unknown) {
+    if (isSessionEnded(e)) throw e;
+    throw new ExplainUnavailableError("No SHAP values came back in a complete response. Check the inputs and try again.");
+  }
+  signal?.throwIfAborted();
+  try {
+    return { effects: shapValuesFromExplain(answer), forestPercent: answer.probability };
   } catch (e: unknown) {
     throw new ExplainUnavailableError(errorMessage(e));
   }
@@ -170,9 +179,13 @@ export function CopilotPage() {
 
   const mut = useMutation({
     mutationFn: async (v: FormValues) => {
-      const body = requestFor(v, await shapFor(v));
+      const epoch = session.epoch();
+      const { effects, forestPercent } = await shapFor(v);
+      session.assertCurrent(epoch);
+      if (!mounted.current) throw new SessionChangedError();
+      const body = requestFor(v, effects);
       if (currentSessionId) body.session_id = currentSessionId;
-      return fromExplain(await copilotApi.explain(body));
+      return { ...fromExplain(await copilotApi.explain(body)), forestPercent };
     },
     onMutate: () => { setFailure(null); setStoppedText(null); },
     onSuccess: (r) => { if (!mounted.current) return; setResult(r); if (r.session_id) setCurrentSessionId(r.session_id); setSidebarTick(t=>t+1); toast.success("Explanation generated"); },
@@ -200,8 +213,12 @@ export function CopilotPage() {
     setActivePreset(null);
     let acc = "";
     let finished = false;
+    const epoch = session.epoch();
     try {
-      const body = requestFor(v, await shapFor(v));
+      const { effects, forestPercent } = await shapFor(v, controller.signal);
+      session.assertCurrent(epoch);
+      controller.signal.throwIfAborted();
+      const body = requestFor(v, effects);
       if (currentSessionId) body.session_id = currentSessionId;
       for await (const ev of copilotApi.explainStream(body, { signal: controller.signal })) {
         if (!mounted.current) return;
@@ -216,6 +233,7 @@ export function CopilotPage() {
           setResult({
             verdict: { label: "Streamed", level: "info" },
             probability: Number(v.probability),
+            forestPercent,
             confidence: "streaming",
             key_drivers: { positive: [], negative: [] },
             risks: [],
@@ -367,6 +385,14 @@ export function CopilotPage() {
                 )}
                 <div className="prob-value-label">Success probability (your assumption)</div>
               </div>
+
+              {result.forestPercent !== undefined && (
+                <p className="hint">
+                  SHAP explains the experimental model estimate of {result.forestPercent.toFixed(2)}%.
+                  Your probability is a separate scenario assumption. The model uses an administrative
+                  proxy for success and has no independent outcome validation.
+                </p>
+              )}
 
               {result.key_drivers.positive.length > 0 && (
                 <>

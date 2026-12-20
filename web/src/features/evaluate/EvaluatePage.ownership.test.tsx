@@ -27,6 +27,12 @@ import type { UserInfo } from "@/api/types";
 
 vi.setConfig({ testTimeout: 15_000 });
 
+function flatExplanation() {
+  return ["budget", "co2_reduction", "social_impact", "duration_months", "budget_per_month",
+    "co2_per_dollar", "efficiency_score", "year", "quarter"].map(feature =>
+      ({ feature, value: 0, shap_value: 0, direction: "negative", impact: "low" }));
+}
+
 const SCORED = { model_identity: "seed:assessment", total_score: 61.5, environment_score: 55.5, social_score: 70.5, economic_score: 58.5,
   risk_level: "Medium", success_probability: 66.5, recommendations: [], region: "Europe" };
 const SAVED = (id: number) => ({ ...SCORED, saved: true, evaluation_id: id });
@@ -230,7 +236,7 @@ describe("analysis uses the submitted evaluation", () => {
       : { ...SAVED(43), success_probability: undefined }, 201), [
       ["POST", "/api/v1/predict/explain", () => jsonResponse({
         probability: success_probability, model_identity: SCORED.model_identity, base_value: success_probability / 100,
-        explanation: [{ feature: "budget", value: 0, shap_value: 0, direction: "negative" }],
+        explanation: flatExplanation(),
       })],
       ["POST", UNCERTAINTY_URL, () => jsonResponse({
         probability: success_probability, model_identity: SCORED.model_identity,
@@ -628,11 +634,60 @@ describe("country ranking failures", () => {
 describe("SHAP explanation failures", () => {
   beforeEach(() => vi.restoreAllMocks());
 
+  it.each(["missing", "duplicate", "unknown", "sign", "total", "overflow"])(
+    "preserves the original score on invalid SHAP data (%s)", async fault => {
+      const explanation = flatExplanation();
+      if (fault === "missing") explanation.pop();
+      if (fault === "duplicate") explanation[1].feature = "budget";
+      if (fault === "unknown") explanation[1].feature = "unexpected";
+      if (fault === "sign" || fault === "overflow") {
+        const shift = fault === "sign" ? 0.1 : 1.2;
+        explanation[0].shap_value = shift;
+        explanation[0].direction = fault === "sign" ? "negative" : "positive";
+        explanation[1].shap_value = -shift;
+      }
+      if (fault === "total") explanation[0].shap_value = -0.00006;
+      const stub = serve(() => jsonResponse({}), [
+        ["POST", "/api/v1/predict/explain", () => jsonResponse({
+          probability: SCORED.success_probability, model_identity: SCORED.model_identity,
+          base_value: SCORED.success_probability / 100, explanation,
+        })],
+      ]);
+      renderAs(SPECIALIST_A);
+      await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+      await screen.findByText("Medium risk");
+      await waitFor(() => expect(callsOf(stub).filter(c => c.url === "/api/v1/predict/explain")).toHaveLength(1));
+      // The panel mounts at opacity zero and fades in after the result.
+      await waitFor(() => expect(screen.getByRole("button", { name: "Retry SHAP explanation" })).toBeVisible());
+      expect(screen.queryByText(/^f\(x\) =/)).not.toBeInTheDocument();
+      expect(screen.getByText("Medium risk")).toBeVisible();
+      expect(saves(stub)).toHaveLength(0);
+    },
+  );
+
+  it("allows the documented rounding of nine contributions and labels scaled values", async () => {
+    const explanation = flatExplanation();
+    explanation[0].shap_value = 0.125;
+    explanation[0].direction = "positive";
+    explanation[0].value = -0.321;
+    serve(() => jsonResponse({}), [
+      ["POST", "/api/v1/predict/explain", () => jsonResponse({
+        probability: SCORED.success_probability, model_identity: SCORED.model_identity,
+        base_value: 0.540055, explanation,
+      })],
+    ]);
+    renderAs(SPECIALIST_A);
+    await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+    await waitFor(() => expect(screen.getByText("f(x) = 66.5%")).toBeVisible());
+    expect(screen.getByText("+12.5 pp")).toBeVisible();
+    expect(screen.getByText(/scaled model inputs/i)).toBeVisible();
+  });
+
   it("keeps the result and retries its explanation after a failure or a malformed answer", async () => {
     const explainUrl = "/api/v1/predict/explain";
     const response = {
       probability: SCORED.success_probability, base_value: SCORED.success_probability / 100,
-      explanation: [{ feature: "budget", value: 0, shap_value: 0, direction: "negative" }],
+      explanation: flatExplanation(),
     };
     let attempts = 0;
     const stub = serve(() => jsonResponse({}), [
@@ -658,7 +713,7 @@ describe("SHAP explanation failures", () => {
     await user.click(screen.getByRole("button", { name: "Retry SHAP explanation" }));
     expect(await screen.findByText("f(x) = 66.5%")).toBeInTheDocument();
     expect(screen.getByText("Model match to this evaluation could not be verified.")).toBeInTheDocument();
-    expect(screen.getByText("0.0 pp")).toBeInTheDocument();
+    expect(screen.getAllByText("0.0 pp")).toHaveLength(8);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     const calls = callsOf(stub);
@@ -683,7 +738,7 @@ describe("the model used for the SHAP explanation", () => {
       ["POST", CALC_URL, () => jsonResponse({ ...SCORED, model_identity: "seed:first" })],
       ["POST", "/api/v1/predict/explain", () => jsonResponse({
         probability, model_identity: identity, base_value: probability / 100,
-        explanation: [{ feature: "budget", value: 0, shap_value: 0, direction: "negative" }],
+        explanation: flatExplanation(),
       })],
     ], () => jsonResponse({}));
     renderAs(SPECIALIST_A);
@@ -700,7 +755,7 @@ describe("the model used for the SHAP explanation", () => {
       ["POST", CALC_URL, () => jsonResponse({ ...SCORED, model_identity: identity })],
       ["POST", "/api/v1/predict/explain", () => jsonResponse({
         probability: SCORED.success_probability, model_identity: identity, base_value: SCORED.success_probability / 100,
-        explanation: [{ feature: "budget", value: 0, shap_value: 0, direction: "negative" }],
+        explanation: flatExplanation(),
       })],
     ], () => jsonResponse({}));
     renderAs(SPECIALIST_A);

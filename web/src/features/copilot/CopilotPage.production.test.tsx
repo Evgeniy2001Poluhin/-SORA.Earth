@@ -24,7 +24,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 });
 
 import { CopilotPage } from "./CopilotPage";
-import { ANALYST, renderWithQuery, seedSession } from "@/test/utils";
+import { ANALYST, deferred, renderWithQuery, seedSession } from "@/test/utils";
 import { useAuth } from "@/store/auth";
 import { callsOf } from "@/test/http";
 
@@ -42,13 +42,17 @@ const sse = (events: unknown[]) =>
   });
 
 /** Distinct from the constants the page used to send (0.12, 0.08, -0.04). */
+const NEUTRAL = ["social_impact", "duration_months", "budget_per_month", "co2_per_dollar",
+  "efficiency_score", "year", "quarter"];
 const SHAP_FROM_EXPLAIN = [
-  { feature: "co2_reduction", value: 8000, shap_value: 0.31, direction: "positive", impact: "high" },
-  { feature: "budget", value: 2000000, shap_value: -0.07, direction: "negative", impact: "medium" },
+  { feature: "co2_reduction", value: 0.833, shap_value: 0.31, direction: "positive", impact: "high" },
+  { feature: "budget", value: 0.42, shap_value: -0.07, direction: "negative", impact: "medium" },
+  ...NEUTRAL.map(feature => ({ feature, value: 0, shap_value: 0, direction: "negative", impact: "low" })),
 ];
 const SHAP_SENT = [
   { feature: "co2_reduction", shap_value: 0.31 },
   { feature: "budget", shap_value: -0.07 },
+  ...NEUTRAL.map(feature => ({ feature, shap_value: 0 })),
 ];
 
 const RECOMMENDATION = "Recommended for funding with additional review.";
@@ -63,7 +67,7 @@ const CLEAN_SCREEN = {
   engine: "regex-v1",
 };
 
-const EXPLAIN_ANSWER = { prediction: 1, probability: 87, base_value: 0.4, explanation: SHAP_FROM_EXPLAIN, all_features: [] };
+const EXPLAIN_ANSWER = { prediction: 1, probability: 87, base_value: 0.63, explanation: SHAP_FROM_EXPLAIN, all_features: [] };
 
 /** A non-streamed copilot answer. Its model_version is the backend's own default. */
 const ANSWER = {
@@ -126,7 +130,7 @@ function hangingStream(init?: RequestInit): Response {
 
 type Route = (init?: RequestInit) => Response;
 interface Routes {
-  explain?: Route;
+  explain?: (init?: RequestInit) => Response | Promise<Response>;
   copilot?: Route;
   stream?: Route;
   sessions?: Route;
@@ -194,6 +198,37 @@ describe("CopilotPage (production path)", () => {
     await screen.findByText("Recommended for funding.");
 
     expect(shapOf(callsTo(stub, "/copilot/explain/stream")[0])).toEqual(SHAP_SENT);
+  });
+
+  it.each(["incomplete", "duplicate", "mismatched total", "wrong sign"])(
+    "never forwards a plausible but invalid explanation (%s) to either copilot path", async fault => {
+      const explanation = SHAP_FROM_EXPLAIN.map(row => ({ ...row }));
+      if (fault === "incomplete") explanation.pop();
+      if (fault === "duplicate") explanation[1].feature = "co2_reduction";
+      if (fault === "mismatched total") explanation[0].shap_value += 0.01;
+      if (fault === "wrong sign") explanation[0].direction = "negative";
+      const stub = backend({ explain: () => json({ ...EXPLAIN_ANSWER, explanation }) });
+      renderPage();
+      await generate();
+      expect(await screen.findByRole("alert")).toHaveTextContent("No explanation was generated");
+      expect(callsTo(stub, "/copilot/explain")).toHaveLength(0);
+      await streamOnce();
+      await waitFor(() => expect(callsTo(stub, "/predict/explain")).toHaveLength(2));
+      expect(await screen.findByRole("alert")).toHaveTextContent("No explanation was generated");
+      expect(callsTo(stub, "/copilot/explain/stream")).toHaveLength(0);
+    },
+  );
+
+  it.each(["normal", "stream"])("identifies which estimate the drivers explain (%s)", async mode => {
+    const stub = backend({ explain: () => json({ ...EXPLAIN_ANSWER, probability: 64, base_value: 0.4 }) });
+    renderPage();
+    if (mode === "normal") await generate();
+    else await streamOnce();
+    await screen.findByText(mode === "normal" ? RECOMMENDATION : "Recommended for funding.");
+    expect(screen.getByText(/SHAP explains the experimental model estimate of 64.00%/)).toBeVisible();
+    expect(screen.getByText("Success probability (your assumption)")).toBeInTheDocument();
+    const [call] = callsTo(stub, mode === "normal" ? "/copilot/explain" : "/copilot/explain/stream");
+    expect(call.body).toMatchObject({ probability: 0.87 });
   });
 
   // F016: a failed explain means no copilot call, and an error the user can read.
@@ -449,6 +484,55 @@ describe("the stream belongs to the session that asked for it", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     seedSession(ANALYST, "tok-ana");
+  });
+
+  it.each([202, 206, 200])("refuses a partial calculation even with intact JSON (HTTP %i)", async status => {
+    const stub = backend({
+      explain: () => {
+        const response = json(EXPLAIN_ANSWER, status);
+        if (status === 200) response.headers.set("Content-Range", "bytes 0-30/60");
+        return response;
+      },
+    });
+    renderPage();
+    await generate();
+    expect(await screen.findByRole("alert")).toHaveTextContent("No explanation was generated");
+    expect(callsTo(stub, "/copilot/explain")).toHaveLength(0);
+  });
+
+  it("Stop during SHAP prevents starting a stream even if fetch delivers a late reply", async () => {
+    const pending = deferred<Response>();
+    const seen: { signal?: AbortSignal } = {};
+    const stub = backend({
+      explain: init => {
+        seen.signal = init?.signal ?? undefined;
+        return pending.promise;
+      },
+    });
+    renderPage();
+    await streamOnce();
+    await waitFor(() => expect(callsTo(stub, "/predict/explain")).toHaveLength(1));
+    expect(seen.signal?.aborted).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await act(async () => { pending.resolve(json(EXPLAIN_ANSWER)); });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
+    expect(callsTo(stub, "/copilot/explain/stream")).toHaveLength(0);
+    expect(seen.signal?.aborted).toBe(true);
+    expect(screen.getByText("(stopped)")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not turn a session change during SHAP into a new account's error", async () => {
+    const pending = deferred<Response>();
+    const stub = backend({ explain: () => pending.promise });
+    renderPage();
+    await generate();
+    await waitFor(() => expect(callsTo(stub, "/predict/explain")).toHaveLength(1));
+    await act(async () => { await useAuth.getState().logout(); });
+    await act(async () => { pending.resolve(json(EXPLAIN_ANSWER)); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Generate AI Explanation" })).toBeEnabled());
+    expect(callsTo(stub, "/copilot/explain")).toHaveLength(0);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("carries the session's Bearer, so the server can refuse a role it does not serve", async () => {

@@ -1,3 +1,4 @@
+import { usableExplanation } from "@/api/forestExplanation";
 import {
   calculationModelText, compareModelPrediction, probabilitySource, type ProbabilitySource,
   CALCULATION_MODEL_NOTE,
@@ -219,15 +220,7 @@ export function EvaluatePage() {
     }
   }, [activeTab, run, result, rankingStatus, requestRanking]);
   const rawExplain = explainMut.data;
-  // Dropping an invalid contribution would make the displayed SHAP sum misleading.
-  const explain = rawExplain && isProbabilityPercent(rawExplain.probability) &&
-    Number.isFinite(rawExplain.base_value) && rawExplain.base_value >= 0 && rawExplain.base_value <= 1 &&
-    Array.isArray(rawExplain.explanation) && rawExplain.explanation.length > 0 &&
-    rawExplain.explanation.every(f =>
-      typeof f?.feature === "string" && f.feature.trim() !== "" &&
-      Number.isFinite(f.value) && Number.isFinite(f.shap_value) &&
-      (f.direction === "positive" || f.direction === "negative"))
-    ? rawExplain : undefined;
+  const explain = usableExplanation(rawExplain) ? rawExplain : undefined;
   const source = probabilitySource(result?.calculation_provenance, result?.model_identity);
   const { formula, identity } = source;
   // The hero also sits above saved records, whose source may differ from the live service.
@@ -947,6 +940,7 @@ export function ShapWaterfall({data}:{data:ExplainResponse}) {
   const signed = (fraction:number) => (fraction>0?"+":"")+pct(fraction).toFixed(1)+" pp";
   return (
     <div className="shap">
+      <p className="muted">Values beside feature names are scaled model inputs. Each bar shows the change from the model baseline in percentage points (pp). Displayed values are rounded.</p>
       <div className="shap-head mono">
         <span>f(x) = {data.probability.toFixed(1)}%</span>
         <span>E[f(X)] = {pct(data.base_value).toFixed(1)}%</span>

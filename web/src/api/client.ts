@@ -171,9 +171,9 @@ export async function apiStream(path: string, init: ApiInit = {}): Promise<Sent>
 }
 
 /** A synchronous calculation is usable only after one complete, session-bound JSON reply. */
-export async function postCalculation<T>(path: string, inputs: unknown): Promise<T> {
+export async function postCalculation<T>(path: string, inputs: unknown, signal?: AbortSignal): Promise<T> {
   const { res, epoch } = await apiStream(path, {
-    method: "POST", cache: "no-store", body: JSON.stringify(inputs),
+    method: "POST", cache: "no-store", body: JSON.stringify(inputs), signal,
   });
   if (res.status !== 200 || res.headers.has("Content-Range")) {
     void res.body?.cancel().catch(() => undefined);
