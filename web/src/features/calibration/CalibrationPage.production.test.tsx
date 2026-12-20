@@ -45,6 +45,38 @@ describe("CalibrationPage on the production path", () => {
     stubChartLayout();
   });
 
+  it("never promises independent validation from a small spread", async () => {
+    stubJson({ ...DISCREPANCY, copied_from: {} });
+    const { container } = renderWithQuery(<CalibrationPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    expect(await screen.findByText("LOW SPREAD")).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/consensus = trust|independent models/i);
+    expect(screen.getByText(/does not establish forecast accuracy/i)).toBeInTheDocument();
+  });
+
+  it.each([
+    { recommendation: "comparison_unavailable", copied_from: { calibrated_v2: "stacking_v2" } },
+    { recommendation: "consensus", copied_from: { stacking_v2: "rf_v1" } },
+    { recommendation: "unknown", copied_from: {} },
+  ])("withholds a verdict on copied or unknown results %#", async overrides => {
+    stubJson({ ...DISCREPANCY, ...overrides });
+    const { container } = renderWithQuery(<CalibrationPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Comparison unavailable");
+    expect(container.querySelector(".rec-banner")).toBeNull();
+    expect(screen.queryByText("71.8%")).toBeNull();
+  });
+
+  it("marks legacy origins unverified and keeps other results when the tree spread is absent", async () => {
+    stubJson({ ...DISCREPANCY, tree_uncertainty: {} });
+    const { container } = renderWithQuery(<CalibrationPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    expect(await screen.findByText("71.8%")).toHaveTextContent("unvalidated");
+    expect(screen.getByText(/model sources unverified/i)).toBeInTheDocument();
+    expect(screen.getByText(/tree spread unavailable/i)).toBeInTheDocument();
+    expect(container.querySelector(".rec-banner")).toBeNull();
+  });
+
   it("labels the weighted probability unvalidated, with the shared note on the figure", async () => {
     stubJson(DISCREPANCY);
     const user = userEvent.setup();

@@ -128,8 +128,9 @@ export interface DiscrepancyResponse {
   };
   consensus: { weighted_proba: number; method: string };
   divergence: { max_spread: number; std: number; max_pair: [string, string] };
-  tree_uncertainty: { std: number; ci_90: [number, number]; n_trees: number };
-  recommendation: RecommendationLevel;
+  tree_uncertainty: Partial<{ std: number; ci_90: [number, number]; n_trees: number }>;
+  copied_from?: Record<string, string>;
+  recommendation: RecommendationLevel | "comparison_unavailable";
 }
 
 export interface UncertaintyResponse {

@@ -255,7 +255,11 @@ def calibration_discrepancy(project: dict):
     cat = project.get("category", "Solar Energy")
     reg = project.get("region", "Europe")
 
-    out = {"models": {}, "consensus": {}, "divergence": {}, "tree_uncertainty": {}}
+    # Equal outputs can be genuine. Track reuse at the point it occurs rather
+    # than inferring it from a zero spread or from rounded probabilities.
+    copied_from = {}
+    out = {"models": {}, "consensus": {}, "divergence": {}, "tree_uncertainty": {},
+           "copied_from": copied_from}
 
     # rf_v1
     feats = m.make_features(p_in)
@@ -264,10 +268,12 @@ def calibration_discrepancy(project: dict):
 
     # stacking_v2 (uncalibrated): unwrap base estimator if model is CalibratedClassifierCV
     pr2 = pr1
-    feats2 = None
-    if m.ensemble_model_v2 is not None:
+    ensemble = m.ensemble_model_v2
+    if ensemble is None:
+        copied_from["stacking_v2"] = "rf_v1"
+    else:
         feats2 = m.make_features_v2(p_in, cat, reg)
-        base_est = m.ensemble_model_v2
+        base_est = ensemble
         if hasattr(base_est, "calibrated_classifiers_"):
             inner = base_est.calibrated_classifiers_[0]
             base_est = getattr(inner, "estimator", getattr(inner, "base_estimator", base_est))
@@ -277,7 +283,11 @@ def calibration_discrepancy(project: dict):
     # calibrated_v2
     pr_cal = pr2
     cal_path = os.path.join(models_dir(), "ensemble_model_v2_cal.pkl")
-    if os.path.exists(cal_path) and m.ensemble_model_v2 is not None:
+    if ensemble is None:
+        copied_from["calibrated_v2"] = "rf_v1"
+    elif not os.path.exists(cal_path):
+        copied_from["calibrated_v2"] = "stacking_v2"
+    else:
         with open(cal_path, "rb") as f:
             cal_model = pickle.load(f)
         feats2 = m.make_features_v2(p_in, cat, reg)
@@ -301,7 +311,9 @@ def calibration_discrepancy(project: dict):
         "std": round(float(np.std(probs)), 4),
         "max_pair": list(pair),
     }
-    if spread > 0.15:
+    if copied_from:
+        out["recommendation"] = "comparison_unavailable"
+    elif spread > 0.15:
         out["recommendation"] = "high_disagreement"
     elif spread > 0.07:
         out["recommendation"] = "moderate_disagreement"

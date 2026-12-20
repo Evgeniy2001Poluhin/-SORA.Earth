@@ -26,7 +26,7 @@ const PRESETS: Record<PresetKey, FormValues> = {
 const PRESET_KEYS: PresetKey[] = ["WEAK", "MED", "BIG"];
 
 const REC_STYLE: Record<string, { label: string; color: string; bg: string }> = {
-  consensus:             { label: "CONSENSUS",             color: "#2FE0A6", bg: "rgba(47,224,166,0.12)" },
+  consensus:             { label: "LOW SPREAD",             color: "#2FE0A6", bg: "rgba(47,224,166,0.12)" },
   moderate_disagreement: { label: "MODERATE DISAGREEMENT", color: "#F5C84B", bg: "rgba(245,200,75,0.12)" },
   high_disagreement:     { label: "HIGH DISAGREEMENT",     color: "#EF4444", bg: "rgba(239,68,68,0.12)" },
 };
@@ -37,15 +37,48 @@ const MODEL_COLOR: Record<string, string> = {
   calibrated_v2: "#2FE0A6",
 };
 
+const fraction = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+
+function usableComparison(r: DiscrepancyResponse) {
+  if (!r || !Object.prototype.hasOwnProperty.call(REC_STYLE, r.recommendation)
+    || typeof r.recommendation !== "string" || !fraction(r.consensus?.weighted_proba)
+    || !fraction(r.divergence?.max_spread) || !fraction(r.divergence.std)) return false;
+  const copies = r.copied_from;
+  if (copies !== undefined && (!copies || typeof copies !== "object"
+    || Array.isArray(copies) || Object.keys(copies).length !== 0)) return false;
+  const rows = [r.models?.rf_v1, r.models?.stacking_v2, r.models?.calibrated_v2];
+  if (!rows.every(row => fraction(row?.proba) && fraction(row?.weight))) return false;
+  const values = rows.map(row => row.proba);
+  // Like the server, classify the spread before rounding it for display.
+  const spread = Math.max(...values) - Math.min(...values);
+  const level = spread > 0.15 ? "high_disagreement" : spread > 0.07 ? "moderate_disagreement" : "consensus";
+  return level === r.recommendation && Math.abs(spread - r.divergence.max_spread) <= 0.00005 + 1e-9;
+}
+
+function treeSummary(tree: DiscrepancyResponse["tree_uncertainty"]) {
+  const range = tree?.ci_90;
+  if (!Array.isArray(range) || range.length !== 2 || !fraction(range[0]) || !fraction(range[1])
+    || range[0] > range[1] || !fraction(tree.std) || !Number.isSafeInteger(tree.n_trees)
+    || (tree.n_trees ?? 0) <= 0) return null;
+  return { low: range[0], high: range[1], std: tree.std, count: tree.n_trees };
+}
+
 export function CalibrationPage() {
   const { register, handleSubmit, reset } = useForm<FormValues>({
     defaultValues: PRESETS.MED,
   });
-  const [data, setData] = useState<DiscrepancyResponse | null>(null);
+  const [response, setResponse] = useState<DiscrepancyResponse | null>(null);
+  const data = response && usableComparison(response) ? response : null;
+  const tree = data && treeSummary(data.tree_uncertainty);
 
   const mut = useMutation({
     mutationFn: (b: ExplainLocalRequest) => calibrationApi.discrepancy(b),
-    onSuccess: (r) => { setData(r); toast.success("Discrepancy computed"); },
+    onMutate: () => setResponse(null),
+    onSuccess: (r) => {
+      setResponse(r);
+      if (usableComparison(r)) toast.success("Discrepancy computed");
+    },
     onError: (e: unknown) => toast.error("Failed: " + errorMessage(e)),
   });
 
@@ -58,14 +91,14 @@ export function CalibrationPage() {
     { model: "calibrated_v2", proba: data.models.calibrated_v2.proba, weight: data.models.calibrated_v2.weight, nd: data.models.calibrated_v2.near_deterministic },
   ] : [];
 
-  const rec = data ? REC_STYLE[data.recommendation] ?? REC_STYLE.consensus : null;
+  const rec = data?.copied_from ? REC_STYLE[data.recommendation] : null;
 
   return (
     <div className="card-body" style={{ padding: 32 }}>
-      <div className="eyebrow" style={{ marginBottom: 8 }}>Calibration / Cross-Model Trust</div>
+      <div className="eyebrow" style={{ marginBottom: 8 }}>Calibration / Model estimates</div>
       <h1 className="display" style={{ fontSize: 36, margin: "0 0 8px" }}>Do our models agree?</h1>
       <p style={{ color: "var(--muted)", fontSize: 14, marginBottom: 28 }}>
-        Three independent models vote on the same project. Consensus = trust. Disagreement = flag.
+        This check compares model estimates for the same inputs. A small spread does not establish forecast accuracy.
       </p>
 
       <div className="calib-presets">
@@ -84,19 +117,24 @@ export function CalibrationPage() {
         </button>
       </form>
 
-      {data && rec && (
+      {response && !data && (
+        <p role="alert">Comparison unavailable. Some model estimates were reused or the response is inconsistent.</p>
+      )}
+      {data && (
         <>
-          <div className="rec-banner" style={{ background: rec.bg, color: rec.color, borderColor: rec.color }}>
+          {rec ? <div className="rec-banner" style={{ background: rec.bg, color: rec.color, borderColor: rec.color }}>
             <span className="rec-dot" style={{ background: rec.color }} />
             <span className="rec-label">{rec.label}</span>
             <span className="rec-spread">max spread: {(data.divergence.max_spread * 100).toFixed(1)}% / std: {(data.divergence.std * 100).toFixed(2)}%</span>
-          </div>
+          </div> : <p role="status">Model sources unverified. Estimates may include repeated values.</p>}
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16, marginTop: 20, marginBottom: 24 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))", gap: 16, marginTop: 20, marginBottom: 24 }}>
             <div className="kpi"><div className="kpi-lbl">Weighted proba</div><div className="kpi-val tabular" title={SUCCESS_PROBABILITY_NOTE}>{(data.consensus.weighted_proba * 100).toFixed(1)}%<span className="calib-unvalidated">unvalidated</span></div></div>
-            <div className="kpi"><div className="kpi-lbl">Tree spread (5–95%)</div><div className="kpi-val tabular" style={{ fontSize: 16 }}>{(data.tree_uncertainty.ci_90[0] * 100).toFixed(1)}-{(data.tree_uncertainty.ci_90[1] * 100).toFixed(1)}%</div><div className="calib-kpi-note">not a confidence interval for the outcome</div></div>
-            <div className="kpi"><div className="kpi-lbl">Tree std</div><div className="kpi-val tabular">{(data.tree_uncertainty.std * 100).toFixed(2)}%</div></div>
-            <div className="kpi"><div className="kpi-lbl">N trees</div><div className="kpi-val tabular">{data.tree_uncertainty.n_trees}</div></div>
+            {tree ? <>
+              <div className="kpi"><div className="kpi-lbl">Tree spread (5–95%)</div><div className="kpi-val tabular" style={{ fontSize: 16 }}>{(tree.low * 100).toFixed(1)}-{(tree.high * 100).toFixed(1)}%</div><div className="calib-kpi-note">not a confidence interval for the outcome</div></div>
+              <div className="kpi"><div className="kpi-lbl">Tree std</div><div className="kpi-val tabular">{(tree.std * 100).toFixed(2)}%</div></div>
+              <div className="kpi"><div className="kpi-lbl">N trees</div><div className="kpi-val tabular">{tree.count}</div></div>
+            </> : <p>Tree spread unavailable.</p>}
           </div>
 
           <div className="eyebrow" style={{ marginBottom: 12 }}>Per-model probability <span className="calib-unvalidated" style={{ margin: 0 }}>unvalidated</span></div>
@@ -127,7 +165,7 @@ export function CalibrationPage() {
         </>
       )}
 
-      {!data && (
+      {!response && (
         <div className="placeholder">Click a preset or fill the form to compare models</div>
       )}
       <BrierReliabilityPanel />
