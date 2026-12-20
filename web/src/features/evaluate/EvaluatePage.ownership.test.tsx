@@ -10,6 +10,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 
@@ -723,6 +724,27 @@ describe("a confirmed save", () => {
     expect(body).not.toHaveProperty("owner_user_id");
     expect(body).not.toHaveProperty("user_id");
     expect(body).not.toHaveProperty("data_scope");
+  });
+
+  it("does not queue an offline evaluation on reconnect and requires a fresh click", async () => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201));
+    const { queryClient } = renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    const save = saveButton();
+    try {
+      onlineManager.setOnline(false);
+      await user.click(save);
+      expect(saves(stub)).toHaveLength(0);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(saves(stub)).toHaveLength(0);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Save was not sent");
+    expect(screen.queryByText(/Saved as evaluation/)).not.toBeInTheDocument();
+    await user.click(saveButton());
+    expect(await screen.findByText(/Saved as evaluation #42/)).toBeVisible();
+    expect(saves(stub)).toHaveLength(1);
   });
 
   it("sends one request for a double click", async () => {

@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { onlineManager, QueryClient } from "@tanstack/react-query";
 import { ApiError, IncompleteResponseError } from "@/api/client";
 import { isSessionEnded } from "@/lib/session";
 
@@ -17,6 +17,24 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
   if (isSessionEnded(error) || error instanceof IncompleteResponseError) return false;
   return failureCount < 3;
 }
+
+export class OfflineSaveError extends Error {
+  constructor() {
+    super("Save was not sent because the browser was offline. Reconnect and save again.");
+  }
+}
+
+// retry: false alone still queues the first attempt while offline. Refuse
+// that click before sending anything. If connectivity drops after this
+// check, attempt once immediately and apply the normal acknowledgement rules.
+export const immediateSaveOptions = {
+  networkMode: "always",
+  retry: false,
+  gcTime: 0,
+  onMutate() {
+    if (!onlineManager.isOnline()) throw new OfflineSaveError();
+  },
+} as const;
 
 export function createAppQueryClient(): QueryClient {
   return new QueryClient({

@@ -6,6 +6,7 @@ import { reportApi, UnconfirmedComparison } from "@/api/endpoints/report";
 import { usePdfDownload } from "@/lib/usePdfDownload";
 import { COMPARISON_NOTE_LIMIT, historyApi, UnconfirmedConclusion, type HistoryItem, type SavedComparison } from "@/api/endpoints/history";
 import { isSessionEnded } from "@/lib/session";
+import { immediateSaveOptions, OfflineSaveError } from "@/app/queryClient";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { useAuth } from "@/store/auth";
 import { calculationModelText, probabilitySource } from "../evaluate/calculationModel";
@@ -144,8 +145,7 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   const [draft, setDraft] = useState(comparison.note ?? "");
   const [updated, setUpdated] = useState(false);
   const save = useMutation({
-    gcTime: 0,
-    retry: false,
+    ...immediateSaveOptions,
     mutationFn: (note: string | null) => historyApi.saveComparisonNote(variant.id, note, storedNote),
     onSuccess: ({ note }) => {
       clearError();
@@ -241,7 +241,9 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
               setUpdated(false);
               save.reset();
             }} /> : save.isError && !isSessionEnded(save.error) &&
-            <p role="alert">Could not save your conclusion. Your draft is still here.</p>}
+            <p role="alert">{save.error instanceof OfflineSaveError
+              ? save.error.message
+              : "Could not save your conclusion. Your draft is still here."}</p>}
         </form> : storedNote && <div className="cmp-conclusion"><h3>Specialist conclusion</h3><p>{storedNote}</p></div>}
       </section>
       <div className="cmp-grid">

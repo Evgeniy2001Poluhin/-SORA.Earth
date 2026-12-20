@@ -20,6 +20,7 @@ import { ApiError } from "@/api/client";
 import { useAuth } from "@/store/auth";
 import { saveAccess } from "@/app/access";
 import { isSessionEnded } from "@/lib/session";
+import { immediateSaveOptions, OfflineSaveError } from "@/app/queryClient";
 import { usePdfDownload } from "@/lib/usePdfDownload";
 import { UncertaintyCard } from "./UncertaintyCard";
 import {
@@ -75,6 +76,7 @@ interface Run { revision: number; inputs: EvaluateRequest & { region: string }; 
 
 /** Why a save cannot be shown as saved. No id, and no claim either way unless the server made one. */
 function saveFailureText(e: unknown): string {
+  if (e instanceof OfflineSaveError) return e.message;
   if (e instanceof ApiError) {
     if (e.status === 401) return "Sign in to save evaluations.";
     if (e.status === 403) return "Saving is not available for your role.";
@@ -165,7 +167,11 @@ export function EvaluatePage() {
   };
 
   const evalMut = useMutation({ mutationFn: (b: EvaluateRequest) => evaluateApi.evaluate(b) });
-  const saveMut = useMutation({ mutationFn: ({ payload, source }: { payload: EvaluateRequest; source?: number }) => evaluateApi.save(payload, { variantOf: source }) });
+  const saveMut = useMutation({
+    ...immediateSaveOptions,
+    mutationFn: ({ payload, source }: { payload: EvaluateRequest; source?: number }) =>
+      evaluateApi.save(payload, { variantOf: source }),
+  });
   const { data: ranking, status: rankingStatus, mutate: requestRanking, reset: resetRanking } =
     useMutation({ mutationFn: evaluateApi.ranking });
   const mcMut = useMutation({ mutationFn: evaluateApi.monteCarlo });

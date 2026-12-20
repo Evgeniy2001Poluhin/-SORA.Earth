@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -450,6 +451,34 @@ describe("saved comparison", () => {
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue("Private conclusion")).not.toBeInTheDocument();
     expect(callsOf(fetches).map(call => call.url)).toEqual([PATH, PATH]);
+  });
+
+  it("does not queue an offline conclusion and saves the draft only on a fresh click", async () => {
+    const user = userEvent.setup();
+    const fetches = routeFetch([
+      ["GET", PATH, () => jsonResponse(PAIR)],
+      ["PUT", NOTE_PATH, () => jsonResponse({ note: "Check" })],
+    ]);
+    const { queryClient } = openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    await user.type(editor, "Check");
+    const save = screen.getByRole("button", { name: "Save conclusion" });
+    try {
+      onlineManager.setOnline(false);
+      await user.click(save);
+      expect(callsOf(fetches).filter(c => c.method === "PUT")).toHaveLength(0);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(callsOf(fetches).filter(c => c.method === "PUT")).toHaveLength(0);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Save was not sent");
+    expect(editor).toHaveValue("Check");
+    expect(screen.getByRole("button", { name: "Download comparison PDF" })).toBeDisabled();
+    await user.click(save);
+    expect(await screen.findByText("Conclusion saved.")).toBeVisible();
+    expect(callsOf(fetches).filter(c => c.method === "PUT")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Download comparison PDF" })).toBeEnabled();
   });
 
   it("keeps export tied to the saved conclusion and does not send an extra evaluation", async () => {
