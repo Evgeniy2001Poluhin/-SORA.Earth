@@ -82,6 +82,17 @@ deciding** lists the original and variant weights even when the methodology
 identifiers match. The two saved scores remain visible. Missing weights prevent
 a comparison and are never filled from today's formula.
 
+### Recorded calculation factors
+
+For two matching project v1 assessments, **Checks before deciding** shows
+changes to the duration multiplier and the three regional multipliers.
+For example, a change from 1 to 0.9 concerns the multiplier applied to the
+weighted score. It does not by itself establish the cause of the final score
+difference. The duration in months stays in the input table. The comparison
+reads known numeric factors from both snapshots and skips missing or
+duplicated entries. The one-page brief directs readers to the saved comparison
+when more checks remain.
+
 ### Reference changes
 
 Choose **Review reference changes** in the decision summary to compare recorded

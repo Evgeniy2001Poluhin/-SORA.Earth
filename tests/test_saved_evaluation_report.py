@@ -245,3 +245,85 @@ def test_snapshot_version_must_support_score_comparison_in_summary_and_pdf(versi
         assert all(cell.change is None for cell in evidence.scores)
         assert "Score changes are withheld" in text
         assert "+5.00" not in text
+
+
+def _project_factors(months, duration, env=1.1, social=1.05, economic=1.0, bonus=0.05):
+    row = _example_record(60)
+    row.duration_months = months
+    row.calculation_provenance = {
+        "schema_version": 1,
+        "methodology": {
+            "id": "sora-esg-project-v1", "calculation_kind": "project_formula_with_experimental_model",
+            "weights": {"environment": 0.4, "social": 0.3, "economic": 0.3},
+        },
+        "calculation_values": [
+            dict(name="duration_factor", value=duration, unit="multiplier",
+                 source="SORA.Earth methodology", status="known"),
+            dict(name="regional_factors", value=dict(env_mult=env, soc_mult=social,
+                 eco_mult=economic, renewable_bonus=bonus), unit=None,
+                 source="SORA.Earth methodology", status="known"),
+        ],
+    }
+    return row
+
+
+def test_recorded_multipliers_are_distinct_from_inputs_and_reference_changes():
+    original = _project_factors(36, 1.0)
+    variant = _project_factors(49, 0.9, env=0.9, social=0.95, economic=1.05, bonus=0.02)
+    variant.id, variant.total_score = 2, 54
+    evidence = comparison_evidence(original, variant)
+    assert [row.label for row in evidence.changes] == ["Duration"]
+    assert not evidence.reference_changes
+    assert evidence.scores[0].change == "-6.00"
+    assert evidence.review_points == [
+        "Duration multiplier changed from 1 to 0.9.",
+        "Regional environment multiplier changed from 1.1 to 0.9.",
+        "Regional social multiplier changed from 1.05 to 0.95.",
+        "Regional economic multiplier changed from 1 to 1.05.",
+    ]
+    doc = PdfReader(BytesIO(render_saved_comparison(original, variant, "Confirm inputs")))
+    assert len(doc.pages) == 1
+    text = " ".join(doc.pages[0].extract_text().split())
+    assert "Duration 36 months 49 months" in text
+    assert all(point in text for point in evidence.review_points[:3])
+    assert "See the saved comparison for all checks." in text
+    assert "Confirm inputs" in text and "Probability estimates are unvalidated." in text
+
+
+def test_saved_factors_are_read_from_evidence_not_inferred_from_duration_or_catalogue():
+    original = _project_factors(60, 0.91, env=0)
+    variant = _project_factors(60, 0.93, env=0.8)
+    evidence = comparison_evidence(original, variant)
+    assert not evidence.changes and not evidence.reference_changes
+    assert evidence.review_points == [
+        "Duration multiplier changed from 0.91 to 0.93.",
+        "Regional environment multiplier changed from 0 to 0.8.",
+    ]
+
+
+@pytest.mark.parametrize("case", ["missing", "unknown", "wrong_source", "wrong_unit", "duplicate",
+                                   "wrong_method", "invalid", "bonus_only"])
+def test_do_not_claim_unsupported_multiplier_changes(case):
+    a, b = _project_factors(24, 1), _project_factors(24, 1, bonus=0.08)
+    snapshot = b.calculation_provenance
+    duration, regional = snapshot["calculation_values"]
+    if case != "bonus_only":
+        duration["value"] = 0.9
+    if case == "missing":
+        snapshot["calculation_values"].remove(duration)
+    elif case == "unknown":
+        duration["status"] = "unknown"
+    elif case == "wrong_source":
+        duration["source"] = "request"
+    elif case == "wrong_unit":
+        duration["unit"] = "%"
+    elif case == "duplicate":
+        snapshot["calculation_values"].append({**duration, "name": " duration_factor "})
+    elif case == "wrong_method":
+        snapshot["methodology"]["calculation_kind"] = "macro_formula"
+    elif case == "invalid":
+        duration["value"] = False
+        regional["value"].update(env_mult=float("inf"), soc_mult="0.5", eco_mult=None)
+    evidence = comparison_evidence(a, b)
+    assert not any("multiplier changed" in point for point in evidence.review_points)
+    assert not evidence.reference_changes

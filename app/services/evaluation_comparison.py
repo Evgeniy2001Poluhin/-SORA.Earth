@@ -178,7 +178,26 @@ def _reference_value_text(item):
     return value
 
 
-def _reference_evidence(original, variant):
+def _project_multipliers(items, excluded):
+    # Only the three component multipliers and the duration factor enter
+    # project v1. Older snapshots also carry an unused renewable_bonus.
+    result = {}
+    for item in items:
+        name = item.get("name")
+        if (not isinstance(name, str) or name.strip() in excluded
+                or item.get("source") != "SORA.Earth methodology" or item.get("status") != "known"):
+            continue
+        value = item.get("value")
+        if name.strip() == "duration_factor" and item.get("unit") == "multiplier":
+            result["Duration"] = value
+        elif name.strip() == "regional_factors" and isinstance(value, dict) and item.get("unit") is None:
+            result["Regional environment"] = value.get("env_mult")
+            result["Regional social"] = value.get("soc_mult")
+            result["Regional economic"] = value.get("eco_mult")
+    return result
+
+
+def _reference_evidence(original, variant, *, compare_multipliers):
     points = []
     changes = []
     first, second = _benchmark_country(original), _benchmark_country(variant)
@@ -253,6 +272,13 @@ def _reference_evidence(original, variant):
     if different:
         # Keep the summary for older clients that only display review points.
         points.append("Check differing reference values or sources for " + ", ".join(different) + ".")
+    if compare_multipliers:
+        before = _project_multipliers(left, excluded)
+        after = _project_multipliers(right, excluded)
+        for label in ("Duration", "Regional environment", "Regional social", "Regional economic"):
+            old, new = before.get(label), after.get(label)
+            if _number(old) and _number(new) and old != new:
+                points.append(f"{label} multiplier changed from {_reference_text(old)} to {_reference_text(new)}.")
     return changes, points, warnings
 
 
@@ -279,7 +305,12 @@ def comparison_evidence(original, variant) -> ComparisonEvidence:
             label=label, original=score_text(a, fixed=True), variant=score_text(b, fixed=True),
             change=_difference(a, b, same_method),
         ))
-    reference_changes, review_points, warnings = _reference_evidence(original, variant)
+    reference_changes, review_points, warnings = _reference_evidence(
+        original, variant,
+        compare_multipliers=same_method and a_method[:2] == (
+            "sora-esg-project-v1", "project_formula_with_experimental_model"
+        ),
+    )
     # The one-page brief shows only the first three checks. Name both affected
     # sides and any ambiguous evidence before method or reference differences.
     risk_checks = [
