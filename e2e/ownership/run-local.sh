@@ -48,6 +48,11 @@ if ! [[ "$READY_SECONDS" =~ ^[0-9]{1,3}$ ]] || [ "$READY_SECONDS" -lt 1 ] || [ "
   echo "ERROR: readiness seconds must be in 1..600" >&2; exit 2
 fi
 LOG_DIR="$(mktemp -d /tmp/sora-e2e-ownership.XXXXXX)"
+# Invalidate earlier success even if setup exits before Playwright starts.
+RUN_ID="${LOG_DIR##*/}"
+if [ "$SERVE_ONLY" = 0 ]; then
+  (cd "$SCRIPT_DIR" && SORA_E2E_RUN_ID="$RUN_ID" node --experimental-strip-types generate-report.ts --begin)
+fi
 UVICORN_LOG="$LOG_DIR/uvicorn.log"
 UVICORN_PID=""
 CREATED_CONTAINER=false
@@ -198,6 +203,7 @@ fi
 echo "=== Tests ==="
 cd "$SCRIPT_DIR"
 status=0
-"${SAFE_ENV[@]}" BASE_URL="$BASE" E2E_PYTHON="$PY" E2E_CLOSED_PILOT="$CLOSED_PILOT" npx playwright test || status=$?
-node --experimental-strip-types generate-report.ts
+"${SAFE_ENV[@]}" BASE_URL="$BASE" E2E_PYTHON="$PY" E2E_CLOSED_PILOT="$CLOSED_PILOT" \
+  SORA_E2E_RUN_ID="$RUN_ID" npx playwright test || status=$?
+SORA_E2E_RUN_ID="$RUN_ID" SORA_E2E_RUNNER_EXIT="$status" node --experimental-strip-types generate-report.ts
 exit "$status"

@@ -11,6 +11,7 @@ export default defineConfig({
   // Record the checkout when Playwright starts, before the report generator
   // has an opportunity to see a different branch or commit.
   metadata: {
+    soraRun: process.env.SORA_E2E_RUN_ID,
     soraCommit: execFileSync('git', ['rev-parse', '--verify', 'HEAD'], {encoding: 'utf8'}).trim(),
   },
   testDir: './tests',

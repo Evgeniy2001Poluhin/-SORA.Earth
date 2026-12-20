@@ -1511,6 +1511,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
+      SORA_E2E_RUN_ID: "${{ github.run_id }}-${{ github.run_attempt }}"
       DATABASE_URL: "postgresql://sora:sora2026@localhost:5432/sora_earth"
     steps:
       - uses: actions/checkout@v4
@@ -1596,6 +1597,7 @@ jobs:
           done
 
       - name: Run Playwright tests
+        id: ownership_browser
         run: |
           cd e2e/ownership
           npx playwright test
@@ -1604,8 +1606,9 @@ jobs:
           E2E_PYTHON: python
 
       - name: Generate report artifact
-        # Fails when the results JSON is missing or empty.
         if: always()
+        env:
+          SORA_E2E_RUNNER_EXIT: ${{ steps.ownership_browser.outcome == 'success' && '0' || '1' }}
         run: |
           cd e2e/ownership
           node --experimental-strip-types generate-report.ts

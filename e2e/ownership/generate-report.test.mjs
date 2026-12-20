@@ -11,7 +11,10 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const inventory = JSON.parse(execFileSync(process.execPath, [
   'node_modules/@playwright/test/cli.js', 'test', '--list', '--reporter=json',
-], {cwd: root, encoding: 'utf8'}));
+], {cwd: root, encoding: 'utf8', env: {...process.env, SORA_E2E_RUN_ID: 'fixture'}}));
+assert.equal(inventory.config.metadata.soraRun, 'fixture');
+// Manual fixtures have no runner. The launch-specific cases set their own ID.
+delete inventory.config.metadata.soraRun;
 function discovered(suite) {
   return [...(suite.specs ?? []), ...(suite.suites ?? []).flatMap(discovered)];
 }
@@ -26,7 +29,7 @@ for (const spec of specs) {
   }
 }
 
-function generate(t, report) {
+function generate(t, report, {run, exit, begin = false} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sora-report-test-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   mkdirSync(join(dir, 'test-results'));
@@ -36,9 +39,11 @@ function generate(t, report) {
     writeFileSync(join(dir, 'test-results/results.json'),
       typeof report === 'string' ? report : JSON.stringify({stats, ...report}));
   }
+  const env = {...process.env, SORA_E2E_RUN_ID: run, SORA_E2E_RUNNER_EXIT: exit};
   const result = spawnSync(process.execPath, [
     '--experimental-strip-types', join(root, 'generate-report.ts'),
-  ], {cwd: dir, encoding: 'utf8'});
+    ...(begin ? ['--begin'] : []),
+  ], {cwd: dir, env, encoding: 'utf8'});
   const artifact = JSON.parse(readFileSync(join(dir, 'e2e-ownership-report.json'), 'utf8'));
   return {status: result.status, ...artifact};
 }
@@ -112,3 +117,40 @@ test('contradictory runner counts cannot certify a passing suite', t => {
   assert.equal(result.verification.passed, false);
   assert.match(result.verification.issues.join(' '), /counts/);
 });
+
+function sameRevision(run) {
+  return {
+    config: {metadata: {...inventory.config.metadata, soraRun: run}},
+    errors: [], suites: [{specs}],
+  };
+}
+
+test('begin invalidates previous success before local setup can fail', t => {
+  const result = generate(t, sameRevision('previous'), {run: 'current', begin: true});
+  assert.equal(result.status, 0);
+  assert.equal(result.verification.passed, false);
+  assert.equal(result.summary.total, 0);
+  assert.equal(result.run_id, 'current');
+});
+
+test('same revision and matching run with clean exit can certify the suite', t => {
+  const result = generate(t, sameRevision('current'), {run: 'current', exit: '0'});
+  assert.equal(result.status, 0);
+  assert.equal(result.verification.passed, true);
+  assert.equal(result.run_id, 'current');
+});
+
+for (const [name, recorded, run, exit] of [
+  ['old input', 'previous', 'current', '0'],
+  ['unmarked input', undefined, 'current', '0'],
+  ['manual recheck without identity', 'current', undefined, undefined],
+  ['failed runner', 'current', 'current', '2'],
+  ['interrupted runner', 'current', 'current', undefined],
+]) {
+  test('same revision rejects ' + name, t => {
+    const result = generate(t, sameRevision(recorded), {run, exit});
+    assert.equal(result.status, 1);
+    assert.equal(result.verification.passed, false);
+    assert.ok(result.verification.issues.some(issue => issue.includes('Playwright run')));
+  });
+}

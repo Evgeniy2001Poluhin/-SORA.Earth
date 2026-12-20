@@ -20,7 +20,7 @@ interface PwReport {
   suites: PwSuite[];
   stats: {expected: number; skipped: number; unexpected: number; flaky: number};
   errors: unknown[];
-  config?: {metadata?: {soraCommit?: string}};
+  config?: {metadata?: {soraCommit?: string; soraRun?: string}};
 }
 interface Entry { spec: PwSpec; test: PwTest }
 
@@ -63,6 +63,15 @@ function verify(raw: PwReport, actual: Entry[]): string[] {
   if (raw.stats?.expected !== actual.length || raw.stats.skipped !== 0 ||
       raw.stats.unexpected !== 0 || raw.stats.flaky !== 0) {
     issues.push('Runner counts do not confirm a complete clean run.');
+  }
+  // A previous invocation can have exactly the same SHA and test IDs.
+  const run = process.env.SORA_E2E_RUN_ID;
+  const exit = process.env.SORA_E2E_RUNNER_EXIT;
+  if (raw.config?.metadata?.soraRun !== run) {
+    issues.push('Results belong to a different Playwright run.');
+  }
+  if ((run !== undefined || exit !== undefined) && (!run || exit !== '0')) {
+    issues.push('Missing or unsuccessful Playwright runner exit.');
   }
   const listed = inventory();
   const recorded = raw.config?.metadata?.soraCommit;
@@ -118,7 +127,10 @@ function readRun(): ReturnType<typeof evaluate> {
 }
 
 function main(): void {
-  const {scenarios, issues, commit} = readRun();
+  const starting = process.argv[2] === '--begin';
+  const {scenarios, issues, commit} = starting
+    ? {scenarios: [], issues: ['Playwright run has not completed.'], commit: 'unknown'}
+    : readRun();
   const count = (s: string) => scenarios.filter((x) => x.status === s).length;
   const summary = {
     total: scenarios.length,
@@ -129,6 +141,7 @@ function main(): void {
   const artifact = {
     timestamp: new Date().toISOString(),
     commit_sha: commit,
+    run_id: process.env.SORA_E2E_RUN_ID,
     node_version: process.version,
     playwright_version: playwrightVersion(),
     scenarios,
@@ -136,6 +149,7 @@ function main(): void {
     verification: {passed: issues.length === 0, issues},
   };
   writeFileSync('e2e-ownership-report.json', JSON.stringify(artifact, null, 2));
+  if (starting) return;
   console.log('E2E ownership report: e2e-ownership-report.json');
   console.log(`  Total: ${summary.total}, Passed: ${summary.passed}, Failed: ${summary.failed}, Skipped: ${summary.skipped}`);
   if (issues.length) {

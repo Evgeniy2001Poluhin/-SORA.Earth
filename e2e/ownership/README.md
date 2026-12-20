@@ -84,9 +84,18 @@ It runs local Playwright discovery with `--list` to check the exact scenarios
 and projects without opening a browser. Playwright records the Git revision
 at startup. A missing revision or a mismatch with the checkout at report time
 fails verification. Use a clean checkout for release evidence because a commit
-identifier cannot attest to uncommitted edits. Each must pass on its first and only
-attempt. Missing, duplicate, skipped or retried scenarios and runner errors
-fail the command. Read `verification.passed` and `verification.issues` alongside
+identifier cannot attest to uncommitted edits.
+
+The local script marks the summary incomplete before starting the stack. Both
+the script and CI bind the JSON to a single run ID and require Playwright to
+exit successfully. An older JSON from the same commit cannot certify a new
+run. Keep the summary produced by the runner. Manually generating a summary
+without its run ID and exit result will reject a runner-bound JSON.
+
+Each scenario must pass on attempt zero with no additional attempts or errors.
+Missing, duplicate, skipped or retried scenarios and inconsistent counts
+fail the command. Missing or broken input replaces an older success with a
+failed summary. Read `verification.passed` and `verification.issues` alongside
 the counts. A filtered run is useful for debugging and cannot certify the suite.
 
 Run `node --test generate-report.test.mjs` in this directory to check the report
