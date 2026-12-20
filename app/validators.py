@@ -3,6 +3,34 @@ import math
 from pydantic import BaseModel, field_validator
 
 
+def binary_probability(model, features) -> float:
+    """Accept a single binary prediction in the expected class order."""
+    import numpy as np
+
+    try:
+        # Some adapters expose only predict_proba. When present, class labels
+        # must agree with the column interpreted as the positive outcome.
+        if not np.array_equal(getattr(model, "classes_", (0, 1)), (0, 1)):
+            raise ValueError
+        matrix = model.predict_proba(features)
+        if not isinstance(matrix, (list, tuple, np.ndarray)) or len(matrix) != 1:
+            raise ValueError
+        row = matrix[0]
+        if not isinstance(row, (list, tuple, np.ndarray)) or len(row) != 2:
+            raise ValueError
+        for value in row:
+            if (isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating))
+                    or not 0 <= value <= 1):
+                raise ValueError
+        negative, positive = map(float, row)
+        # Allow float32 representation noise, without normalizing a bad result.
+        if abs(negative + positive - 1.0) > 1e-7:
+            raise ValueError
+        return positive
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, ArithmeticError, RuntimeError):
+        raise ValueError("Invalid binary prediction") from None
+
+
 def normalize_flat_project(value: object) -> dict:
     """Check both spellings before a model can silently select a conflicting value.
 

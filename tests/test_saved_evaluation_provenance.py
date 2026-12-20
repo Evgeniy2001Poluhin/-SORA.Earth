@@ -386,6 +386,37 @@ def test_macro_response_does_not_claim_a_model(client, monkeypatch):
     assert response.json()["model_identity"] == "formula:macro"
 
 
+@pytest.mark.parametrize("source", ["rf", "ensemble"])
+@pytest.mark.parametrize("matrix", [
+    [[None, 0.75]],
+    [[0.9, 0.75]],
+    [[0.1, 0.75, 0.15]],
+    [[0.25, 0.75], [0.2, 0.8]],
+    [[-0.000001, 1.000001]],  # looks like 100% if rounded first
+])
+def test_bad_model_output_cannot_be_saved_or_exported(client, make_account, monkeypatch, source, matrix):
+    from app import main
+
+    owner = make_account(prefix="invalid-prob")
+    headers = bearer(owner.username)
+    broken = SimpleNamespace(classes_=[0, 1], predict_proba=lambda _: matrix)
+    if source == "rf":
+        monkeypatch.setattr(main.champion.model, "predict_proba", broken.predict_proba)
+    else:
+        monkeypatch.setattr(main, "ensemble_model_v2", broken)
+
+    for path in ("evaluate?save=true", "what-if", "report/pdf"):
+        response = client.post(f"/api/v1/{path}", json=PROJECT, headers=headers)
+        assert response.status_code == 503, path
+        assert response.headers["cache-control"] == "private, no-store"
+        assert set(response.json()) == {"detail"}
+        assert PROJECT["name"] not in response.text
+
+    with database.SessionLocal() as session:
+        assert session.query(Evaluation).filter_by(owner_user_id=owner.id).count() == 0
+        assert session.query(PredictionLog).filter_by(owner_user_id=owner.id).count() == 0
+
+
 def test_blocking_between_authentication_and_save_refuses_without_writing(client, make_account, monkeypatch):
     import app.main as main
     owner = make_account(prefix='block-before-save')

@@ -13,7 +13,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from app.rate_limit import limiter, rate_limit_handler, SlowAPIMiddleware, RateLimitExceeded
 from app.logging_config import setup_logging
 from app.middleware import MetricsMiddleware, METRICS
-from app.validators import ProjectInput
+from app.validators import ProjectInput, binary_probability
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 import pickle, numpy as np, math, os, json, logging, shap
@@ -789,6 +789,13 @@ def calculate_esg_score(project, region_name: str = "Europe") -> float:
     return total
 
 
+def _project_probability_pct(model, features) -> float:
+    try:
+        return round(binary_probability(model, features) * 100, 2)
+    except ValueError:
+        raise HTTPException(503, "Model probability unavailable", headers={"Cache-Control": "private, no-store"}) from None
+
+
 def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
                   calculation_context_out=None, *, model_snapshot: Champion | None = None):
     """ESG score and the champion's success probability.
@@ -810,7 +817,7 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
     # Use the captured model's own scaler when its provenance is known.
     feature_scaler = current.scaler if current is not None and current.model is model else None
     features_scaled = make_features(project, feature_scaler=feature_scaler)
-    success_prob = round(float(model.predict_proba(features_scaled)[0][1]) * 100, 2)
+    success_prob = _project_probability_pct(model, features_scaled)
     if provenance_out is not None:
         provenance_out.append(model_identity(model, current))
 
@@ -818,7 +825,7 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
     region   = getattr(project, "region",   "Europe")
     if ensemble_model_v2 is not None:
         feats_v2 = make_features_v2(project, category, region)
-        success_prob_v2 = round(float(ensemble_model_v2.predict_proba(feats_v2)[0][1]) * 100, 2)
+        success_prob_v2 = _project_probability_pct(ensemble_model_v2, feats_v2)
     else:
         success_prob_v2 = success_prob
 
