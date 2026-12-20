@@ -1,4 +1,4 @@
-import { api } from "../client";
+import { api, postCalculation } from "../client";
 import type { DiscrepancyResponse, UncertaintyResponse, ExplainLocalRequest } from "../types";
 import { isMock } from "../mock";
 const delay=<T,>(v:T,ms=300)=>new Promise<T>(r=>setTimeout(()=>r(v),ms));
@@ -16,7 +16,7 @@ const UNC:UncertaintyResponse={
   uncertainty:{method:"RF tree variance",mean:72.3,std:3.1,ci_90:[67.2,77.4],n_trees:100},
   reliability:"high"};
 export const calibrationApi={
-  discrepancy:(b:ExplainLocalRequest)=>isMock?delay(DISC):api<DiscrepancyResponse>("/calibration/discrepancy",{method:"POST",body:JSON.stringify(b)}),
+  discrepancy:(b:ExplainLocalRequest)=>isMock?delay(DISC):postCalculation<DiscrepancyResponse>("/calibration/discrepancy", b),
   uncertainty:(b:ExplainLocalRequest)=>isMock?delay(UNC):api<UncertaintyResponse>("/predict/uncertainty",{method:"POST",body:JSON.stringify(b)}),
 };
 export interface CalibrationDataset{probs:number[];labels:number[];n_bins?:number}

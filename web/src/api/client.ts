@@ -169,3 +169,17 @@ export async function apiBlob(path: string, init: ApiInit = {}): Promise<Blob> {
 export async function apiStream(path: string, init: ApiInit = {}): Promise<Sent> {
   return send(path, init);
 }
+
+/** A synchronous calculation is usable only after one complete, session-bound JSON reply. */
+export async function postCalculation<T>(path: string, inputs: unknown): Promise<T> {
+  const { res, epoch } = await apiStream(path, {
+    method: "POST", cache: "no-store", body: JSON.stringify(inputs),
+  });
+  if (res.status !== 200 || res.headers.has("Content-Range")) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new IncompleteResponseError("Incomplete calculation response");
+  }
+  const result = await res.json();
+  session.assertCurrent(epoch);
+  return result;
+}

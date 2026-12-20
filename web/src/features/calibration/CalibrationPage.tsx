@@ -1,13 +1,11 @@
-import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
-import { toast } from "sonner";
+import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, ReferenceLine } from "recharts";
 import { calibrationApi } from "@/api/endpoints/calibration";
 import type { DiscrepancyResponse, ExplainLocalRequest } from "@/api/types";
 import "./calibration.css";
 import { BrierReliabilityPanel } from "./BrierReliabilityPanel";
-import { errorMessage } from "@/lib/errors";
 import { SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
 
 interface FormValues {
@@ -68,19 +66,13 @@ export function CalibrationPage() {
   const { register, handleSubmit, reset } = useForm<FormValues>({
     defaultValues: PRESETS.MED,
   });
-  const [response, setResponse] = useState<DiscrepancyResponse | null>(null);
+  const mut = useMutation({
+    ...immediateCalculationOptions,
+    mutationFn: (b: ExplainLocalRequest) => calibrationApi.discrepancy(b),
+  });
+  const response = mut.data;
   const data = response && usableComparison(response) ? response : null;
   const tree = data && treeSummary(data.tree_uncertainty);
-
-  const mut = useMutation({
-    mutationFn: (b: ExplainLocalRequest) => calibrationApi.discrepancy(b),
-    onMutate: () => setResponse(null),
-    onSuccess: (r) => {
-      setResponse(r);
-      if (usableComparison(r)) toast.success("Discrepancy computed");
-    },
-    onError: (e: unknown) => toast.error("Failed: " + errorMessage(e)),
-  });
 
   const submit = (v: FormValues) => mut.mutate(v);
   const applyPreset = (k: PresetKey) => { reset(PRESETS[k]); mut.mutate(PRESETS[k]); };
@@ -107,7 +99,8 @@ export function CalibrationPage() {
         ))}
       </div>
 
-      <form onSubmit={handleSubmit(submit)} className="calib-form">
+      {/* Detach the preceding request on edit, including while its reply is pending. */}
+      <form onSubmit={handleSubmit(submit)} onChange={() => mut.reset()} className="calib-form">
         <label><span>Budget USD</span><input type="number" step="any" {...register("budget", { valueAsNumber: true })} /></label>
         <label><span>CO2 t/y</span><input type="number" step="any" {...register("co2_reduction", { valueAsNumber: true })} /></label>
         <label><span>Social (0-10)</span><input type="number" step="any" {...register("social_impact", { valueAsNumber: true })} /></label>
@@ -117,7 +110,9 @@ export function CalibrationPage() {
         </button>
       </form>
 
-      {response && !data && (
+      {mut.isError && <p role="alert">{mut.error instanceof OfflineCalculationError
+        ? mut.error.message : "Comparison unavailable. Check your inputs and try again."}</p>}
+      {mut.isSuccess && !data && (
         <p role="alert">Comparison unavailable. Some model estimates were reused or the response is inconsistent.</p>
       )}
       {data && (
@@ -165,7 +160,7 @@ export function CalibrationPage() {
         </>
       )}
 
-      {!response && (
+      {mut.isIdle && (
         <div className="placeholder">Click a preset or fill the form to compare models</div>
       )}
       <BrierReliabilityPanel />

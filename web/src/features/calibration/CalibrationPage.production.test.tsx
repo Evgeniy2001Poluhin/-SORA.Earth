@@ -8,7 +8,8 @@
  * are asserted where a reader sees them.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -19,8 +20,8 @@ vi.mock("@/api/mock", async (importOriginal) => {
 import { CalibrationPage } from "./CalibrationPage";
 import { isMock } from "@/api/mock";
 import { SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
-import { renderWithQuery, stubChartLayout } from "@/test/utils";
-import { stubJson } from "@/test/http";
+import { deferred, jsonResponse, routeFetch, renderWithQuery, stubChartLayout } from "@/test/utils";
+import { callsOf, stubJson } from "@/test/http";
 
 const DISCREPANCY = {
   models: {
@@ -43,6 +44,47 @@ describe("the guard on these tests", () => {
 describe("CalibrationPage on the production path", () => {
   beforeEach(() => {
     stubChartLayout();
+  });
+
+  it("drops a queued comparison and requires an explicit online request", async () => {
+    const stub = stubJson(DISCREPANCY);
+    const { queryClient } = renderWithQuery(<CalibrationPage />);
+    try {
+      onlineManager.setOnline(false);
+      await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(callsOf(stub)).toHaveLength(0);
+    expect(screen.getByRole("alert")).toHaveTextContent("offline");
+    await userEvent.click(screen.getByRole("button", { name: "Compare models" }));
+    await screen.findByText("71.8%");
+    expect(callsOf(stub)).toHaveLength(1);
+  });
+
+  it.each([202, 206, 200])("refuses an unfinished or ranged HTTP %i comparison", async status => {
+    const res = jsonResponse(DISCREPANCY, status);
+    if (status === 200) res.headers.set("Content-Range", "bytes 0-399/500");
+    const stub = routeFetch([["POST", "/api/v1/calibration/discrepancy", () => res]]);
+    renderWithQuery(<CalibrationPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Comparison unavailable");
+    expect(screen.queryByText("71.8%")).toBeNull();
+    expect(callsOf(stub)).toHaveLength(1);
+  });
+
+  it("does not display a late estimate under an edited budget", async () => {
+    const late = deferred<Response>();
+    const stub = routeFetch([["POST", "/api/v1/calibration/discrepancy", () => late.promise]]);
+    const { queryClient } = renderWithQuery(<CalibrationPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await waitFor(() => expect(callsOf(stub)).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText("Budget USD"), { target: { value: "42000" } });
+    await act(async () => late.resolve(jsonResponse(DISCREPANCY)));
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(screen.queryByText("71.8%")).toBeNull();
+    expect(callsOf(stub)).toHaveLength(1);
   });
 
   it("never promises independent validation from a small spread", async () => {

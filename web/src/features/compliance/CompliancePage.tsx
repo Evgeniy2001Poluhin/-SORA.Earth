@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import { apiStream } from "@/api/client";
+import { postCalculation } from "@/api/client";
 import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
-import { session } from "@/lib/session";
 import { ProjectNumberFields } from "@/components/ProjectNumberFields";
 import { validProjectNumbers } from "@/lib/projectNumbers";
 import { isEsgScore } from "@/lib/format";
@@ -145,16 +144,9 @@ export function CompliancePage() {
   const mut = useMutation({
     ...immediateCalculationOptions,
     mutationFn: async (body: typeof form) => {
-      const { res, epoch } = await apiStream("/compliance/csrd", {
-        method: "POST", cache: "no-store",
-        body: JSON.stringify({ ...body, name: body.project_name }),
+      const result = await postCalculation<CSRDResult>("/compliance/csrd", {
+        ...body, name: body.project_name,
       });
-      if (res.status !== 200 || res.headers.has("Content-Range")) {
-        void res.body?.cancel().catch(() => undefined);
-        throw new Error("Incomplete screening response");
-      }
-      const result = await res.json() as CSRDResult;
-      session.assertCurrent(epoch);
       checkDisplayFields(result);
       return result;
     },
