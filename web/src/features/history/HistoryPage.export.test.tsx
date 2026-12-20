@@ -135,6 +135,46 @@ describe("Export CSV", () => {
     expect(click).not.toHaveBeenCalled();
   });
 
+  it("releases the CSV link when the browser refuses the download and allows a manual retry", async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementationOnce(() => { throw new Error("private diagnostic"); })
+      .mockImplementation(() => {});
+    routeFetch([
+      ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],
+      ["GET", EXPORT, () => csv()],
+    ]);
+    renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
+    const button = screen.getByRole("button", { name: /Export CSV/ });
+    await userEvent.click(button);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not download CSV");
+    expect(alert).not.toHaveTextContent("private diagnostic");
+    expect(document.querySelector('a[download="sora_earth_projects.csv"]')).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:csv");
+    expect(button).toBeEnabled();
+
+    await userEvent.click(button);
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(2));
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("aborts the CSV request on navigation and ignores a late response", async () => {
+    const pending = deferred<Response>();
+    const stub = routeFetch([
+      ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],
+      ["GET", EXPORT, () => pending.promise],
+    ]);
+    const { unmount } = renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
+    await userEvent.click(screen.getByRole("button", { name: /Export CSV/ }));
+    const signal = (stub.mock.calls.find(([u]) => String(u) === EXPORT)![1] as RequestInit).signal;
+    expect(signal?.aborted).toBe(false);
+    unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => { pending.resolve(csv()); await pending.promise; });
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
   it("says a 403 is the role, and downloads nothing", async () => {
     routeFetch([
       ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],

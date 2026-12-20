@@ -23,10 +23,10 @@ export default function HistoryPage() {
   const user = useAuth((s) => s.user);
   const phase = useAuth((s) => s.phase);
   const epoch = useAuth((s) => s.epoch);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
+  const exportRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    exportRequest.current?.abort();
+    exportRequest.current = null;
   }, []);
 
   // Server state belongs to the query cache, not to an effect that writes state.
@@ -80,30 +80,39 @@ export default function HistoryPage() {
   // aborted with the session; a Blob that arrives after the account changed is
   // refused before it can become a download.
   const downloadCSV = async () => {
-    if (exporting) return;
+    if (exportRequest.current) return;
+    const controller = new AbortController();
+    exportRequest.current = controller;
     setExporting(true);
     setCsvError(null);
     const started = session.epoch();
+    const isCurrent = () => !controller.signal.aborted && session.isCurrent(started);
     try {
-      const blob = await historyApi.exportCsv();
-      if (!mounted.current || !session.isCurrent(started)) return;
-      const url = URL.createObjectURL(blob);
+      const blob = await historyApi.exportCsv({ signal: controller.signal });
+      if (!isCurrent()) return;
       const a = document.createElement("a");
-      a.href = url;
-      a.download = "sora_earth_projects.csv";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const url = URL.createObjectURL(blob);
+      try {
+        a.href = url;
+        a.download = "sora_earth_projects.csv";
+        document.body.appendChild(a);
+        a.click();
+      } finally {
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
     } catch (e) {
-      if (isSessionEnded(e) || !mounted.current || !session.isCurrent(started)) return;
+      if (isSessionEnded(e) || !isCurrent()) return;
       if (e instanceof ApiError && e.status === 401) setCsvError("Sign in to export CSV");
       else if (e instanceof ApiError && e.status === 403) setCsvError("CSV export is not available for your role");
       else if (e instanceof ApiError) setCsvError(`Failed to download CSV: ${e.status}`);
       else if (e instanceof IncompleteHistoryError) setCsvError("CSV is incomplete or invalid. Try exporting again.");
       else setCsvError("Could not download CSV. Try exporting again.");
     } finally {
-      if (mounted.current) setExporting(false);
+      if (exportRequest.current === controller) {
+        exportRequest.current = null;
+        setExporting(false);
+      }
     }
   };
 
