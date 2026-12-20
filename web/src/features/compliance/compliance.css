@@ -54,6 +54,16 @@
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
+.cmp-form .cmp-number {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 160px;
+}
+.cmp-form .cmp-number label {
+  flex: none;
+}
 .cmp-form label {
   display: flex;
   flex-direction: column;

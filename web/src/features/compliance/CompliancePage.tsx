@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { api } from "@/api/client";
+import { ProjectNumberFields } from "@/components/ProjectNumberFields";
+import { validProjectNumbers } from "@/lib/projectNumbers";
 import "./compliance.css";
 
 type CategoryResult = {
@@ -94,6 +96,8 @@ export function CompliancePage() {
   const [form, setForm] = useState(PRESETS[0].body);
   const [active, setActive] = useState("solar");
 
+  const ready = validProjectNumbers(form);
+
   const mut = useMutation({
     mutationFn: (body: typeof form) =>
       api<CSRDResult>("/compliance/csrd", {
@@ -160,49 +164,12 @@ export function CompliancePage() {
          </label>
         </div>
         <div className="row">
-          <label>
-            Budget (USD)
-            <input
-              type="number"
-              value={form.budget_usd}
-              onChange={(e) => update("budget_usd", Number(e.target.value) || 0)}
-            />
-          </label>
-          <label>
-            CO₂ reduction (t/y)
-            <input
-              type="number"
-              value={form.co2_reduction_tons_per_year}
-              onChange={(e) =>
-                update("co2_reduction_tons_per_year", Number(e.target.value) || 0)
-              }
-            />
-          </label>
-          <label>
-            Social impact (1–10)
-            <input
-              type="number"
-              min={1}
-              max={10}
-              value={form.social_impact_score}
-              onChange={(e) => update("social_impact_score", Number(e.target.value) || 0)}
-            />
-          </label>
-          <label>
-            Duration (months)
-            <input
-              type="number"
-              value={form.project_duration_months}
-              onChange={(e) =>
-                update("project_duration_months", Number(e.target.value) || 0)
-              }
-            />
-          </label>
+          <ProjectNumberFields form={form} onChange={update} prefix="csrd" className="cmp-number" />
         </div>
         <button
           className="primary"
-          disabled={mut.isPending}
-          onClick={() => mut.mutate(form)}
+          disabled={mut.isPending || !ready}
+          onClick={() => { if (ready && !mut.isPending) mut.mutate(form); }}
         >
           {mut.isPending ? "Assessing…" : "Run CSRD/ESRS check"}
         </button>

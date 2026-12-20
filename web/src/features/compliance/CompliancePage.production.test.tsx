@@ -17,7 +17,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 import { CompliancePage } from "./CompliancePage";
 import { isMock } from "@/api/mock";
 import { renderWithQuery } from "@/test/utils";
-import { stubJson } from "@/test/http";
+import { callsOf, stubJson } from "@/test/http";
 
 const runCheck = async () => {
   const user = userEvent.setup();
@@ -27,6 +27,50 @@ const runCheck = async () => {
 describe("the guard on these tests", () => {
   it("really is in production mode", () => {
     expect(isMock).toBe(false);
+  });
+});
+
+describe("numeric inputs for a readiness check", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it.each([
+    [/Budget \(USD\)/i, "budget_usd", "999.99", "1000.5"],
+    [/CO₂ reduction/i, "co2_reduction_tons_per_year", "-1", "0"],
+    [/Social impact/i, "social_impact_score", "11", "6.5"],
+    [/Duration \(months\)/i, "project_duration_months", "1.5", "1"],
+  ] as const)("sends only an explicit valid %s", async (label, key, invalid, valid) => {
+    const stub = stubJson({});
+    renderWithQuery(<CompliancePage />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText(label);
+    const button = screen.getByRole("button", { name: /Run CSRD/ });
+    await user.clear(input);
+    await user.click(button);
+    expect(callsOf(stub)).toHaveLength(0);
+    expect(input).toHaveValue(null);
+    expect(input).toHaveAccessibleDescription("Enter a value.");
+    expect(button).toBeDisabled();
+    await user.type(input, invalid);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(button).toBeDisabled();
+    await user.clear(input);
+    await user.type(input, valid);
+    expect(input).toBeValid();
+    await user.click(button);
+    expect(callsOf(stub)).toEqual([
+      expect.objectContaining({ method: "POST", url: "/api/v1/compliance/csrd",
+        body: expect.objectContaining({ [key]: Number(valid) }) }),
+    ]);
+  });
+
+  it("clears the invalid draft when a different example is chosen", async () => {
+    const stub = stubJson({});
+    renderWithQuery(<CompliancePage />);
+    await userEvent.clear(screen.getByLabelText(/CO₂ reduction/i));
+    await userEvent.click(screen.getByRole("button", { name: "Reforestation" }));
+    expect(screen.getByLabelText(/CO₂ reduction/i)).toHaveValue(320);
+    expect(screen.getByRole("button", { name: /Run CSRD/ })).toBeEnabled();
+    expect(callsOf(stub)).toHaveLength(0);
   });
 });
 

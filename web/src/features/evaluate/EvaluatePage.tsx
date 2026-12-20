@@ -2,7 +2,8 @@ import {
   calculationModelText, compareModelPrediction, probabilitySource, type ProbabilitySource,
   CALCULATION_MODEL_NOTE,
 } from "./calculationModel";
-import { PROJECT_NUMBERS, projectNumberError, validProjectNumbers, type ProjectNumber } from "@/lib/projectNumbers";
+import { ProjectNumberFields } from "@/components/ProjectNumberFields";
+import { validProjectNumbers } from "@/lib/projectNumbers";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { reportApi } from "../../api/endpoints/report";
 import Combobox from "../../components/Combobox";
@@ -262,17 +263,6 @@ export function EvaluatePage() {
   };
   const applyPreset = (id:string) => { const p=PRESETS.find(x=>x.id===id); if(!p) return; setForm(p.body); setActivePreset(id); setInputSource(null); };
   const readyToCalculate = Boolean(form.country) && validProjectNumbers(form);
-  const numberField = (field: ProjectNumber, id: string, label: string) => {
-    const value = form[field];
-    const error = projectNumberError(field, value);
-    return <Field label={label} id={id}>
-      <input id={id} type="number" required {...PROJECT_NUMBERS[field]}
-        value={Number.isFinite(value) ? value : ""}
-        onChange={event => setField(field, event.currentTarget.valueAsNumber)}
-        aria-invalid={!!error} aria-describedby={error ? id + "-error" : undefined} />
-      {error && <small id={id + "-error"} className="ev-save-problem">{error}</small>}
-    </Field>;
-  };
   const submit = async (mode: "calculate" | "save") => {
     if (inFlight.current || !readyToCalculate) return;
     inFlight.current = true;
@@ -478,10 +468,7 @@ export function EvaluatePage() {
                 placeholder="Select country"
               />
             </Field>
-            {numberField("budget_usd", "ev-budget", "Budget (USD)")}
-            {numberField("co2_reduction_tons_per_year", "ev-co2", "CO₂ Reduction (t/yr)")}
-            {numberField("social_impact_score", "ev-social", "Social Impact (1–10)")}
-            {numberField("project_duration_months", "ev-duration", "Duration (months)")}
+            <ProjectNumberFields form={form} onChange={setField} prefix="ev" className="ev-field" />
             {!form.country && <p className="ev-save-note">Select a country to calculate.</p>}
             <div className="ev-actions">
               <button className="ev-btn" onClick={() => void submit("calculate")} disabled={busy !== null || !readyToCalculate}>
