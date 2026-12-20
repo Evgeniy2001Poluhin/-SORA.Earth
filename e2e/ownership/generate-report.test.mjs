@@ -53,7 +53,7 @@ function generate(t, report, {run, exit, begin = false} = {}) {
     ...(begin ? ['--begin'] : []),
   ], {cwd: dir, env, encoding: 'utf8'});
   const artifact = JSON.parse(readFileSync(join(dir, 'e2e-ownership-report.json'), 'utf8'));
-  return {status: result.status, ...artifact};
+  return {status: result.status, ...artifact, diagnostics: result.stdout + result.stderr};
 }
 
 test('complete run is accepted independently of order and nesting', t => {
@@ -202,3 +202,19 @@ test('failed save keeps assertion text out of the compact report', t => {
   assert.equal(result.scenarios.find(s => s.file === revoked.file).status, 'failed');
   assert.equal(JSON.stringify(result).includes(marker), false);
 });
+
+for (const field of ['title', 'file', 'revision', 'status', 'duration']) {
+  test('untrusted ' + field + ' cannot reach the release summary or console', t => {
+    const marker = 'synthetic-private-value';
+    const report = structuredClone(sameRevision('identity-check'));
+    const spec = report.suites[0].specs[0];
+    if (field === 'revision') report.config.metadata.soraCommit = marker;
+    else if (field === 'title' || field === 'file') spec[field] = marker;
+    else spec.tests[0].results[0][field] = marker;
+
+    const result = generate(t, report, {run: 'identity-check', exit: '0'});
+    assert.equal(result.status, 1);
+    assert.equal(result.verification.passed, false);
+    assert.ok(!JSON.stringify(result).includes(marker));
+  });
+}

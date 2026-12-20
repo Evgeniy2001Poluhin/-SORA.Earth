@@ -98,6 +98,11 @@ same isolation attempt. A missing, failed or unfinished step invalidates
 the report even when the totals show ten passes. The browser test compares
 the downloaded bytes with the API. The summary checks the recorded steps
 without copying CSV contents.
+
+On failure the summary uses the local test inventory for file names and
+titles. Unknown tests receive a generic label. Invalid durations fail the
+check. Keep the raw Playwright output private because it can contain request
+details and assertion messages.
 Missing, duplicate, skipped or retried scenarios and inconsistent counts
 fail the command. Missing or broken input replaces an older success with a
 failed summary. Read `verification.passed` and `verification.issues` alongside

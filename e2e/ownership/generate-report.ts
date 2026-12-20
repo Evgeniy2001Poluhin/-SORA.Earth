@@ -74,10 +74,14 @@ function csvDownloadsPassed(actual: Entry[]): boolean {
   const downloads = steps.filter(step => csvSteps.includes(step?.title));
   return downloads.length === csvSteps.length && downloads.every((step, index) =>
     step.title === csvSteps[index] && step.error === undefined &&
-    Number.isFinite(step.duration) && step.duration >= 0);
+    validDuration(step.duration));
 }
 
-function verify(raw: PwReport, actual: Entry[]): string[] {
+function validDuration(value: number): boolean {
+  return Number.isFinite(value) && value >= 0;
+}
+
+function verify(raw: PwReport, actual: Entry[]) {
   const issues: string[] = [];
   if (!Array.isArray(raw.errors) || raw.errors.length) issues.push('Missing or nonempty runner errors list.');
   if (!actual.length) issues.push('No test results.');
@@ -101,43 +105,54 @@ function verify(raw: PwReport, actual: Entry[]): string[] {
     issues.push('Missing test revision or checkout changed after Playwright started.');
   }
   const expected = entries(listed);
-  const remaining = new Set(expected.map(key));
+  const known = new Map(expected.map(entry => [key(entry), entry.spec]));
+  const remaining = new Set(known.keys());
   if (!remaining.size || remaining.size !== expected.length) issues.push('Empty or ambiguous test inventory.');
   for (const entry of actual) {
     const {spec, test} = entry;
-    if (!remaining.delete(key(entry))) issues.push('Unexpected or duplicate test: ' + spec.file);
+    if (!remaining.delete(key(entry))) issues.push('Unexpected or duplicate test.');
     const first = test.results[0];
     if (spec.ok !== true || test.expectedStatus !== 'passed' || test.status !== 'expected' ||
         test.results.length !== 1 || first.status !== 'passed' || first.retry !== 0 ||
-        first.error !== undefined || !Array.isArray(first.errors) || first.errors.length !== 0) {
-      issues.push('Expected one passing attempt: ' + spec.file);
+        !validDuration(first.duration) || first.error !== undefined ||
+        !Array.isArray(first.errors) || first.errors.length !== 0) {
+      issues.push('Expected one passing attempt: ' + (known.get(key(entry))?.file ?? 'unknown'));
     }
   }
   if (remaining.size) issues.push('Missing required tests: ' + remaining.size);
-  return issues;
+  return {issues, known};
 }
 
 function evaluate(raw: PwReport) {
   const actual = entries(raw);
-  const scenarios = actual.map(({spec, test}) => {
-    const last = test.results.at(-1);
+  let verified: ReturnType<typeof verify>;
+  try {
+    verified = verify(raw, actual);
+  } catch {
+    return {scenarios: [], issues: ['Could not verify the Playwright inventory.'], commit: 'unknown'};
+  }
+
+  // A rejected input is still published as a diagnostic summary. Take names
+  // from local discovery and never echo arbitrary strings from the JSON.
+  const scenarios = actual.map(entry => {
+    const spec = verified.known.get(key(entry));
+    const {results} = entry.test;
+    const last = results.at(-1);
+    const status = last?.status ?? 'skipped';
+    const valid = spec && results.every(r => validDuration(r.duration)) &&
+      ['passed', 'failed', 'skipped', 'timedOut', 'interrupted'].includes(status);
     return {
-      file: spec.file,
-      name: spec.title,
-      status: test.results.length > 1 || (last?.retry ?? 0) > 0 ? 'retried' : last?.status ?? 'skipped',
-      duration_ms: test.results.reduce((sum, r) => sum + r.duration, 0),
-      // Assertion diffs may include session headers and API response bodies.
+      file: spec?.file ?? 'unknown',
+      name: spec?.title ?? 'Unknown test',
+      status: !valid ? 'failed' : results.length > 1 || (last?.retry ?? 0) > 0 ? 'retried' : status,
+      duration_ms: valid ? results.reduce((sum, r) => sum + r.duration, 0) : 0,
       error: last?.error === undefined ? undefined : 'Playwright reported an error.',
     };
   });
 
-  let issues: string[];
-  try {
-    issues = verify(raw, actual);
-  } catch {
-    issues = ['Could not verify the Playwright inventory.'];
-  }
-  return {scenarios, issues, commit: raw.config?.metadata?.soraCommit ?? 'unknown'};
+  const recorded = raw.config?.metadata?.soraCommit;
+  const commit = typeof recorded === 'string' && /^[0-9a-f]{40}$/.test(recorded) ? recorded : 'unknown';
+  return {scenarios, issues: verified.issues, commit};
 }
 
 function readRun(): ReturnType<typeof evaluate> {
