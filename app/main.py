@@ -553,7 +553,8 @@ nn_model = load_neural_network(NN_PATH)
 
 logger.info("SORA.Earth AI Platform started")
 
-explainer_shap = shap.TreeExplainer(rf_model)
+champion.explainer = shap.TreeExplainer(champion.model)
+explainer_shap = champion.explainer
 
 # ===== SHARED FUNCTIONS =====
 FEATURE_COLS = ["budget", "co2_reduction", "social_impact", "duration_months", "budget_per_month", "co2_per_dollar", "efficiency_score", "year", "quarter"]

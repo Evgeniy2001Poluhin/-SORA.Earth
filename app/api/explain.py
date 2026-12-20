@@ -53,11 +53,16 @@ def _class_one(raw, size):
     raise ValueError("Unexpected explanation dimensions")
 
 
-def _verified_explanation(project):
+def verified_explanation(project, *, prebuilt=False):
+    """Explain one snapshot. The compact API requires a successful SHAP reload."""
     import app.main as m
 
     current = m.champion
     _require_project_model(current)
+    if prebuilt:
+        explainer = m.explainer_shap
+        if explainer is None or explainer is not current.explainer:
+            raise HTTPException(503, "Explanation unavailable for the current model", headers=NO_STORE)
     try:
         model = current.model
         if not np.array_equal(model.classes_, [0, 1]) or not 0 <= current.best_threshold <= 1:
@@ -76,7 +81,8 @@ def _verified_explanation(project):
                 or not math.isclose(float(probabilities.sum()), 1, abs_tol=1e-7)):
             raise ValueError("Invalid class probabilities")
         probability = float(probabilities[0, 1])
-        explainer = shap.TreeExplainer(model)
+        if not prebuilt:
+            explainer = shap.TreeExplainer(model)
         effects = _class_one(explainer.shap_values(frame), len(names))
         if np.any(np.abs(effects) > 1 + 1e-7):
             raise ValueError("Invalid probability contribution")
@@ -97,7 +103,7 @@ def _verified_explanation(project):
 
 @router.post("/predict/explain")
 def explain_prediction(project: MetricProject, response: Response):
-    result = _verified_explanation(project)
+    result = verified_explanation(project)
     response.headers.update(NO_STORE)
     proba = result.probability
     ranked = sorted(zip(result.names, result.values, result.effects, strict=True),
@@ -139,7 +145,7 @@ def explain_prediction(project: MetricProject, response: Response):
 def explain_waterfall(project: MetricProject, caller: Optional[UserInfo] = Depends(optional_auth)):
     from app.pyplot_lock import exclusive_pyplot
 
-    result = _verified_explanation(project)
+    result = verified_explanation(project)
     # A signed-in caller neither reads nor populates the anonymous PNG cache.
     # The same project can have different scaled values, effects or base after
     # a reload or quarter boundary. Key by the actual inputs to the plot.

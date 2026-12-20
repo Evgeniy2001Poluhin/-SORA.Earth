@@ -1,5 +1,5 @@
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 import csv, hashlib, io, json, os, time
@@ -11,6 +11,8 @@ from typing import Optional
 
 from app.auth import UserInfo, optional_auth, require_auth
 from app.auth import refuse_specialist
+from app.api.evaluate import MetricProject, NO_STORE
+from app.api.explain import verified_explanation
 from app.schemas import NeuralNetworkUnavailable
 from app.schemas import ProjectInput as Project
 from app.validators import ProjectInput as LegacyProjectInput
@@ -280,18 +282,11 @@ def predict_compare(req: CompareRequest):
 
 
 @router.post("/shap")
-def shap_explain(project: Project):
-    from app.main import explainer_shap, make_features_base
-
-    if explainer_shap is None:
-        raise HTTPException(status_code=503, detail="Explanation unavailable for the current model")
-
-    feats = make_features_base(_to_legacy(project))
-    shap_values = explainer_shap.shap_values(feats)
-    raw = shap_values[1][0].tolist() if isinstance(shap_values, list) else shap_values[0].tolist()
-    vals = [float(v[1]) if isinstance(v, (list, tuple)) else float(v) for v in raw]
-    feature_names = list(feats.columns)
-    return {"feature_names": feature_names, "shap_values": vals}
+def shap_explain(project: MetricProject, response: Response):
+    """Return all nine forest effects in input order, in probability units."""
+    explanation = verified_explanation(project, prebuilt=True)
+    response.headers.update(NO_STORE)
+    return {"feature_names": explanation.names, "shap_values": explanation.effects.tolist()}
 
 
 # Not a personal journal: `data/predictions_log.csv` has no owner column, and

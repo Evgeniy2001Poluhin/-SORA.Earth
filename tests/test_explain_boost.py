@@ -68,9 +68,10 @@ def test_explain_beeswarm():
 
 EXPLAIN = "/api/v1/predict/explain"
 WATERFALL = EXPLAIN + "/waterfall"
+LEGACY_SHAP = "/api/v1/shap"
 
 
-@pytest.mark.parametrize("path", [EXPLAIN, WATERFALL])
+@pytest.mark.parametrize("path", [EXPLAIN, WATERFALL, LEGACY_SHAP])
 @pytest.mark.parametrize("body", [
     {"project": PROJECT}, {**PROJECT, "budget_usd": 12345},
     {**PROJECT, "co2_reduction": False}, {**PROJECT, "budget": "PRIVATE"},
@@ -88,7 +89,7 @@ def test_bad_project_never_reaches_explainer(path, body, monkeypatch):
     assert response.headers["cache-control"] == "private, no-store"
 
 
-@pytest.mark.parametrize("path", [EXPLAIN, WATERFALL])
+@pytest.mark.parametrize("path", [EXPLAIN, WATERFALL, LEGACY_SHAP])
 @pytest.mark.parametrize("missing", ["champion", "scaler", "model"])
 def test_explanation_requires_a_whole_model(path, missing, monkeypatch, tmp_path):
     from dataclasses import replace
@@ -254,3 +255,81 @@ def test_plot_failure_keeps_private_inputs_out_of_response_and_cache(monkeypatch
     assert response.status_code == 503 and "PRIVATE" not in response.text
     assert response.headers["cache-control"] == "private, no-store"
     assert not list(tmp_path.rglob("*.png"))
+
+
+def test_compact_shap_keeps_the_forest_order_and_matches_the_detailed_answer():
+    from app import main
+
+    body = dict(project_name="Synthetic", country="France", budget_usd=12345.25,
+                co2_reduction_tons_per_year=0, social_impact_score=9, project_duration_months=36)
+    compact = client.post(LEGACY_SHAP, json=body)
+    detail = client.post(EXPLAIN, json=body)
+    assert compact.status_code == detail.status_code == 200
+    assert compact.headers["cache-control"] == "private, no-store"
+    data = compact.json()
+    assert set(data) == {"feature_names", "shap_values"}
+    assert data["feature_names"] == main.FEATURE_COLS
+    expected = {row["feature"]: row["shap_value"] for row in detail.json()["explanation"]}
+    assert [round(v, 6) for v in data["shap_values"]] == [expected[k] for k in main.FEATURE_COLS]
+    assert (detail.json()["base_value"] + sum(data["shap_values"])) * 100 == pytest.approx(
+        detail.json()["probability"], abs=0.0051)
+
+
+@pytest.mark.parametrize("fault", ["short", "wrong_sum", "nan", "wrong_model", "unavailable"])
+def test_compact_shap_rejects_bad_or_detached_prebuilt_explainer(fault, monkeypatch):
+    from app import main
+    from types import SimpleNamespace
+    import numpy as np
+
+    original = main.explainer_shap
+    calls = []
+    features = main.make_features
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return features(*args, **kwargs)
+
+    monkeypatch.setattr(main, "make_features", counted)
+    if fault == "unavailable":
+        monkeypatch.setattr(main, "explainer_shap", None)
+    elif fault == "wrong_model":
+        # A detached explainer can even have an identical expected value and sum.
+        monkeypatch.setattr(main, "explainer_shap", SimpleNamespace(
+            expected_value=original.expected_value, shap_values=original.shap_values))
+    else:
+        def broken(frame):
+            values = np.zeros((1, 2 if fault == "short" else 9))
+            if fault == "wrong_sum":
+                values[0, 0] = 0.9
+            if fault == "nan":
+                values[0, 1] = np.nan
+            return values
+        monkeypatch.setattr(original, "shap_values", broken)
+
+    r = TestClient(app, raise_server_exceptions=False).post(LEGACY_SHAP, json=PROJECT)
+    assert r.status_code == 503
+    assert r.headers["cache-control"] == "private, no-store"
+    assert len(calls) == (0 if fault in ("unavailable", "wrong_model") else 1)
+
+
+def test_compact_shap_retains_snapshot_during_reload(monkeypatch):
+    from app import main
+
+    before = client.post(LEGACY_SHAP, json=PROJECT)
+    assert before.status_code == 200
+    features = main.make_features
+    snapshot = main.champion
+    seen = []
+
+    def reload_after_scaling(data, *, feature_scaler):
+        seen.append(feature_scaler)
+        frame = features(data, feature_scaler=feature_scaler)
+        monkeypatch.setattr(main, "champion", None)
+        monkeypatch.setattr(main, "explainer_shap", None)
+        return frame
+
+    monkeypatch.setattr(main, "make_features", reload_after_scaling)
+    after = TestClient(app, raise_server_exceptions=False).post(LEGACY_SHAP, json=PROJECT)
+    assert after.status_code == 200 and after.json() == before.json()
+    assert seen == [snapshot.scaler]
+    assert client.post(LEGACY_SHAP, json=PROJECT).status_code == 503
