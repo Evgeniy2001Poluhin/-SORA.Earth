@@ -29,12 +29,16 @@ const shapOf = (c: ExplainLocalContribution): number | null =>
 // Own the URL for exactly the time this response is on screen.
 function WaterfallImage({ blob }: { blob: Blob }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
+    if (failed) return;
     const next = URL.createObjectURL(blob);
     setUrl(next);
     return () => URL.revokeObjectURL(next);
-  }, [blob]);
-  return url ? <img src={url} alt="SHAP waterfall" className="explain-img" /> : null;
+  }, [blob, failed]);
+  if (failed) return <p role="alert">Random forest image unavailable.</p>;
+  return url ? <img src={url} alt="SHAP waterfall" aria-describedby="forest-heading"
+    onError={() => setFailed(true)} className="explain-img" /> : null;
 }
 
 export function ExplainPage() {
@@ -78,7 +82,9 @@ export function ExplainPage() {
       <div className="eyebrow" style={{ marginBottom: 8 }}>Explainability / SHAP Lab</div>
       <h1 className="display" style={{ fontSize: 36, margin: "0 0 8px" }}>Why this prediction?</h1>
       <p style={{ color: "var(--muted)", fontSize: 14, marginBottom: 28 }}>
-        Server-rendered SHAP waterfall for the four inputs below.
+        The waterfall explains the random forest. The numbers and contributions explain Ensemble v2
+        with fixed defaults of Solar Energy and Europe. These models can disagree.
+        Both estimates are unvalidated for real project outcomes.
       </p>
 
       <div className="explain-presets">
@@ -111,20 +117,22 @@ export function ExplainPage() {
       )}
 
       {json && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16, marginTop: 28, marginBottom: 24 }}>
-          <div className="kpi"><div className="kpi-lbl">Prediction</div><div className="kpi-val tabular">{json.prediction != null ? json.prediction.toFixed(3) : "—"}</div></div>
-          <div className="kpi"><div className="kpi-lbl">Base E[f(x)]</div><div className="kpi-val tabular">{json.base_value != null ? json.base_value.toFixed(3) : "—"}</div></div>
-          <div className="kpi"><div className="kpi-lbl">Delta from base</div><div className="kpi-val tabular" style={{ color: (json.prediction ?? 0) >= (json.base_value ?? 0) ? "#2FE0A6" : "#EF4444" }}>{json.prediction != null && json.base_value != null ? ((json.prediction - json.base_value >= 0 ? "+" : "") + (json.prediction - json.base_value).toFixed(3)) : "—"}</div></div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))", gap: 16, marginTop: 28, marginBottom: 24 }}>
+          <div className="kpi"><div className="kpi-lbl">Ensemble v2 probability (0–1)</div><div className="kpi-val tabular">{json.prediction != null ? json.prediction.toFixed(3) : "—"}</div></div>
+          <div className="kpi"><div className="kpi-lbl">Ensemble v2 baseline</div><div className="kpi-val tabular">{json.base_value != null ? json.base_value.toFixed(3) : "—"}</div></div>
+          <div className="kpi"><div className="kpi-lbl">Change from baseline</div><div className="kpi-val tabular" style={{ color: (json.prediction ?? 0) >= (json.base_value ?? 0) ? "#2FE0A6" : "#EF4444" }}>{json.prediction != null && json.base_value != null ? ((json.prediction - json.base_value >= 0 ? "+" : "") + (json.prediction - json.base_value).toFixed(3)) : "—"}</div></div>
         </div>
       )}
 
       <div className="explain-grid">
         <div className="explain-img-wrap">
-          <div className="eyebrow" style={{ marginBottom: 8 }}>SHAP waterfall</div>
+          <div id="forest-heading" className="eyebrow" style={{ marginBottom: 8 }}>Random forest · SHAP waterfall</div>
           {result ? <WaterfallImage blob={result.blob} /> : <div className="placeholder">Click a preset or fill the form</div>}
         </div>
         <div>
-          <div className="eyebrow" style={{ marginBottom: 8 }}>Top contributions</div>
+          <div className="eyebrow" style={{ marginBottom: 8 }}>Ensemble v2 · Top contributions</div>
+          {json && <p className="muted">The baseline uses simulated values from training statistics.
+            Each bar shows the size of one contribution relative to the largest shown. A dash means unknown.</p>}
           {contribs.length === 0 ? (
             <div className="placeholder small">No data yet</div>
           ) : (

@@ -148,7 +148,7 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
 
 /** Our download endpoints send a single media type. Repeated headers can
  * become a comma-separated list and give the Blob a different type. */
-export function hasDownloadHeaders(res: Response, expected: "application/pdf" | "text/csv"): boolean {
+export function hasDownloadHeaders(res: Response, expected: "application/pdf" | "text/csv" | "image/png"): boolean {
   const type = res.headers.get("Content-Type");
   return res.status === 200 && !res.headers.has("Content-Range") &&
     type !== null && !type.includes(",") && type.split(";", 1)[0].trim().toLowerCase() === expected;

@@ -40,15 +40,20 @@ const SERVER_EXPLANATION = {
   ],
 };
 
+// One transparent 1×1 PNG. The production route never returns SVG.
+const PNG = Uint8Array.from(atob(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+), c => c.charCodeAt(0));
+
 /** The page fires two requests at once. Answering them by URL keeps the
  *  waterfall an image and the explanation JSON, as in production. */
 function stubExplainEndpoints(payload: unknown = SERVER_EXPLANATION) {
   const stub = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("waterfall")) {
-      return new Response("<svg xmlns='http://www.w3.org/2000/svg'/>", {
+      return new Response(PNG, {
         status: 200,
-        headers: { "content-type": "image/svg+xml" },
+        headers: { "content-type": "image/png" },
       });
     }
     return new Response(JSON.stringify(payload), {
@@ -164,6 +169,68 @@ describe("ExplainPage: what the numbers and labels claim", () => {
     vi.restoreAllMocks();
   });
 
+  it("keeps the ensemble scale endpoints and reports a decode failure only for the forest", async () => {
+    stubExplainEndpoints({ ...SERVER_EXPLANATION, prediction: 1, prediction_proba: 1, base_value: 0 });
+    renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    fireEvent.error(await screen.findByAltText("SHAP waterfall"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Random forest image unavailable");
+    expect(screen.queryByAltText("SHAP waterfall")).toBeNull();
+    expect(screen.getByText("1.000")).toBeInTheDocument();
+    expect(screen.getByText("0.000")).toBeInTheDocument();
+    expect(screen.getByText("server_side_feature_a")).toBeInTheDocument();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
+  });
+
+  it("distinguishes the forest waterfall from the ensemble estimate and its fixed defaults", async () => {
+    stubExplainEndpoints();
+    renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    const image = await screen.findByAltText("SHAP waterfall");
+    expect(image.closest(".explain-img-wrap")).toHaveTextContent("Random forest");
+    expect(screen.getByText(/Ensemble v2.*Top contributions/)).toBeInTheDocument();
+    expect(screen.getByText("0.611").closest(".kpi")).toHaveTextContent("Ensemble v2 probability (0–1)");
+    expect(screen.getByText(/Solar Energy.*Europe/)).toBeInTheDocument();
+    expect(screen.getByText(/unvalidated/i)).toBeInTheDocument();
+  });
+
+  it.each([
+    { prediction: 1.0001 }, { base_value: -0.0001 }, { prediction: "0.61" }, { base_value: null },
+    { prediction_proba: 0.6 }, { top_contributions: [null] }, { top_contributions: {} },
+    { top_contributions: [{ feature: "budget", shap_value: "0.5" }] },
+  ])("rejects malformed or contradictory ensemble response %#", async overrides => {
+    stubExplainEndpoints({ ...SERVER_EXPLANATION, ...overrides });
+    renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Explanation unavailable");
+    expect(screen.queryByText("server_side_feature_a")).toBeNull();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["json", 202, "application/json"], ["json", 206, "application/json"],
+    ["json", 200, "application/json"], ["image", 200, "image/png"],
+    ["image", 206, "image/png"], ["image", 202, "image/png"],
+    ["html", 200, "text/html"], ["blank", 200, "image/png"],
+    ["truncated", 200, "image/png"], ["wrong", 200, "image/png"],
+  ] as const)("refuses an incomplete pair %s %i %s", async (part, status, type) => {
+    const normal = stubExplainEndpoints();
+    globalThis.fetch = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).includes("waterfall") === (part === "json")) return normal(url);
+      const headers = new Headers({ "content-type": type });
+      if (status === 200 && (part === "image" || part === "json")) headers.set("Content-Range", "bytes 0-5/80");
+      const content = part === "json" ? JSON.stringify(SERVER_EXPLANATION)
+        : part === "blank" ? "" : part === "truncated" ? PNG.slice(0, -1) : part === "wrong" ? "x".repeat(90) : PNG;
+      return new Response(content, { status, headers });
+    }) as typeof fetch;
+    const { queryClient } = renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(screen.queryByText("server_side_feature_a")).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Explanation unavailable");
+  });
+
   // F025: the subtitle's fixed latency figures are not measured on anything shown.
   it("quotes no fixed latency figures and no cache behaviour in the subtitle", () => {
     const { container } = renderWithQuery(<ExplainPage />);
@@ -240,7 +307,7 @@ describe("the waterfall belongs to the session that asked for it", () => {
 
     await act(async () => { await useAuth.getState().logout(); });
     await act(async () => {
-      image.resolve(new Response("<svg xmlns='http://www.w3.org/2000/svg'/>", { status: 200, headers: { "content-type": "image/svg+xml" } }));
+      image.resolve(new Response(PNG, { status: 200, headers: { "content-type": "image/png" } }));
       await new Promise((r) => setTimeout(r, 30));
     });
 

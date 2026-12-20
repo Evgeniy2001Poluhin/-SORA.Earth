@@ -21,6 +21,9 @@ describe("SHAP explain in mock mode", () => {
     });
 
     // The mock previously returned features/name/shap, none of which this page reads.
+    expect(data.prediction).toBe(0.723);
+    expect(data.base_value).toBe(0.5);
+    expect(data.top_contributions[0].shap_value).toBe(0.084);
     expect(Array.isArray(data.top_contributions)).toBe(true);
     expect(data.top_contributions.length).toBeGreaterThan(0);
     for (const c of data.top_contributions) {
