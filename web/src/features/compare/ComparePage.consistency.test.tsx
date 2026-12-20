@@ -21,6 +21,32 @@ async function finish(requests: ReturnType<typeof pending>, start=0, bStatus=200
 async function difference() { await screen.findByText("Higher ESG index: Offshore Wind · Δ (B − A) +10.0"); }
 beforeEach(()=>vi.restoreAllMocks());
 describe("comparison run consistency",()=>{
+ it("exposes valid numeric settings on both initial examples",async()=>{
+  const requests=pending();
+  renderWithQuery(<ComparePage/>);
+  await finish(requests);
+  await difference();
+  const inputs=screen.getAllByRole("spinbutton");
+  expect(inputs).toHaveLength(8);
+  for(const input of inputs) expect(input).toBeValid();
+ });
+
+ it.each([
+  ["Budget (USD)", "budget_usd", "150000.25"],
+  ["CO2 (t/yr)", "co2_reduction_tons_per_year", "35.5"],
+  ["Social (1-10)", "social_impact_score", "8.5"],
+ ])("exposes valid numeric settings for %s and submits the same value",async(label,key,value)=>{
+  const requests=pending();
+  renderWithQuery(<ComparePage/>);
+  await finish(requests);
+  await difference();
+  const input=screen.getAllByLabelText(label)[1];
+  fireEvent.change(input,{target:{value}});
+  expect(input).toBeValid();
+  await userEvent.click(screen.getByRole("button",{name:"Run both"}));
+  await finish(requests,2);
+  expect(requests[3].body[key]).toBe(Number(value));
+ });
  it("discards an offline pair and calculates only the inputs submitted after reconnect", async () => {
   const requests = pending();
   const { queryClient } = renderWithQuery(<ComparePage/>);

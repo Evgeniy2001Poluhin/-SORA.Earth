@@ -10,6 +10,7 @@ import {
   SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE,
   UNRECORDED_PROBABILITY_LABEL, UNRECORDED_PROBABILITY_NOTE,
 } from "../evaluate/successProbabilityNote";
+import { PROJECT_NUMBERS, validProjectNumbers, type ProjectNumber } from "@/lib/projectNumbers";
 import "./compare.css";
 
 const PRESETS: { id: string; label: string; body: EvaluateRequest }[] = [
@@ -28,12 +29,12 @@ const change = (a: number, b: number) => (hundredths(b) - hundredths(a)) / 100;
 const points = (n: number) => (hundredths(n) / 100).toFixed(2).replace(/(\.\d)0$/, "$1");
 const signed = (n: number) => (n > 0 ? "+" : "") + points(n);
 
-function Field(props: { label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number }) {
+function Field(props: { label: string; value: number; onChange: (v: number) => void; field: ProjectNumber }) {
   return (
     <label className="cmp-field">
       <span>{props.label}</span>
-      <input type="number" value={Number.isFinite(props.value) ? props.value : ""} required step={props.step ?? 1} min={props.min} max={props.max}
-        onChange={e => props.onChange(e.target.value === "" ? Number.NaN : Number(e.target.value))} />
+      <input type="number" value={Number.isFinite(props.value) ? props.value : ""} required {...PROJECT_NUMBERS[props.field]}
+        onChange={e => props.onChange(e.currentTarget.valueAsNumber)} />
     </label>
   );
 }
@@ -122,12 +123,7 @@ function sideAnswer(answer: PromiseSettledResult<EvaluateResponse>): SideAnswer 
   return usableResult(answer.value) ? { result: answer.value } : { error: "The calculation response is incomplete or invalid. Run both again." };
 }
 function validInputs(form: EvaluateRequest): boolean {
-  // Match ProjectInput numeric limits, keeping this page's social scale 1–10.
-  return Boolean(form.project_name.trim() && form.country.trim())
-    && Number.isFinite(form.budget_usd) && form.budget_usd >= 1000 && form.budget_usd <= 100_000_000_000
-    && Number.isFinite(form.co2_reduction_tons_per_year) && form.co2_reduction_tons_per_year >= 0 && form.co2_reduction_tons_per_year <= 10000
-    && Number.isFinite(form.social_impact_score) && form.social_impact_score >= 1 && form.social_impact_score <= 10
-    && Number.isInteger(form.project_duration_months) && form.project_duration_months >= 1 && form.project_duration_months <= 120;
+  return Boolean(form.project_name.trim() && form.country.trim()) && validProjectNumbers(form);
 }
 const payload = (form: EvaluateRequest): EvaluateProjectRequest => ({ ...form, region: form.country });
 
@@ -193,10 +189,10 @@ export function ComparePage() {
         <label className="cmp-field"><span>Country</span>
           <input value={S.form.country} onChange={e => S.setForm({ ...S.form, country: e.target.value })} />
         </label>
-        <Field label="Budget (USD)" value={S.form.budget_usd}                  onChange={v => S.setForm({ ...S.form, budget_usd: v })} step={10000} min={1000} max={100_000_000_000} />
-        <Field label="CO2 (t/yr)"   value={S.form.co2_reduction_tons_per_year} onChange={v => S.setForm({ ...S.form, co2_reduction_tons_per_year: v })} min={0} max={10000} />
-        <Field label="Social (1-10)" value={S.form.social_impact_score}        onChange={v => S.setForm({ ...S.form, social_impact_score: v })} min={1} max={10} />
-        <Field label="Duration (mo)" value={S.form.project_duration_months}    onChange={v => S.setForm({ ...S.form, project_duration_months: v })} min={1} max={120} />
+        <Field label="Budget (USD)" value={S.form.budget_usd}                  onChange={v => S.setForm({ ...S.form, budget_usd: v })} field="budget_usd" />
+        <Field label="CO2 (t/yr)"   value={S.form.co2_reduction_tons_per_year} onChange={v => S.setForm({ ...S.form, co2_reduction_tons_per_year: v })} field="co2_reduction_tons_per_year" />
+        <Field label="Social (1-10)" value={S.form.social_impact_score}        onChange={v => S.setForm({ ...S.form, social_impact_score: v })} field="social_impact_score" />
+        <Field label="Duration (mo)" value={S.form.project_duration_months}    onChange={v => S.setForm({ ...S.form, project_duration_months: v })} field="project_duration_months" />
       </div>
       {!comparison.isPending && batch && !(side === "A" ? currentA : currentB) && (
         <p className="cmp-notice" role="status">Inputs changed. Run both again to update this result.</p>
