@@ -7,6 +7,7 @@ import type { DiscrepancyResponse, ExplainLocalRequest } from "@/api/types";
 import "./calibration.css";
 import { BrierReliabilityPanel } from "./BrierReliabilityPanel";
 import { SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
+import { PROJECT_NUMBERS } from "@/lib/projectNumbers";
 
 interface FormValues {
   budget: number;
@@ -103,13 +104,20 @@ export function CalibrationPage() {
           budget ceiling and duration range from the saved evaluation form. */}
       <form onSubmit={handleSubmit(submit)} onChange={() => mut.reset()} className="calib-form">
         <label><span>Budget USD</span><input type="number" required min={0} max={1_000_000_000_000} step="any" {...register("budget", { valueAsNumber: true })} /></label>
-        <label><span>CO2 t/y</span><input type="number" required min={0} step="any" {...register("co2_reduction", { valueAsNumber: true })} /></label>
+        <label>
+          <span>CO2 t/y</span>
+          <input type="number" required {...PROJECT_NUMBERS.co2_reduction_tons_per_year}
+            aria-describedby="co2-limit" {...register("co2_reduction", { valueAsNumber: true })} />
+        </label>
         <label><span>Social (0-10)</span><input type="number" required min={0} max={10} step="any" {...register("social_impact", { valueAsNumber: true })} /></label>
         <label><span>Duration mo.</span><input type="number" required min={1} max={600} step="1" {...register("duration_months", { valueAsNumber: true })} /></label>
         <button type="submit" className="primary-btn" disabled={mut.isPending}>
           {mut.isPending ? "Computing..." : "Compare models"}
         </button>
       </form>
+      <p id="co2-limit" className="calib-kpi-note">
+        Annual CO₂ reduction must be between 0 and {PROJECT_NUMBERS.co2_reduction_tons_per_year.max.toLocaleString("en-US")} tonnes.
+      </p>
 
       {mut.isError && <p role="alert">{mut.error instanceof OfflineCalculationError
         ? mut.error.message : "Comparison unavailable. Check your inputs and try again."}</p>}

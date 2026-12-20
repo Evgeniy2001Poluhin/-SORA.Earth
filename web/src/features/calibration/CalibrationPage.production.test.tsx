@@ -70,6 +70,25 @@ describe("CalibrationPage on the production path", () => {
     expect(callsOf(stub)[0].body).toMatchObject({ [key]: Number(valid) });
   });
 
+  it("blocks CO2 above 10000 and accepts zero, decimals, and 10000", async () => {
+    const stub = stubJson(DISCREPANCY);
+    renderWithQuery(<CalibrationPage />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText("CO2 t/y");
+    const button = screen.getByRole("button", { name: "Compare models" });
+    fireEvent.change(input, { target: { value: "10000.25" } });
+    await user.click(button);
+    expect(callsOf(stub)).toHaveLength(0);
+    expect(input).toBeInvalid();
+    expect(input).toHaveAccessibleDescription(/0 and 10,000 tonnes/);
+    for (const [index, value] of ["0", "0.25", "10000"].entries()) {
+      fireEvent.change(input, { target: { value } });
+      await user.click(button);
+      await waitFor(() => expect(callsOf(stub)).toHaveLength(index + 1));
+      expect(callsOf(stub)[index].body).toMatchObject({ co2_reduction: Number(value) });
+    }
+  });
+
   it("drops a queued comparison and requires an explicit online request", async () => {
     const stub = stubJson(DISCREPANCY);
     const { queryClient } = renderWithQuery(<CalibrationPage />);
