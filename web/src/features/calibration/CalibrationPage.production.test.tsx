@@ -46,6 +46,30 @@ describe("CalibrationPage on the production path", () => {
     stubChartLayout();
   });
 
+  it.each([
+    ["Budget USD", "budget", "-1", "1000.25"],
+    ["CO2 t/y", "co2_reduction", "-0.01", "0"],
+    ["Social (0-10)", "social_impact", "10.1", "0"],
+    ["Duration mo.", "duration_months", "601", "24"],
+  ])("keeps missing and invalid %s local until corrected", async (label, key, invalid, valid) => {
+    const stub = stubJson(DISCREPANCY);
+    renderWithQuery(<CalibrationPage />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText(label);
+    const button = screen.getByRole("button", { name: "Compare models" });
+    for (const value of ["", invalid]) {
+      fireEvent.change(input, { target: { value } });
+      await user.click(button);
+      expect(callsOf(stub)).toHaveLength(0);
+      expect(input).toBeInvalid();
+    }
+    fireEvent.change(input, { target: { value: valid } });
+    await user.click(button);
+    await screen.findByText("71.8%");
+    expect(callsOf(stub)).toHaveLength(1);
+    expect(callsOf(stub)[0].body).toMatchObject({ [key]: Number(valid) });
+  });
+
   it("drops a queued comparison and requires an explicit online request", async () => {
     const stub = stubJson(DISCREPANCY);
     const { queryClient } = renderWithQuery(<CalibrationPage />);

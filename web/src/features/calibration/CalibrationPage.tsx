@@ -99,12 +99,13 @@ export function CalibrationPage() {
         ))}
       </div>
 
-      {/* Detach the preceding request on edit, including while its reply is pending. */}
+      {/* The discrepancy endpoint uses app.validators.ProjectInput, with a different
+          budget ceiling and duration range from the saved evaluation form. */}
       <form onSubmit={handleSubmit(submit)} onChange={() => mut.reset()} className="calib-form">
-        <label><span>Budget USD</span><input type="number" step="any" {...register("budget", { valueAsNumber: true })} /></label>
-        <label><span>CO2 t/y</span><input type="number" step="any" {...register("co2_reduction", { valueAsNumber: true })} /></label>
-        <label><span>Social (0-10)</span><input type="number" step="any" {...register("social_impact", { valueAsNumber: true })} /></label>
-        <label><span>Duration mo.</span><input type="number" step="1" {...register("duration_months", { valueAsNumber: true })} /></label>
+        <label><span>Budget USD</span><input type="number" required min={0} max={1_000_000_000_000} step="any" {...register("budget", { valueAsNumber: true })} /></label>
+        <label><span>CO2 t/y</span><input type="number" required min={0} step="any" {...register("co2_reduction", { valueAsNumber: true })} /></label>
+        <label><span>Social (0-10)</span><input type="number" required min={0} max={10} step="any" {...register("social_impact", { valueAsNumber: true })} /></label>
+        <label><span>Duration mo.</span><input type="number" required min={1} max={600} step="1" {...register("duration_months", { valueAsNumber: true })} /></label>
         <button type="submit" className="primary-btn" disabled={mut.isPending}>
           {mut.isPending ? "Computing..." : "Compare models"}
         </button>
