@@ -154,3 +154,23 @@ for (const [name, recorded, run, exit] of [
     assert.ok(result.verification.issues.some(issue => issue.includes('Playwright run')));
   });
 }
+
+test('failed save keeps assertion text out of the compact report', t => {
+  const rows = structuredClone(specs);
+  const revoked = rows.find(row => row.file.endsWith('05-revocation.spec.ts'));
+  const marker = 'synthetic-session-marker';
+  const failure = {message: 'Unexpected authorization header: Bearer ' + marker};
+  revoked.ok = false;
+  const row = revoked.tests[0];
+  row.status = 'unexpected';
+  Object.assign(row.results[0], {status: 'failed', error: failure, errors: [failure]});
+  const result = generate(t, {
+    config: inventory.config, errors: [], suites: [{specs: rows}],
+    stats: {...stats, expected: stats.expected - 1, unexpected: 1},
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.verification.passed, false);
+  assert.equal(result.summary.failed, 1);
+  assert.equal(result.scenarios.find(s => s.file === revoked.file).status, 'failed');
+  assert.equal(JSON.stringify(result).includes(marker), false);
+});

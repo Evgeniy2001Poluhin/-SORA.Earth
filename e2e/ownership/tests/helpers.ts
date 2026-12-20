@@ -54,7 +54,8 @@ export function uniqueName(prefix: string): string {
 
 async function expectJson<T>(res: Response, what: string, expected: number): Promise<T> {
   if (res.status !== expected) {
-    throw new Error(`${what}: expected ${expected}, got ${res.status}: ${await res.text()}`);
+    // Even an unexpected response may contain an access token.
+    throw new Error(`${what}: expected ${expected}, got ${res.status}`);
   }
   return (await res.json()) as T;
 }
@@ -164,7 +165,7 @@ export async function signOutUI(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.locator('header').getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(page.locator('.shell-user')).toHaveCount(0);
-  expect(await sessionToken(page)).toBeNull();
+  expect((await sessionToken(page)) === null, 'sign-out must clear the session').toBe(true);
   await page.context().setExtraHTTPHeaders({ 'X-Real-IP': freshAddress() });
 }
 

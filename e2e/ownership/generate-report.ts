@@ -11,7 +11,7 @@ interface PwResult {
   duration: number;
   retry: number;
   errors: unknown[];
-  error?: { message?: string };
+  error?: unknown;
 }
 interface PwTest { projectName: string; expectedStatus: string; status: string; results: PwResult[] }
 interface PwSpec { ok: boolean; id: string; title: string; file: string; tests: PwTest[] }
@@ -104,7 +104,8 @@ function evaluate(raw: PwReport) {
       name: spec.title,
       status: test.results.length > 1 || (last?.retry ?? 0) > 0 ? 'retried' : last?.status ?? 'skipped',
       duration_ms: test.results.reduce((sum, r) => sum + r.duration, 0),
-      error: last?.error?.message,
+      // Assertion diffs may include session headers and API response bodies.
+      error: last?.error === undefined ? undefined : 'Playwright reported an error.',
     };
   });
 

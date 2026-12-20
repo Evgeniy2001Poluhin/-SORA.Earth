@@ -42,7 +42,7 @@ test('error handling: a 503 on save is reported, keeps the session and is not re
   await page.clock.runFor((retryAfterSeconds + 1) * 1000);
 
   // The session is kept.
-  expect(await sessionToken(page)).toBe(tokenA);
+  expect((await sessionToken(page)) === tokenA, 'a 503 must preserve the original session').toBe(true);
   await expect(page.locator('.shell-user')).toHaveText(`${userA} · specialist`);
   await expect(page.locator('.session-notice')).toHaveCount(0);
 
