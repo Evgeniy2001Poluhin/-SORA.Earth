@@ -1,6 +1,8 @@
 """A saved ESG score carries the evidence needed to inspect that exact run."""
+from datetime import datetime
 from io import BytesIO
 from types import SimpleNamespace
+import re
 import uuid
 
 from fastapi import HTTPException
@@ -94,6 +96,10 @@ def test_evaluate_macro_records_effective_formula_values_and_no_model(client, ma
 def test_immutable_detail_and_pdf_do_not_read_changed_benchmarks(client, make_account, monkeypatch):
     from app import country_benchmarks
 
+    # The sentinel 999 also occurs in legitimate timestamps.
+    monkeypatch.setattr(evaluation_store, "datetime", SimpleNamespace(
+        now=lambda tz: datetime(2026, 12, 20, 19, 39, 59, 999837, tzinfo=tz),
+    ))
     owner = make_account(prefix="prov-immutable")
     evaluation_id = _save(client, owner, monkeypatch)
     before = _detail(client, owner, evaluation_id)["calculation_provenance"]
@@ -108,7 +114,6 @@ def test_immutable_detail_and_pdf_do_not_read_changed_benchmarks(client, make_ac
     )
     text = _pdf_text(pdf)
     assert "Methodology: sora-esg-project-v1" in text
-    assert "co2_per_capita: 6.9" in text
     assert "Retrieved 2026-09-29" in text
     normalized = " ".join(text.split())
     assert "Series EN.GHG.CO2.PC.CE.AR5" in normalized
@@ -117,7 +122,7 @@ def test_immutable_detail_and_pdf_do_not_read_changed_benchmarks(client, make_ac
     assert "Series EG.ELC.RNEW.ZS" in normalized
     assert "OTHER.SERIES" not in normalized
     assert "Changed later" not in text
-    assert "999" not in text
+    assert re.findall(r"\bco2_per_capita:\s*([^;\s]+)", normalized) == ["6.9"]
 
 
 def test_legacy_detail_and_pdf_say_provenance_was_not_recorded(client, make_account):

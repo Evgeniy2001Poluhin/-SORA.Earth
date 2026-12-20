@@ -15,42 +15,10 @@ itself as a distribution.
 from __future__ import annotations
 
 import importlib
-import sys
-import types
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
-# Installed before importing the endpoint, not in a fixture: `app.api.evaluate`
-# imports `app.mlflow_tracking` at module level, and importing *that* runs a
-# network call with no timeout (issue 243). A fixture is too late -- the import
-# has already blocked by the time one runs. This is why the first version of
-# this file took four minutes for eight tests.
-#
-# `setdefault`, deliberately: in CI `conftest.py` imports `app.main` first, so
-# the real module is already registered and this is a no-op. The stub is only
-# used where nothing has imported it yet -- a targeted local run. That keeps
-# the blast radius to the case that needs it rather than replacing a shared
-# module for the whole session, which is what an earlier version of the
-# clamping test did to `app.main` and what broke this file in CI.
-class _MlflowStub(types.ModuleType):
-    """Answers to any name with a no-op.
-
-    Listing the functions each test file happens to need makes the stub
-    order-dependent: whichever file installs it first wins, and the next one
-    fails on a name the first did not think of. That happened between the
-    simulate and Monte Carlo contract files -- `log_evaluation` was missing
-    from the stub the other had already installed.
-    """
-
-    def __getattr__(self, name):
-        if name.startswith("__"):
-            raise AttributeError(name)
-        return lambda *args, **kwargs: None
-
-
-sys.modules.setdefault("app.mlflow_tracking", _MlflowStub("app.mlflow_tracking"))
 
 evaluate_module = importlib.import_module("app.api.evaluate")
 real_simulate_once = evaluate_module._simulate_once
@@ -83,6 +51,9 @@ def seam(monkeypatch):
     The default is a deterministic score, so a test that cares only about the
     envelope does not have to say anything about the simulation.
     """
+    # The tracking module imports without I/O. Patching the endpoint only
+    # here keeps the real telemetry functions available to later tests.
+    monkeypatch.setattr(evaluate_module, "log_simulation", lambda *args, **kwargs: None)
     monkeypatch.setattr(evaluate_module, "_region_name", lambda region: "Europe")
     monkeypatch.setattr(evaluate_module, "_simulate_once", lambda req, region, jitter: 61.5)
 

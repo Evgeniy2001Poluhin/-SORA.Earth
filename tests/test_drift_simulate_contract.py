@@ -16,28 +16,10 @@ pointed at a system whose observations matter.
 from __future__ import annotations
 
 import importlib
-import sys
-import types
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
-class _MlflowStub(types.ModuleType):
-    """Answers to any name with a no-op.
-
-    Listing the functions each test file happens to need makes the stub
-    order-dependent: whichever file installs it first wins, and the next one
-    fails on a name the first did not think of. That happened between the
-    simulate and Monte Carlo contract files -- `log_evaluation` was missing
-    from the stub the other had already installed.
-    """
-
-    def __getattr__(self, _name):
-        return lambda *a, **k: None
-
-
-sys.modules.setdefault("app.mlflow_tracking", _MlflowStub("app.mlflow_tracking"))
 
 baseline_module = importlib.import_module("app.api.drift_baseline")
 
