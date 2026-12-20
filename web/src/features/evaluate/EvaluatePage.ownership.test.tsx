@@ -61,6 +61,45 @@ describe("the guard on these tests", () => {
 describe("Calculate computes and saves nothing", () => {
   beforeEach(() => vi.restoreAllMocks());
 
+  it("discards an offline calculation when leaving the page before reconnecting", async () => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201));
+    const { queryClient, rerender } = renderAs(SPECIALIST_A);
+    try {
+      onlineManager.setOnline(false);
+      await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+      rerender(<p>Left evaluation</p>);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(callsOf(stub).filter(c => c.method === "POST")).toHaveLength(0);
+  });
+
+  it("requires a fresh click after an offline calculation and uses the edited inputs", async () => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201));
+    const { queryClient } = renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    const calculate = () => screen.getByRole("button", { name: "Calculate" });
+    try {
+      onlineManager.setOnline(false);
+      await user.click(calculate());
+      expect(await screen.findByRole("alert")).toHaveTextContent("Calculation was not sent");
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    const posts = () => callsOf(stub).filter(c => c.method === "POST" && c.url.startsWith(CALC_URL));
+    expect(posts()).toHaveLength(0);
+    const name = screen.getByLabelText("Project name");
+    await user.clear(name);
+    await user.type(name, "Revised");
+    await user.click(calculate());
+    expect(await screen.findByText("Medium risk")).toBeVisible();
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0].url).toBe(CALC_URL);
+    expect(posts()[0].body).toMatchObject({ project_name: "Revised" });
+  });
+
   it("sends POST /evaluate without save=true, even for a role that can save", async () => {
     const stub = serve(() => jsonResponse(SAVED(1), 201));
     renderAs(SPECIALIST_A);

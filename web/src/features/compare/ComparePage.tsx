@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, EvaluateProjectRequest } from "@/api/types";
+import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
 import { isEsgScore } from "@/lib/format";
 import { calculationModelText, probabilitySource } from "../evaluate/calculationModel";
 import {
@@ -139,7 +140,7 @@ export function ComparePage() {
   // One result envelope per submitted pair. A partial failure must never pair
   // a fresh answer with a score left over from an earlier comparison.
   const comparison = useMutation({
-    retry: false,
+    ...immediateCalculationOptions,
     mutationFn: async ({ inputs, revisions }: PairRun) => {
       const [a, b] = await Promise.allSettled([
         evaluateApi.evaluate(inputs.A), evaluateApi.evaluate(inputs.B),
@@ -215,7 +216,11 @@ export function ComparePage() {
         <button className="btn-primary" onClick={runBoth} disabled={comparison.isPending}>Run both</button>
         <p>This page requests calculations without saving. Editing either project requires a new comparison.</p>
         {inputProblem && <p role="alert">Check both projects: name and country are required; budget 1,000–100,000,000,000 USD, CO₂ 0–10,000 t/yr, social impact 1–10, duration 1–120 whole months.</p>}
-        {comparison.isError && <p role="alert">Comparison failed. Run both again.</p>}
+        {comparison.isError && (
+          <p role="alert">{comparison.error instanceof OfflineCalculationError
+            ? "Comparison was not sent because the browser was offline. Reconnect and run both again."
+            : "Comparison failed. Run both again."}</p>
+        )}
       </div>
 
       <div className="cmp-grid">

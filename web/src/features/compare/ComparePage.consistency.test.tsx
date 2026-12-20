@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 vi.mock("@/api/mock", async (original) => ({...await original<typeof import("@/api/mock")>(), isMock: false}));
 import { ComparePage } from "./ComparePage";
@@ -20,6 +21,29 @@ async function finish(requests: ReturnType<typeof pending>, start=0, bStatus=200
 async function difference() { await screen.findByText("Higher ESG index: Offshore Wind · Δ (B − A) +10.0"); }
 beforeEach(()=>vi.restoreAllMocks());
 describe("comparison run consistency",()=>{
+ it("discards an offline pair and calculates only the inputs submitted after reconnect", async () => {
+  const requests = pending();
+  const { queryClient } = renderWithQuery(<ComparePage/>);
+  await finish(requests);
+  await difference();
+  const run = () => screen.getByRole("button", {name: "Run both"});
+  const budget = screen.getAllByLabelText("Budget (USD)")[0];
+  fireEvent.change(budget, {target: {value: "250000"}});
+  try {
+   onlineManager.setOnline(false);
+   await userEvent.click(run());
+   expect(await screen.findByRole("alert")).toHaveTextContent("Comparison was not sent");
+  } finally {
+   await act(async () => { onlineManager.setOnline(true); });
+  }
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  expect(requests).toHaveLength(2);
+  fireEvent.change(budget, {target: {value: "260000"}});
+  await userEvent.click(run());
+  await finish(requests, 2);
+  await difference();
+  expect(requests[2].body.budget_usd).toBe(260000);
+ });
  it("withdraws the comparison when an input changes, without issuing new requests",async()=>{
   const requests=pending();const {container}=renderWithQuery(<ComparePage/>);await finish(requests);await difference();
   fireEvent.change(screen.getAllByLabelText("Budget (USD)")[0],{target:{value:"250000"}});

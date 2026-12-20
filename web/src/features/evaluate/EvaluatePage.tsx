@@ -20,7 +20,7 @@ import { ApiError } from "@/api/client";
 import { useAuth } from "@/store/auth";
 import { saveAccess } from "@/app/access";
 import { isSessionEnded } from "@/lib/session";
-import { immediateSaveOptions, OfflineSaveError } from "@/app/queryClient";
+import { immediateCalculationOptions, immediateSaveOptions, OfflineCalculationError, OfflineSaveError } from "@/app/queryClient";
 import { usePdfDownload } from "@/lib/usePdfDownload";
 import { UncertaintyCard } from "./UncertaintyCard";
 import {
@@ -166,7 +166,10 @@ export function EvaluatePage() {
     setActivePreset("");
   };
 
-  const evalMut = useMutation({ mutationFn: (b: EvaluateRequest) => evaluateApi.evaluate(b) });
+  const evalMut = useMutation({
+    ...immediateCalculationOptions,
+    mutationFn: (b: EvaluateRequest) => evaluateApi.evaluate(b),
+  });
   const saveMut = useMutation({
     ...immediateSaveOptions,
     mutationFn: ({ payload, source }: { payload: EvaluateRequest; source?: number }) =>
@@ -287,7 +290,7 @@ export function EvaluatePage() {
         setRun(null);
         setSubmitProblem(saveFailureText(e));
       } else {
-        const message = e instanceof UnexpectedSaveError ? e.message
+        const message = e instanceof UnexpectedSaveError || e instanceof OfflineCalculationError ? e.message
           : e instanceof ApiError && e.status === 422 ? "Check the project inputs and calculate again."
           : "Calculation not confirmed. Please try again.";
         setSubmitProblem(result ? message + " Showing the previous assessment." : message);

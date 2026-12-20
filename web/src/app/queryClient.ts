@@ -24,17 +24,28 @@ export class OfflineSaveError extends Error {
   }
 }
 
+export class OfflineCalculationError extends Error {
+  constructor() {
+    super("Calculation was not sent because the browser was offline. Reconnect and calculate again.");
+  }
+}
+
 // retry: false alone still queues the first attempt while offline. Refuse
 // that click before sending anything. If connectivity drops after this
 // check, attempt once immediately and apply the normal acknowledgement rules.
-export const immediateSaveOptions = {
-  networkMode: "always",
-  retry: false,
-  gcTime: 0,
-  onMutate() {
-    if (!onlineManager.isOnline()) throw new OfflineSaveError();
-  },
-} as const;
+function immediateOptions(OfflineError: new () => Error) {
+  return {
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+    onMutate() {
+      if (!onlineManager.isOnline()) throw new OfflineError();
+    },
+  } as const;
+}
+
+export const immediateSaveOptions = immediateOptions(OfflineSaveError);
+export const immediateCalculationOptions = immediateOptions(OfflineCalculationError);
 
 export function createAppQueryClient(): QueryClient {
   return new QueryClient({
