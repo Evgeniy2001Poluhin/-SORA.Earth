@@ -823,14 +823,17 @@ class _BudgetChange(BaseModel, extra="forbid"):
     delta_budget: float = Field(strict=True, allow_inf_nan=False, gt=-1, description="Fractional budget change, e.g. 0.1 for +10%")
 
 
-def _scenario_project(value, handler):
+def _metric_project(value, handler):
     if isinstance(value, dict) and ("scenarios" in value or "delta_budget" in value):
         raise HTTPException(422, "Specify changes only in the scenarios list", headers=NO_STORE)
     return _assessment_body(value, handler, allow_macro=False)
 
 
+MetricProject = Annotated[Project, WrapValidator(_metric_project)]
+
+
 class _BudgetPlan(BaseModel, extra="forbid"):
-    project: Annotated[Project, WrapValidator(_scenario_project)]
+    project: MetricProject
     # Bound this request to the same number of scores as the standard sweep.
     scenarios: list[_BudgetChange] = Field(min_length=1, max_length=4)
 

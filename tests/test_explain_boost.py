@@ -64,3 +64,193 @@ def test_explain_waterfall():
 def test_explain_beeswarm():
     r = client.get("/api/v1/explain/beeswarm")
     assert r.status_code == 200, r.text
+
+
+EXPLAIN = "/api/v1/predict/explain"
+WATERFALL = EXPLAIN + "/waterfall"
+
+
+@pytest.mark.parametrize("path", [EXPLAIN, WATERFALL])
+@pytest.mark.parametrize("body", [
+    {"project": PROJECT}, {**PROJECT, "budget_usd": 12345},
+    {**PROJECT, "co2_reduction": False}, {**PROJECT, "budget": "PRIVATE"},
+    {**PROJECT, "country": "France"}, {**PROJECT, "population_density": 1},
+    {"budget": 12345},
+])
+def test_bad_project_never_reaches_explainer(path, body, monkeypatch):
+    from app import main
+
+    calls = []
+    monkeypatch.setattr(main, "make_features", lambda *a, **k: calls.append(1))
+    response = TestClient(app, raise_server_exceptions=False).post(path, json=body)
+    assert response.status_code == 422 and not calls
+    assert "PRIVATE" not in response.text and "Explain Test" not in response.text
+    assert response.headers["cache-control"] == "private, no-store"
+
+
+@pytest.mark.parametrize("path", [EXPLAIN, WATERFALL])
+@pytest.mark.parametrize("missing", ["champion", "scaler", "model"])
+def test_explanation_requires_a_whole_model(path, missing, monkeypatch, tmp_path):
+    from dataclasses import replace
+    from app import main
+
+    monkeypatch.setenv("SORA_DATA_DIR", str(tmp_path))
+    current = None if missing == "champion" else replace(main.champion, **{missing: None})
+    monkeypatch.setattr(main, "champion", current)
+    response = TestClient(app, raise_server_exceptions=False).post(path, json=PROJECT)
+    assert response.status_code == 503
+    assert response.headers["cache-control"] == "private, no-store"
+    assert not list(tmp_path.rglob("*.png"))
+
+
+@pytest.mark.parametrize("path", [EXPLAIN, WATERFALL])
+@pytest.mark.parametrize("fault", [
+    "short", "extra", "outputs", "batch", "nan", "wrong_sum", "bad_base", "broken",
+    "bad_probability", "missing_class", "wrong_features", "nonfinite_input",
+])
+def test_unverifiable_explanations_never_reach_the_chart(path, fault, monkeypatch, tmp_path):
+    import numpy as np
+    from app import main
+    from app.api import explain
+
+    monkeypatch.setenv("SORA_DATA_DIR", str(tmp_path))
+    original = main.make_features
+
+    def features(*args, **kwargs):
+        frame = original(*args, **kwargs)
+        if fault == "wrong_features":
+            return frame.rename(columns={"quarter": "year"})
+        if fault == "nonfinite_input":
+            frame.iloc[0, 0] = np.inf
+        return frame
+
+    class Invalid:
+        expected_value = [0.5, 1.1 if fault == "bad_base" else 0.5]
+
+        def shap_values(self, frame):
+            if fault == "broken":
+                raise ValueError("PRIVATE")
+            n = len(frame.columns)
+            shape = {"short": (1, 2), "extra": (1, n + 1), "outputs": (1, n, 3),
+                     "batch": (2, n)}.get(fault, (1, n))
+            values = np.zeros(shape)
+            if fault == "nan":
+                values[0, 0] = np.nan
+            if fault == "wrong_sum":
+                values[0, 0] = 0.1
+            if fault == "bad_base":
+                values[0, 0] = -0.6
+            return values
+
+    proba = {"bad_probability": [[0.7, 0.5]], "missing_class": [[0.5]]}.get(fault, [[0.5, 0.5]])
+    monkeypatch.setattr(main, "make_features", features)
+    monkeypatch.setattr(main.champion.model, "predict_proba", lambda frame: np.array(proba))
+    monkeypatch.setattr(explain.shap, "TreeExplainer", lambda model: Invalid())
+    response = TestClient(app, raise_server_exceptions=False).post(path, json=PROJECT)
+    assert response.status_code == 503 and "PRIVATE" not in response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    assert not list(tmp_path.rglob("*.png"))
+
+
+def test_explanation_of_zero_reduction_reconciles_using_both_spellings():
+    from app import main
+
+    long = dict(budget_usd=12345.25, co2_reduction_tons_per_year=0, social_impact_score=9,
+                project_duration_months=36, country="France")
+    short = dict(budget=12345.25, co2_reduction=0, social_impact=9, duration_months=36, region="France")
+    response = client.post(EXPLAIN, json=long)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    data = response.json()
+    assert data == client.post(EXPLAIN, json=short).json()
+    assert sorted(row["feature"] for row in data["explanation"]) == sorted(main.FEATURE_COLS)
+    total = data["base_value"] + sum(row["shap_value"] for row in data["explanation"])
+    assert total * 100 == pytest.approx(data["probability"], abs=0.0056)
+    assert data["probability"] == client.post("/api/v1/evaluate", json=long).json()["success_probability"]
+
+
+def test_waterfall_uses_the_same_contributions_even_across_reload(monkeypatch, tmp_path):
+    from app import main
+    from app.api import explain
+
+    monkeypatch.setenv("SORA_DATA_DIR", str(tmp_path))
+    expected = client.post(EXPLAIN, json=PROJECT).json()
+    original = main.make_features
+    captured = main.champion
+    plotted = []
+
+    def reload_after_features(project, *, feature_scaler):
+        assert feature_scaler is captured.scaler
+        features = original(project, feature_scaler=feature_scaler)
+        monkeypatch.setattr(main, "rf_model", object())
+        monkeypatch.setattr(main, "champion", None)
+        return features
+
+    monkeypatch.setattr(main, "make_features", reload_after_features)
+    monkeypatch.setattr(explain.shap.plots, "waterfall", lambda row, **kw: plotted.append(row))
+    response = client.post(WATERFALL, json=PROJECT)
+    assert response.status_code == 200 and response.content.startswith(b"\x89PNG")
+    assert response.headers["cache-control"] == "private, no-store"
+    row, = plotted
+    assert row.base_values == pytest.approx(expected["base_value"], abs=0.00000051)
+    assert dict(zip(row.feature_names, row.values)) == pytest.approx(
+        {x["feature"]: x["shap_value"] for x in expected["explanation"]}, abs=0.00000051)
+
+
+@pytest.mark.parametrize("layout", ["old_classes", "matrix", "vector", "single_output", "new_classes"])
+def test_supported_shap_layouts_and_zero_impact(layout, monkeypatch):
+    import numpy as np
+    from app import main
+    from app.api import explain
+
+    effects = np.zeros((1, len(main.FEATURE_COLS)))
+    if layout != "vector":
+        effects[0, 0] = 0.125
+    raw = {"old_classes": [-effects, effects], "new_classes": np.stack([-effects, effects], axis=-1),
+           "matrix": effects, "vector": effects[0], "single_output": effects[:, :, None]}[layout]
+
+    class Tree:
+        expected_value = [0.625, 0.375] if layout.endswith("classes") else 0.375
+
+        def shap_values(self, frame):
+            return raw
+
+    prob = 0.375 + float(effects.sum())
+    monkeypatch.setattr(main.champion.model, "predict_proba", lambda frame: [[1 - prob, prob]])
+    monkeypatch.setattr(explain.shap, "TreeExplainer", lambda model: Tree())
+    response = client.post(EXPLAIN, json=PROJECT)
+    assert response.status_code == 200
+    rows = response.json()["explanation"]
+    assert rows[0]["feature"] == "budget" and rows[0]["shap_value"] == effects[0, 0]
+    assert all(row["impact"] == "low" for row in rows if row["shap_value"] == 0)
+
+
+def test_anonymous_png_is_reusable_only_for_the_same_model(monkeypatch, tmp_path):
+    from app import main
+    from app.api import explain
+
+    monkeypatch.setenv("SORA_DATA_DIR", str(tmp_path))
+    renders = []
+    monkeypatch.setattr(explain.shap.plots, "waterfall", lambda *a, **k: renders.append(1))
+    first = client.post(WATERFALL, json=PROJECT)
+    assert first.status_code == 200
+    cached = client.post(WATERFALL, json=PROJECT)
+    assert cached.content == first.content and len(renders) == 1
+    assert cached.headers["cache-control"] == "private, no-store"
+    monkeypatch.setattr(main, "model_identity", lambda *args: "active:changed")
+    assert client.post(WATERFALL, json=PROJECT).status_code == 200
+    assert len(renders) == 2
+
+
+def test_plot_failure_keeps_private_inputs_out_of_response_and_cache(monkeypatch, tmp_path):
+    from app.api import explain
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("PRIVATE")
+
+    monkeypatch.setenv("SORA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(explain.shap.plots, "waterfall", broken)
+    response = client.post(WATERFALL, json=PROJECT)
+    assert response.status_code == 503 and "PRIVATE" not in response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    assert not list(tmp_path.rglob("*.png"))
