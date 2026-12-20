@@ -74,6 +74,18 @@ function useCountUp(target:number, duration=900) {
 type SaveState = { kind: "none" } | { kind: "saved"; id: number };
 interface Run { revision: number; inputs: EvaluateRequest & { region: string }; result: EvaluateResponse; save: SaveState }
 
+const INPUT_LABELS: Record<keyof EvaluateRequest, string> = {
+  project_name: "project name",
+  country: "country",
+  category: "category",
+  budget_usd: "budget",
+  co2_reduction_tons_per_year: "CO₂ reduction",
+  social_impact_score: "social impact",
+  project_duration_months: "duration",
+};
+
+const INPUT_FIELDS = Object.keys(INPUT_LABELS) as (keyof EvaluateRequest)[];
+
 /** Why a save cannot be shown as saved. No id, and no claim either way unless the server made one. */
 function saveFailureText(e: unknown): string {
   if (e instanceof OfflineSaveError) return e.message;
@@ -112,6 +124,9 @@ export function EvaluatePage() {
     ? variantSelection.id : null;
   const setVariantOf = (id: number | null) => setVariantSelection(id === null ? null : { id, account: user?.user_id ?? null, epoch });
   const [run, setRun] = useState<Run | null>(null);
+  // A response can arrive after an edit. Compare against the submitted
+  // inputs, including optional category, without a separate dirty flag.
+  const changedFields = run ? INPUT_FIELDS.filter(key => form[key] !== run.inputs[key]) : [];
   const runRevision = useRef(0);
   const [busy, setBusy] = useState<null | "calculate" | "save">(null);
   const [submitProblem, setSubmitProblem] = useState<string | null>(null);
@@ -470,7 +485,7 @@ export function EvaluatePage() {
             {submitProblem && <p className="ev-save-problem" role="alert">{submitProblem}</p>}
             {run?.save.kind === "saved" && (
               <p className="ev-save-ok" role="status">
-                Saved as evaluation #{run.save.id}. <Link to={"/evaluate?snapshot=" + run.save.id}>Open saved evaluation</Link>
+                {changedFields.length > 0 && "Earlier inputs · "}Saved as evaluation #{run.save.id}. <Link to={"/evaluate?snapshot=" + run.save.id}>Open saved evaluation</Link>
                 {" · "}<Link to="/history">View history</Link>
               </p>
             )}
@@ -480,6 +495,12 @@ export function EvaluatePage() {
         <section className="card ev-result">
           {busy !== null && !result ? <Skeleton/> : !run || !result ? <Empty/> : (
             <>
+              {changedFields.length > 0 && (
+                <p className="ev-draft-changes" role="status" aria-label="Draft changes">
+                  Results, analysis and print summary use the last calculation.{" "}
+                  Calculate again to apply changes to {changedFields.map(key => INPUT_LABELS[key]).join(", ")}.
+                </p>
+              )}
               <div className="ev-tabs" role="group" aria-label="Evaluation views">
                 <button aria-pressed={activeTab === "project"} className={"ev-tab" + (activeTab==="project" ? " active" : "")} onClick={()=>setActiveTab("project")}>Project</button>
                 <button aria-pressed={activeTab === "ranking"} className={"ev-tab" + (activeTab==="ranking" ? " active" : "")} onClick={()=>setActiveTab("ranking")}>Country Ranking</button>

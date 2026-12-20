@@ -8,6 +8,8 @@
 .ev-save-problem{margin:10px 0 0;font-size:13px;color:#EF4444}
 .ev-save-ok{margin:10px 0 0;font-size:13px;color:var(--planet)}
 .ev-save-ok a{color:inherit;text-decoration:underline}
+.ev-draft-changes{margin:0 0 16px;padding:10px 12px;border-inline-start:3px solid var(--planet);
+  background:var(--bg-2);color:var(--text);font-size:14px;line-height:1.5}
 
 /* A saved evaluation opened from History */
 .ev-snapshot .card-head{display:flex;align-items:center;justify-content:space-between}

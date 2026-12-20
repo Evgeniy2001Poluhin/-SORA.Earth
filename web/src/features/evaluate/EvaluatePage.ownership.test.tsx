@@ -947,6 +947,61 @@ describe("a save that is not confirmed is not shown as one", () => {
 });
 
 
+describe("draft and displayed input differences", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("labels the earlier save even when the form changed before the response", async () => {
+    const reply = deferred<Response>();
+    const stub = serve(() => reply.promise);
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    await user.click(saveButton());
+    await waitFor(() => expect(saves(stub)).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+    await act(async () => { reply.resolve(jsonResponse(SAVED(42), 201)); });
+    const confirmation = await screen.findByText(/Saved as evaluation #42/);
+    expect(confirmation).toHaveTextContent("Earlier inputs");
+    expect(screen.getByRole("link", { name: "Open saved evaluation" })).toHaveAttribute("href", "/evaluate?snapshot=42");
+    expect(screen.getByRole("heading", { name: "Solar Farm" })).toBeVisible();
+    expect(screen.getByLabelText("Project name")).toHaveValue("Offshore Wind");
+    const notice = screen.getByRole("status", { name: "Draft changes" });
+    expect(notice).toHaveTextContent("project name, country, category, budget, CO₂ reduction, social impact, duration");
+    await user.click(screen.getByRole("button", { name: "Monte Carlo" }));
+    expect(notice).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Solar Energy" }));
+    expect(screen.queryByRole("status", { name: "Draft changes" })).toBeNull();
+    expect(confirmation).not.toHaveTextContent("Earlier inputs");
+    expect(saves(stub)).toHaveLength(1);
+    expect(callsOf(stub).filter(c => c.url === CALC_URL)).toHaveLength(0);
+  });
+
+  it("keeps a single field warning through a failed recalculation until a confirmed result", async () => {
+    let count = 0;
+    const stub = routeFetch([
+      ["POST", CALC_URL, () => ++count === 2 ? jsonResponse({}, 422) : jsonResponse({ ...SCORED, saved: false })],
+    ], () => jsonResponse({}));
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    const calculate = screen.getByRole("button", { name: "Calculate" });
+    await user.click(calculate);
+    await screen.findByText("Medium risk");
+    expect(screen.queryByRole("status", { name: "Draft changes" })).toBeNull();
+    await user.type(screen.getByLabelText("Budget (USD)"), "0");
+    const notice = screen.getByRole("status", { name: "Draft changes" });
+    expect(notice).toHaveTextContent("Calculate again to apply changes to budget.");
+    expect(notice).toHaveTextContent("print summary");
+    expect(count).toBe(1);
+    await user.click(calculate);
+    expect(await screen.findByText(/Showing the previous assessment/)).toBeVisible();
+    expect(notice).toBeVisible();
+    await user.click(calculate);
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Draft changes" })).toBeNull());
+    expect(screen.getByText("Medium risk")).toBeVisible();
+    expect(count).toBe(3);
+    expect(saves(stub)).toHaveLength(0);
+  });
+});
+
 describe("printing a completed assessment", () => {
   const printedHtml = (mockWindow: { document: { write: ReturnType<typeof vi.fn> } }) =>
     mockWindow.document.write.mock.calls[0][0] as string;
