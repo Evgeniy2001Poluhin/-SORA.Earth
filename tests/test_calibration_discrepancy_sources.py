@@ -74,6 +74,10 @@ def discrepancy_request(tmp_path):
 
 
 @pytest.mark.parametrize("body", [
+    {"projects": [{"budget": 12000}]}, {"project": {"budget": 12000}},
+    {"budget": 2000, "projects": [{"budget": 12000}]},
+    {"country": "France", "region": "Germany"}, {"country": ["France"]},
+    {"country": "private-detail"},
     {"budget": None}, {"budget": True}, {"budget": 10**400}, {"budget": -1},
     {"co2_reduction": "inf"}, {"co2_reduction": []}, {"social_impact": "NaN"},
     {"co2_reduction": 10_000.01}, {"co2_reduction": "1e100"},
@@ -123,3 +127,26 @@ def test_comparison_uses_supplied_measurements_in_either_spelling(discrepancy_re
     assert (row.budget, row.duration_months, row.social_impact, row.co2_reduction) == (
         12345.25, 36, 0, expected,
     )
+
+
+@pytest.mark.parametrize("location, expected", [
+    ({"country": "France"}, "France"), ({"region": "Germany"}, "Germany"),
+    ({"country": "Germany", "region": "Germany"}, "Germany"), ({}, "Europe"),
+])
+def test_comparison_forwards_location_to_both_ensemble_rows(tmp_path, location, expected):
+    calls = []
+    model = SimpleNamespace(predict_proba=lambda _x: [[.4, .6]])
+    runtime = SimpleNamespace(
+        rf_model=model, ensemble_model_v2=model, make_features=lambda _p: [1],
+        make_features_v2=lambda _p, category, region: calls.append((category, region)) or [2],
+    )
+    api = FastAPI()
+    api.include_router(calibration.router)
+    with _model_runtime(runtime, tmp_path) as patch, TestClient(api) as client:
+        (tmp_path / "ensemble_model_v2_cal.pkl").touch()
+        patch.setattr(calibration, "pickle", SimpleNamespace(load=lambda _f: model))
+        response = client.post("/calibration/discrepancy", json={
+            "budget_usd": 12345, "category": "Wind Energy", **location,
+        })
+    assert response.status_code == 200
+    assert calls == [("Wind Energy", expected)] * 2

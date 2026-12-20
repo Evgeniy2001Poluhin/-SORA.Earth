@@ -236,10 +236,14 @@ def predict_with_uncertainty(project: dict):
 def calibration_discrepancy(project: dict):
     """Cross-model divergence: rf_v1 vs stacking_v2 vs calibrated_v2.
 
-    Returns per-model proba + consensus + spread/std + RF tree uncertainty.
-    Useful for surfacing model disagreement to end-users (and thesis ch. 5).
+    Compare models for a single flat project. Accept evaluation field names
+    as well as comparison field names, with CO2 in tonnes per year (0–10,000).
     """
+    from app.schemas import ProjectInput as EvaluationInput
     from app.validators import ProjectInput as PI
+
+    if "project" in project or "projects" in project:
+        raise HTTPException(422, "Expected one flat project for model comparison")
 
     # Preserve defaults only for omitted fields. Explicit null and bool are
     # not measurements. Reject them before any feature builder can see them.
@@ -275,9 +279,16 @@ def calibration_discrepancy(project: dict):
     except (TypeError, ValueError, OverflowError):
         raise HTTPException(422, "Invalid project measurements") from None
     cat = project.get("category", "Solar Energy")
-    reg = project.get("region", "Europe")
+    reg = project.get("region", project.get("country", "Europe"))
     if any(v is not None and not isinstance(v, str) for v in (cat, reg)):
         raise HTTPException(422, "Invalid category or region")
+    if "country" in project:
+        if project["country"] != reg:
+            raise HTTPException(422, "Conflicting country and region")
+        try:
+            EvaluationInput.validate_country(reg)
+        except ValueError:
+            raise HTTPException(422, "Unsupported country") from None
 
     import app.main as m
 

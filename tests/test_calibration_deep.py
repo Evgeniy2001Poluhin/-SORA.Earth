@@ -25,8 +25,12 @@ def test_calibration_keeps_no_history_endpoint():
         )
 
 def test_calibration_compare():
-    r = client.post("/api/v1/calibration/discrepancy", json={"projects": [PROJECT, PROJECT]})
-    assert r.status_code == 200, r.text
+    """Compare model outputs for one flat project, never a default row for a batch."""
+    path = "/api/v1/calibration/discrepancy"
+    response = client.post(path, json=PROJECT)
+    assert response.status_code == 200, response.text
+    assert set(response.json()["models"]) == {"rf_v1", "stacking_v2", "calibrated_v2"}
+    assert client.post(path, json={"projects": [PROJECT, PROJECT]}).status_code == 422
 
 def test_calibration_recalibrate():
     """Brier score over predictions and outcomes.
