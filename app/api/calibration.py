@@ -1,5 +1,6 @@
 """Calibration & uncertainty endpoints for thesis."""
 import io
+import math
 
 from fastapi import Response
 import os, pickle, json
@@ -238,22 +239,40 @@ def calibration_discrepancy(project: dict):
     Returns per-model proba + consensus + spread/std + RF tree uncertainty.
     Useful for surfacing model disagreement to end-users (and thesis ch. 5).
     """
-    # Validate social_impact is on API scale (0-10) and convert string to float
-    si = _validate_social_impact_api_scale(project)
-    if si is not None:
-        project["social_impact"] = si  # Ensure it's float for downstream code
-
-    import app.main as m
     from app.validators import ProjectInput as PI
 
-    p_in = PI(
-        budget=float(project.get("budget", 10000)),
-        co2_reduction=float(project.get("co2_reduction", 50)),
-        social_impact=float(project.get("social_impact", 5)),
-        duration_months=float(project.get("duration_months", 12)),
-    )
+    # Preserve defaults only for omitted fields. Explicit null and bool are
+    # not measurements. Reject them before any feature builder can see them.
+    def measurement(field, default):
+        raw = project.get(field, default)
+        if isinstance(raw, bool):
+            raise ValueError(field)
+        value = float(raw)
+        if not math.isfinite(value):
+            raise ValueError(field)
+        return value
+
+    try:
+        social = measurement("social_impact", 5)
+        if "social_impact_score" in project:
+            alias = measurement("social_impact_score", 5)
+            if "social_impact" in project and social != alias:
+                raise ValueError("conflicting social impact")
+            social = alias
+        p_in = PI(
+            budget=measurement("budget", 10000),
+            co2_reduction=measurement("co2_reduction", 50),
+            social_impact=social,
+            duration_months=measurement("duration_months", 12),
+        )
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(422, "Invalid project measurements") from None
     cat = project.get("category", "Solar Energy")
     reg = project.get("region", "Europe")
+    if any(v is not None and not isinstance(v, str) for v in (cat, reg)):
+        raise HTTPException(422, "Invalid category or region")
+
+    import app.main as m
 
     # Equal outputs can be genuine. Track reuse at the point it occurs rather
     # than inferring it from a zero spread or from rounded probabilities.

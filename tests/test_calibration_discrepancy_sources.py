@@ -50,3 +50,49 @@ def test_estimate_origins(monkeypatch, tmp_path, base, calibrated, expected, cop
     assert data["tree_uncertainty"] == {}
     if not copies:
         assert data["consensus"]["weighted_proba"] == pytest.approx(.6 * .6 + calibrated * .4)
+
+
+@pytest.fixture
+def discrepancy_request(monkeypatch, tmp_path):
+    captured = []
+    runtime = SimpleNamespace(
+        rf_model=SimpleNamespace(predict_proba=lambda _x: [[.4, .6]]),
+        ensemble_model_v2=None,
+        make_features=lambda row: captured.append(row) or [1],
+    )
+    monkeypatch.setitem(sys.modules, "app.main", runtime)
+    monkeypatch.setattr(app, "main", runtime, raising=False)
+    monkeypatch.setattr(calibration, "models_dir", lambda: str(tmp_path))
+    api = FastAPI()
+    api.include_router(calibration.router)
+    with TestClient(api, raise_server_exceptions=False) as client:
+        yield lambda body: client.post("/calibration/discrepancy", json=body), captured
+
+
+@pytest.mark.parametrize("body", [
+    {"budget": None}, {"budget": True}, {"budget": 10**400}, {"budget": -1},
+    {"co2_reduction": "inf"}, {"co2_reduction": []}, {"social_impact": "NaN"},
+    {"social_impact_score": "private-detail"}, {"social_impact": False},
+    {"duration_months": 0}, {"duration_months": "private-detail"},
+    {"duration_months": 601}, {"category": []}, {"region": {}},
+    {"social_impact": 7, "social_impact_score": 8}, {"social_impact_score": 70},
+])
+def test_bad_inputs_stop_before_any_inference(discrepancy_request, body):
+    post, captured = discrepancy_request
+    response = post(body)
+    assert response.status_code == 422, response.status_code
+    assert "private-detail" not in response.text
+    assert captured == []
+
+
+@pytest.mark.parametrize("body, expected", [
+    ({"social_impact": 7, "social_impact_score": "7"}, 7),
+    ({"social_impact_score": "7"}, 7), ({"social_impact": 0}, 0), ({}, 5),
+])
+def test_valid_alias_zero_and_omitted_social_scale(discrepancy_request, body, expected):
+    post, captured = discrepancy_request
+    response = post({"budget": "1000.5", "co2_reduction": 0, "duration_months": 24, **body})
+    assert response.status_code == 200
+    assert len(captured) == 1
+    row = captured[0]
+    assert (row.budget, row.co2_reduction, row.social_impact, row.duration_months) == (1000.5, 0, expected, 24)
