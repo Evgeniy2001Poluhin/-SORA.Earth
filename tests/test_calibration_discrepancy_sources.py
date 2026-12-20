@@ -26,7 +26,11 @@ def _model_runtime(runtime, tmp_path):
     (None, .61, "comparison_unavailable", {"stacking_v2": "rf_v1", "calibrated_v2": "rf_v1"}),
     (.6, None, "comparison_unavailable", {"calibrated_v2": "stacking_v2"}),
     (.6, .6, "consensus", {}),
+    (.6, .67, "consensus", {}),
+    (.6, .670001, "moderate_disagreement", {}),
     (.6, .71, "moderate_disagreement", {}),
+    (.6, .75, "moderate_disagreement", {}),
+    (.6, .750001, "high_disagreement", {}),
     (.6, .83, "high_disagreement", {}),
 ])
 def test_estimate_origins(tmp_path, base, calibrated, expected, copies):
@@ -150,3 +154,49 @@ def test_comparison_forwards_location_to_both_ensemble_rows(tmp_path, location, 
         })
     assert response.status_code == 200
     assert calls == [("Wind Energy", expected)] * 2
+
+
+@pytest.mark.parametrize("source", ["rf_v1", "stacking_v2", "calibrated_v2"])
+@pytest.mark.parametrize("invalid", [float("nan"), -1e-8, 1.00000001, True, None, "0.5"])
+def test_invalid_probability_never_contributes_to_a_verdict(tmp_path, source, invalid):
+    def model(name):
+        value = invalid if name == source else .5
+        return SimpleNamespace(predict_proba=lambda _x: [[.5, value]])
+
+    runtime = SimpleNamespace(
+        rf_model=model("rf_v1"), ensemble_model_v2=model("stacking_v2"),
+        make_features=lambda _p: [1], make_features_v2=lambda *_args: [2],
+    )
+    api = FastAPI()
+    api.include_router(calibration.router)
+    with _model_runtime(runtime, tmp_path) as patch, TestClient(api, raise_server_exceptions=False) as client:
+        (tmp_path / "ensemble_model_v2_cal.pkl").touch()
+        patch.setattr(calibration, "pickle", SimpleNamespace(load=lambda _f: model("calibrated_v2")))
+        response = client.post("/calibration/discrepancy", json={"budget": 5000})
+    assert response.status_code == 503
+    assert "recommendation" not in response.json()
+    assert "consensus" not in response.json()
+
+
+@pytest.mark.parametrize("votes, valid", [([0, 1], True), ([0, 2], False), ([0, float("nan")], False)])
+def test_bad_tree_votes_do_not_corrupt_a_valid_comparison(tmp_path, votes, valid):
+    trees = [SimpleNamespace(predict_proba=lambda _x, p=p: [[1 - p, p]]) for p in votes]
+    model = SimpleNamespace(predict_proba=lambda _x: [[0, 1]], estimators_=trees)
+    runtime = SimpleNamespace(
+        rf_model=model, ensemble_model_v2=model,
+        make_features=lambda _p: [1], make_features_v2=lambda *_args: [2],
+    )
+    api = FastAPI()
+    api.include_router(calibration.router)
+    with _model_runtime(runtime, tmp_path) as patch, TestClient(api, raise_server_exceptions=False) as client:
+        (tmp_path / "ensemble_model_v2_cal.pkl").touch()
+        patch.setattr(calibration, "pickle", SimpleNamespace(load=lambda _f: model))
+        response = client.post("/calibration/discrepancy", json={"budget": 5000})
+    assert response.status_code == 200
+    assert response.json()["consensus"]["weighted_proba"] == 1
+    summary = response.json()["tree_uncertainty"]
+    if valid:
+        assert summary["n_trees"] == 2
+        assert summary["ci_90"] == pytest.approx([.05, .95])
+    else:
+        assert summary == {}

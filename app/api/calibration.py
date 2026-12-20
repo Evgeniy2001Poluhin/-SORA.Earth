@@ -232,6 +232,18 @@ def predict_with_uncertainty(project: dict):
     }
 
 
+def _comparison_probability(model, features) -> float:
+    """Validate class 1 before rounding, which can hide out-of-range values."""
+    try:
+        value = model.predict_proba(features)[0][1]
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+        raise HTTPException(503, "Model probability unavailable") from None
+    if (isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating))
+            or not 0 <= value <= 1):
+        raise HTTPException(503, "Model probability unavailable")
+    return float(value)
+
+
 @router.post("/calibration/discrepancy")
 def calibration_discrepancy(project: dict):
     """Cross-model divergence: rf_v1 vs stacking_v2 vs calibrated_v2.
@@ -300,7 +312,7 @@ def calibration_discrepancy(project: dict):
 
     # rf_v1
     feats = m.make_features(p_in)
-    pr1 = float(m.rf_model.predict_proba(feats)[0][1])
+    pr1 = _comparison_probability(m.rf_model, feats)
     out["models"]["rf_v1"] = {"proba": round(pr1, 6), "weight": 0.2}
 
     # stacking_v2 (uncalibrated): unwrap base estimator if model is CalibratedClassifierCV
@@ -314,7 +326,7 @@ def calibration_discrepancy(project: dict):
         if hasattr(base_est, "calibrated_classifiers_"):
             inner = base_est.calibrated_classifiers_[0]
             base_est = getattr(inner, "estimator", getattr(inner, "base_estimator", base_est))
-        pr2 = float(base_est.predict_proba(feats2)[0][1])
+        pr2 = _comparison_probability(base_est, feats2)
     out["models"]["stacking_v2"] = {"proba": round(pr2, 6), "weight": 0.4}
 
     # calibrated_v2
@@ -328,7 +340,7 @@ def calibration_discrepancy(project: dict):
         with open(cal_path, "rb") as f:
             cal_model = pickle.load(f)
         feats2 = m.make_features_v2(p_in, cat, reg)
-        pr_cal = float(cal_model.predict_proba(feats2)[0][1])
+        pr_cal = _comparison_probability(cal_model, feats2)
     out["models"]["calibrated_v2"] = {"proba": round(pr_cal, 6), "weight": 0.4,
                                       "near_deterministic": pr_cal in (0.0, 1.0)}
 
@@ -340,7 +352,9 @@ def calibration_discrepancy(project: dict):
 
     # divergence
     pmax = max(probs); pmin = min(probs)
-    spread = pmax - pmin
+    # The returned model values have six decimals. Remove binary subtraction
+    # noise at exactly 7 and 15 percentage points before classifying them.
+    spread = round(pmax - pmin, 6)
     names = list(out["models"].keys())
     pair = (names[probs.index(pmax)], names[probs.index(pmin)])
     out["divergence"] = {
@@ -359,9 +373,9 @@ def calibration_discrepancy(project: dict):
 
     # RF tree uncertainty (bonus)
     try:
+        tree_features = feats.values if hasattr(feats, "values") else feats
         tree_preds = np.array([
-            t.predict_proba(feats.values if hasattr(feats, "values") else feats)[0][1]
-            for t in m.rf_model.estimators_
+            _comparison_probability(t, tree_features) for t in m.rf_model.estimators_
         ])
         out["tree_uncertainty"] = {
             "std": round(float(np.std(tree_preds)), 4),
