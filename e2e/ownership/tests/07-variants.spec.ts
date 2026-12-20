@@ -56,6 +56,22 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
  await saveButton(page).dblclick();const res=await response;expect(res.status()).toBe(201);
  const body=await res.json();expect(body.variant_of_evaluation_id).toBe(source);const child=body.evaluation_id;
  await expect(page.locator('.ev-save-ok')).toContainText(`Saved as evaluation #${child}.`);
+ // An edited draft must not suggest that the new amount was saved.
+ const calculations:string[]=[];
+ page.on('request',req=>{
+  if(req.method()==='POST'&&new URL(req.url()).pathname===`${API}/evaluate`) calculations.push(req.url());
+ });
+ const changed=page.getByRole('status',{name:'Draft changes'});
+ const budget=page.getByLabel('Budget (USD)',{exact:true});
+ await expect(changed).toHaveCount(0);
+ await budget.fill('190000');
+ await expect(changed).toBeVisible();
+ await expect(changed).toContainText('Calculate again to apply changes to budget.');
+ await expect(page.locator('.ev-save-ok')).toContainText(`Earlier inputs · Saved as evaluation #${child}.`);
+ await budget.fill('175000');
+ await expect(changed).toHaveCount(0);
+ await expect(page.locator('.ev-save-ok')).not.toContainText('Earlier inputs');
+ expect(calculations, 'Editing and restoring the budget must not recalculate or save').toEqual([]);
  expect(saves).toHaveLength(1);
  expect(await getHistoryIds(baseURL!,token)).toEqual([child,source]);
  expect(await getRecord(baseURL!,token,source)).toEqual(before);
@@ -71,11 +87,10 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
  expect([environment,social,economic].every(Number.isFinite)).toBe(true);
  const weights=`Environment ${environment} · Social ${social} · Economic ${economic}`;
  await expect(card.getByRole('region',{name:'Calculation provenance'}).getByText(weights,{exact:true})).toBeVisible();
- const reports:string[]=[];const calculations:string[]=[];
+ const reports:string[]=[];
  page.on('request',req=>{
   const url=new URL(req.url());
   if(url.pathname.endsWith('/report.pdf')) reports.push(url.pathname);
-  if(req.method()==='POST'&&url.pathname===`${API}/evaluate`) calculations.push(req.url());
  });
  const downloadReady=page.waitForEvent('download');
  await card.getByRole('button',{name:'Download saved PDF',exact:true}).click();
