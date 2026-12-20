@@ -1,5 +1,6 @@
 """Copied estimates cannot establish agreement between model runs."""
 import sys
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,16 @@ import app
 from app.api import calibration
 
 
+@contextmanager
+def _model_runtime(runtime, tmp_path):
+    # Restore app.main before the suite clears the real FastAPI overrides.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(sys.modules, "app.main", runtime)
+        patch.setattr(app, "main", runtime, raising=False)
+        patch.setattr(calibration, "models_dir", lambda: str(tmp_path))
+        yield patch
+
+
 @pytest.mark.parametrize("base, calibrated, expected, copies", [
     (None, None, "comparison_unavailable", {"stacking_v2": "rf_v1", "calibrated_v2": "rf_v1"}),
     (None, .61, "comparison_unavailable", {"stacking_v2": "rf_v1", "calibrated_v2": "rf_v1"}),
@@ -18,7 +29,7 @@ from app.api import calibration
     (.6, .71, "moderate_disagreement", {}),
     (.6, .83, "high_disagreement", {}),
 ])
-def test_estimate_origins(monkeypatch, tmp_path, base, calibrated, expected, copies):
+def test_estimate_origins(tmp_path, base, calibrated, expected, copies):
     def model(proba):
         return SimpleNamespace(predict_proba=lambda _x: [[1 - proba, proba]])
 
@@ -28,16 +39,12 @@ def test_estimate_origins(monkeypatch, tmp_path, base, calibrated, expected, cop
         make_features=lambda _p: [1],
         make_features_v2=lambda *_args: [2],
     )
-    monkeypatch.setitem(sys.modules, "app.main", runtime)
-    monkeypatch.setattr(app, "main", runtime, raising=False)
-    monkeypatch.setattr(calibration, "models_dir", lambda: str(tmp_path))
-    if calibrated is not None:
-        (tmp_path / "ensemble_model_v2_cal.pkl").touch()
-        monkeypatch.setattr(calibration, "pickle", SimpleNamespace(load=lambda _f: model(calibrated)))
-
     api = FastAPI()
     api.include_router(calibration.router)
-    with TestClient(api) as client:
+    with _model_runtime(runtime, tmp_path) as patch, TestClient(api) as client:
+        if calibrated is not None:
+            (tmp_path / "ensemble_model_v2_cal.pkl").touch()
+            patch.setattr(calibration, "pickle", SimpleNamespace(load=lambda _f: model(calibrated)))
         response = client.post("/calibration/discrepancy", json={
             "budget": 100000, "co2_reduction": 250, "social_impact": 7, "duration_months": 24,
         })
@@ -53,19 +60,16 @@ def test_estimate_origins(monkeypatch, tmp_path, base, calibrated, expected, cop
 
 
 @pytest.fixture
-def discrepancy_request(monkeypatch, tmp_path):
+def discrepancy_request(tmp_path):
     captured = []
     runtime = SimpleNamespace(
         rf_model=SimpleNamespace(predict_proba=lambda _x: [[.4, .6]]),
         ensemble_model_v2=None,
         make_features=lambda row: captured.append(row) or [1],
     )
-    monkeypatch.setitem(sys.modules, "app.main", runtime)
-    monkeypatch.setattr(app, "main", runtime, raising=False)
-    monkeypatch.setattr(calibration, "models_dir", lambda: str(tmp_path))
     api = FastAPI()
     api.include_router(calibration.router)
-    with TestClient(api, raise_server_exceptions=False) as client:
+    with _model_runtime(runtime, tmp_path), TestClient(api, raise_server_exceptions=False) as client:
         yield lambda body: client.post("/calibration/discrepancy", json=body), captured
 
 
