@@ -124,7 +124,10 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
   // the twelve-point sweep is still running when A signs out. Nothing is
   // mocked. A point the page aborts while it is held cannot be continued;
   // that is the expected outcome for it, not an error of the test.
-  await page.route((url) => url.pathname === '/api/v1/evaluate' && !url.searchParams.has('save'), async (route) => {
+  // Playwright removes function matchers by identity. User B must not
+  // inherit the delay imposed on A's sweep.
+  const sweepUrl = (url: URL) => url.pathname === '/api/v1/evaluate' && !url.searchParams.has('save');
+  await page.route(sweepUrl, async (route) => {
     await new Promise((r) => setTimeout(r, 1500));
     try {
       await route.continue();
@@ -167,7 +170,7 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
   // The held second point was aborted by the sign-out, not answered.
   expect(failedAfter).toHaveLength(1);
   expect(heldAndAborted).toBeLessThanOrEqual(1);
-  await page.unroute((url) => url.pathname === '/api/v1/evaluate' && !url.searchParams.has('save'));
+  await page.unroute(sweepUrl);
 
   // The anonymous page that remains holds nothing of A's.
   expect(page.url()).toMatch(/\/evaluate$/);
