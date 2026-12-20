@@ -43,6 +43,8 @@ describe("SHAP explain in mock mode", () => {
   });
 
   it("renders the waterfall after picking a preset", async () => {
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: vi.fn(() => "blob:test") });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: vi.fn() });
     const user = userEvent.setup();
     renderWithQuery(<ExplainPage />);
 

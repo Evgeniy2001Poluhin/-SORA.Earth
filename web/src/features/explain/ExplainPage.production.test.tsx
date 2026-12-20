@@ -11,7 +11,8 @@
  * server never answered is precisely the #216 failure in a new place.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -58,6 +59,11 @@ function stubExplainEndpoints(payload: unknown = SERVER_EXPLANATION) {
   globalThis.fetch = stub as unknown as typeof fetch;
   return stub;
 }
+
+beforeEach(() => {
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: vi.fn(() => "blob:test") });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: vi.fn() });
+});
 
 describe("the guard on these tests", () => {
   it("really is in production mode", () => {
@@ -133,8 +139,6 @@ describe("SHAP explain on the production path", () => {
   });
 
   it("leaves no attribution on the page when the request fails", async () => {
-    // The component's half: `onError` shows a toast and never calls setJson,
-    // so the empty state must survive a failed explain.
     stubStatus(500);
     const user = userEvent.setup();
     renderWithQuery(<ExplainPage />);
@@ -158,9 +162,6 @@ const valueFor = (feature: string) =>
 describe("ExplainPage: what the numbers and labels claim", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    // jsdom has no object-URL support, and the page needs it to show the image.
-    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: vi.fn(() => "blob:test") });
-    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: vi.fn() });
   });
 
   // F025: the subtitle's fixed latency figures are not measured on anything shown.
@@ -215,8 +216,6 @@ describe("the waterfall belongs to the session that asked for it", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     seedSession(ANALYST, "tok-ana");
-    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: vi.fn(() => "blob:test") });
-    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: vi.fn() });
   });
 
   it("carries the session's Bearer, so a signed-in waterfall stays out of the shared PNG cache", async () => {
@@ -248,6 +247,72 @@ describe("the waterfall belongs to the session that asked for it", () => {
     expect(URL.createObjectURL).not.toHaveBeenCalled();
     expect(screen.queryByAltText("SHAP waterfall")).toBeNull();
     expect(screen.queryByText("server_side_feature_a")).toBeNull();
+  });
+
+  it("discards the offline click and only sends a fresh pair after explicit submission", async () => {
+    const stub = stubExplainEndpoints();
+    const { queryClient } = renderWithQuery(<ExplainPage />);
+    try {
+      onlineManager.setOnline(false);
+      await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(callsOf(stub)).toHaveLength(0);
+    expect(screen.getByRole("alert")).toHaveTextContent("offline");
+    fireEvent.change(screen.getByLabelText("Budget USD"), { target: { value: "42000" } });
+    await userEvent.click(screen.getByRole("button", { name: "Explain" }));
+    await screen.findByText("server_side_feature_a");
+    expect(callsOf(stub).map(c => c.body)).toEqual([
+      expect.objectContaining({ budget: 42000 }), expect.objectContaining({ budget: 42000 }),
+    ]);
+  });
+
+  it("withdraws the whole explanation on edit and revokes its image exactly once", async () => {
+    const stub = stubExplainEndpoints();
+    const { container, unmount } = renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await screen.findByAltText("SHAP waterfall");
+    fireEvent.change(screen.getByLabelText("Budget USD"), { target: { value: "80000" } });
+    expect(screen.queryByText("server_side_feature_a")).toBeNull();
+    expect(screen.queryByAltText("SHAP waterfall")).toBeNull();
+    expect(container.querySelector(".elapsed-pill")).toBeNull();
+    expect(screen.queryByText("0.611")).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
+    expect(callsOf(stub)).toHaveLength(2);
+    unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["json", "image"])("ignores late %s after the user edits a pending explanation", async part => {
+    const delayed = deferred<Response>();
+    const normal = stubExplainEndpoints();
+    const stub = vi.fn(async (url: RequestInfo | URL) =>
+      String(url).includes("waterfall") === (part === "image") ? delayed.promise : normal(url));
+    globalThis.fetch = stub as typeof fetch;
+    const { queryClient } = renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await waitFor(() => expect(stub).toHaveBeenCalledTimes(2));
+    fireEvent.change(screen.getByLabelText("CO2 t/y"), { target: { value: "0" } });
+    await act(async () => delayed.resolve(await normal(part === "image" ? "waterfall" : "local")));
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(screen.queryByText("server_side_feature_a")).toBeNull();
+    expect(stub).toHaveBeenCalledTimes(2);
+  });
+
+  it("never relabels a previous explanation after another preset fails", async () => {
+    stubExplainEndpoints();
+    renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await screen.findByAltText("SHAP waterfall");
+    stubStatus(500);
+    await userEvent.click(screen.getByRole("button", { name: "BIG" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Explanation unavailable");
+    expect(screen.queryByText("server_side_feature_a")).toBeNull();
+    expect(screen.queryByAltText("SHAP waterfall")).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
   });
 
   it("revokes its object URL when the page goes", async () => {

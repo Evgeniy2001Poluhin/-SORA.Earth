@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
-import { toast } from "sonner";
+import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
 import { explainApi } from "@/api/endpoints/explain";
-import type { ExplainLocalContribution, ExplainLocalRequest, ExplainLocalResponse } from "@/api/types";
+import type { ExplainLocalContribution, ExplainLocalRequest } from "@/api/types";
 import "./explain.css";
-import { errorMessage } from "@/lib/errors";
 import { isSessionEnded, session } from "@/lib/session";
 
 interface FormValues {
@@ -27,27 +26,26 @@ const PRESET_KEYS: PresetKey[] = ["WEAK", "MED", "BIG"];
 const shapOf = (c: ExplainLocalContribution): number | null =>
   typeof c.shap_value === "number" && Number.isFinite(c.shap_value) ? c.shap_value : null;
 
+// Own the URL for exactly the time this response is on screen.
+function WaterfallImage({ blob }: { blob: Blob }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const next = URL.createObjectURL(blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [blob]);
+  return url ? <img src={url} alt="SHAP waterfall" className="explain-img" /> : null;
+}
+
 export function ExplainPage() {
   const { register, handleSubmit, reset } = useForm<FormValues>({
     defaultValues: PRESETS.MED,
   });
-  const [imgUrl, setImgUrl] = useState<string | null>(null);
-  const [json, setJson] = useState<ExplainLocalResponse | null>(null);
-  const [elapsed, setElapsed] = useState<number | null>(null);
-  // The object URL this page owns, so it is revoked when replaced and when the
-  // page goes -- including when a session change unmounts it.
-  const urlRef = useRef<string | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-      urlRef.current = null;
-    };
-  }, []);
-
+  // Hide results on the edit itself, before the queued query notification.
+  // Identity also distinguishes two submissions of the very same preset.
+  const [submitted, setSubmitted] = useState<FormValues | null>(null);
   const mut = useMutation({
+    ...immediateCalculationOptions,
     mutationFn: async (b: ExplainLocalRequest) => {
       const t0 = performance.now();
       const epoch = session.epoch();
@@ -55,27 +53,22 @@ export function ExplainPage() {
         explainApi.local(b),
         explainApi.waterfallBlob(b),
       ]);
+      session.assertCurrent(epoch);
       return { j, blob, ms: performance.now() - t0, epoch };
     },
-    onSuccess: ({ j, blob, ms, epoch }) => {
-      // A result for a page that is gone, or a session that ended, is dropped:
-      // no state, and no object URL nobody would revoke.
-      if (!mounted.current || !session.isCurrent(epoch)) return;
-      setJson(j);
-      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-      urlRef.current = URL.createObjectURL(blob);
-      setImgUrl(urlRef.current);
-      setElapsed(ms);
-      toast.success("Rendered in " + ms.toFixed(0) + "ms");
-    },
-    onError: (e: unknown) => {
-      if (isSessionEnded(e) || !mounted.current) return;
-      toast.error("Explain failed: " + errorMessage(e));
-    },
   });
+  const current = submitted !== null && submitted === mut.variables;
+  const result = current && mut.data && session.isCurrent(mut.data.epoch) ? mut.data : null;
+  const json = result?.j;
+  const elapsed = result?.ms ?? null;
 
-  const submit = (v: FormValues) => mut.mutate(v);
-  const applyPreset = (k: PresetKey) => { reset(PRESETS[k]); mut.mutate(PRESETS[k]); };
+  const submit = (v: FormValues) => {
+    const inputs = { ...v };
+    setSubmitted(inputs);
+    mut.mutate(inputs);
+  };
+  const applyPreset = (k: PresetKey) => { reset(PRESETS[k]); submit(PRESETS[k]); };
+  const discard = () => { setSubmitted(null); mut.reset(); };
 
   const contribs = json?.top_contributions ?? [];
   const maxAbs = Math.max(1e-9, ...contribs.map((c) => Math.abs(shapOf(c) ?? 0)));
@@ -102,7 +95,7 @@ export function ExplainPage() {
         )}
       </div>
 
-      <form onSubmit={handleSubmit(submit)} className="explain-form">
+      <form onSubmit={handleSubmit(submit)} onChange={discard} className="explain-form">
         <label><span>Budget USD</span><input type="number" step="any" {...register("budget", { valueAsNumber: true })} /></label>
         <label><span>CO2 t/y</span><input type="number" step="any" {...register("co2_reduction", { valueAsNumber: true })} /></label>
         <label><span>Social (0-10)</span><input type="number" step="any" {...register("social_impact", { valueAsNumber: true })} /></label>
@@ -111,6 +104,11 @@ export function ExplainPage() {
           {mut.isPending ? "Computing..." : "Explain"}
         </button>
       </form>
+
+      {current && mut.isError && !isSessionEnded(mut.error) && (
+        <p role="alert">{mut.error instanceof OfflineCalculationError ? mut.error.message
+          : "Explanation unavailable. Check your inputs and try again."}</p>
+      )}
 
       {json && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16, marginTop: 28, marginBottom: 24 }}>
@@ -123,7 +121,7 @@ export function ExplainPage() {
       <div className="explain-grid">
         <div className="explain-img-wrap">
           <div className="eyebrow" style={{ marginBottom: 8 }}>SHAP waterfall</div>
-          {imgUrl ? <img src={imgUrl} alt="SHAP waterfall" className="explain-img" /> : <div className="placeholder">Click a preset or fill the form</div>}
+          {result ? <WaterfallImage blob={result.blob} /> : <div className="placeholder">Click a preset or fill the form</div>}
         </div>
         <div>
           <div className="eyebrow" style={{ marginBottom: 8 }}>Top contributions</div>
