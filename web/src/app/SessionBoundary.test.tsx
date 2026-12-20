@@ -46,15 +46,43 @@ function watchFor(needle: string) {
   let seen = false;
   let armed = false;
   const observer = new MutationObserver(() => {
-    if (armed && (document.body.textContent ?? "").includes(needle)) seen = true;
+    if (!armed || seen) return;
+    // A project name in a text box is a value, not a child text node.
+    const fields = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
+    seen = (document.body.textContent ?? "").includes(needle)
+      || Array.from(fields).some(field => field.value.includes(needle));
   });
-  observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  observer.observe(document.body, {
+    subtree: true, childList: true, characterData: true, attributeFilter: ["value"],
+  });
   return {
     start() { armed = true; },
     seen: () => seen,
     stop: () => observer.disconnect(),
   };
 }
+
+it("detects a private input mounted for one frame even when no page text contains it", async () => {
+  const watch = watchFor("A private bid");
+  const field = document.createElement("input");
+  watch.start();
+  try {
+    field.value = "Solar Farm";
+    document.body.append(field);
+    await Promise.resolve();
+    expect(watch.seen()).toBe(false);
+
+    field.remove();
+    field.value = "A private bid";
+    document.body.append(field);
+    await Promise.resolve();
+    field.remove();
+    expect(watch.seen()).toBe(true);
+  } finally {
+    field.remove();
+    watch.stop();
+  }
+});
 
 let historyB: ReturnType<typeof deferred<Response>>;
 
@@ -126,6 +154,8 @@ describe("A then B: nothing of A's is ever on B's screen", () => {
     );
     seedSession(SPECIALIST_A, "tok-a");
     renderApp("/evaluate", <App />);
+    // Let the lazy route finish importing before timing UI assertions.
+    await act(async () => { await vi.dynamicImportSettled(); });
     const name = await screen.findByDisplayValue("Solar Farm");
     await userEvent.clear(name);
     await userEvent.type(name, "A private bid");
@@ -152,6 +182,7 @@ describe("A then B: nothing of A's is ever on B's screen", () => {
     );
     seedSession(SPECIALIST_A, "tok-a");
     const { queryClient } = renderApp("/evaluate", <App />);
+    await act(async () => { await vi.dynamicImportSettled(); });
     await userEvent.click(await screen.findByRole("button", { name: "Calculate and save" }));
     await waitFor(() => expect(queryClient.getMutationCache().getAll()).toHaveLength(1));
 

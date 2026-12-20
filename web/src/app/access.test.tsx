@@ -8,7 +8,7 @@
  * /mlops, whatever the role.
  */
 import { describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -69,7 +69,9 @@ describe("the route guard", () => {
 
     expect(await screen.findByText("Not available for your role")).toBeInTheDocument();
     expect(screen.queryByText(/Why this/)).not.toBeInTheDocument();
-    await new Promise((r) => setTimeout(r, 50));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
     expect(callsOf(stub).some((c) => c.url.includes("/copilot") || c.url.includes("/predict/explain"))).toBe(false);
   });
 
@@ -77,6 +79,8 @@ describe("the route guard", () => {
     routeFetch([], () => jsonResponse({ sessions: [] }));
     seedSession(ANALYST, "tok-ana");
     renderApp("/copilot", <App />);
+    // The analyst reaches the actual lazy page, unlike a refused route.
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect(await screen.findByText(/Why this/)).toBeInTheDocument();
   });
 });
