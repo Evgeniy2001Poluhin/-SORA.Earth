@@ -5,7 +5,7 @@ import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateProjectRequest, WhatIfRequest } from "@/api/types";
 import { immediateCalculationOptions } from "@/app/queryClient";
 import { ApiError, ReadTimeoutError, withReadDeadline } from "@/api/client";
-import { isEsgScore } from "@/lib/format";
+import { formatProjectInput, formatRecordedNumber, isEsgScore } from "@/lib/format";
 import { projectNumberError, type ProjectNumber } from "@/lib/projectNumbers";
 import { isSessionEnded, session } from "@/lib/session";
 
@@ -21,13 +21,21 @@ type SweepPoint = { x: number; total: number | null };
 type SweepKey = "budget_usd" | "co2_reduction_tons_per_year" | "social_impact_score";
 
 const decimal = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-const displayNumber = (n: number) => n > 0 && n < 0.01 ? "<0.01" : decimal.format(n);
+function displayNumber(n: number) {
+  if (n > 0 && n < 0.01) return "<0.01";
+  const label = decimal.format(n);
+  // Rounding must not move an input into range or a score over a threshold.
+  if (!Number.isInteger(n) && (label === decimal.format(Math.ceil(n)) || label === decimal.format(Math.floor(n)))) {
+    return formatProjectInput(n);
+  }
+  return label;
+}
 
 const PARAMS = [
   { key: "budget_usd", label: "Budget (USD)", min: 50000, max: 500000,
     fmt: (v: number) => "$" + displayNumber(v), tick: (v: number) => "$" + Math.round(v / 1000) + "k" },
   { key: "co2_reduction_tons_per_year", label: "CO2 (t/yr)", min: 50, max: 800,
-    fmt: (v: number) => displayNumber(v) + " t/yr", tick: (v: number) => decimal.format(v) + " t" },
+    fmt: (v: number) => displayNumber(v) + " t/yr", tick: (v: number) => decimal.format(v) + " t/yr" },
   { key: "social_impact_score", label: "Social (1-10)", min: 1, max: 10,
     fmt: (v: number) => displayNumber(v) + "/10", tick: (v: number) => decimal.format(v) + "/10" },
 ] as const;
@@ -49,7 +57,15 @@ function validMetric(key: keyof typeof metric, value: unknown): value is number 
   return projectNumberError(metric[key], value) === null;
 }
 
-const signed = (d: number, body: string) => (d > 0 ? "+" : d < 0 ? "-" : "") + body;
+function appliedChange(d: number, unit = "", currency = false) {
+  const magnitude = Math.abs(d);
+  const number = currency ? decimal.format(magnitude) : magnitude.toLocaleString("en-US");
+  if (d !== 0 && number === "0") {
+    const bound = currency ? "$0.01" : "0.001";
+    return (d > 0 ? "increase" : "decrease") + " <" + bound + unit;
+  }
+  return (d > 0 ? "+" : d < 0 ? "-" : "") + (currency ? "$" : "") + number + unit;
+}
 
 /**
  * The four perturbations /what-if computes, keyed as the response keys them.
@@ -57,10 +73,10 @@ const signed = (d: number, body: string) => (d > 0 ? "+" : d < 0 ? "-" : "") + b
  * tornado memo below), never from a percentage written into this table.
  */
 const TORNADO_ROWS = [
-  { key: "budget",        name: "Budget", amount: (d: number) => signed(d, "$" + Math.abs(d).toLocaleString("en-US", { maximumFractionDigits: 2 })) },
-  { key: "co2_reduction", name: "CO2",    amount: (d: number) => signed(d, Math.abs(d).toLocaleString("en-US") + " t/yr") },
-  { key: "social_impact", name: "Social", amount: (d: number) => signed(d, Math.abs(d).toLocaleString("en-US")) },
-  { key: "duration_months", name: "Duration", amount: (d: number) => signed(d, Math.abs(d).toLocaleString("en-US") + " mo") },
+  { key: "budget",        name: "Budget", amount: (d: number) => appliedChange(d, "", true) },
+  { key: "co2_reduction", name: "CO2",    amount: (d: number) => appliedChange(d, " t/yr") },
+  { key: "social_impact", name: "Social", amount: (d: number) => appliedChange(d) },
+  { key: "duration_months", name: "Duration", amount: (d: number) => appliedChange(d, " mo") },
 ] as const;
 
 export function WhatIf({ form, lastRun }: Props) {
@@ -295,7 +311,7 @@ export function WhatIf({ form, lastRun }: Props) {
               <div className={"wi-bar " + (t.delta === 0 ? "neutral" : t.delta > 0 ? "pos" : "neg")}
                    style={{width:`${(t.abs/maxAbs)*100}%`}}/>
             </div>
-            <div className="wi-val tabular">{t.delta>=0?"+":""}{t.delta.toFixed(2)}</div>
+            <div className="wi-val tabular">{t.delta>=0?"+":""}{formatRecordedNumber(t.delta, 2)}</div>
           </div>
         ))}
       </div>
@@ -350,7 +366,7 @@ export function WhatIf({ form, lastRun }: Props) {
           )}
           <details>
             <summary>View {sweepData.length} values</summary>
-            <p>Only the selected input varies. Values are rounded for display. Gaps indicate missing scores.</p>
+            <p>Only the selected input varies. Values may be rounded for display. Gaps indicate missing scores.</p>
             <table aria-label="Sweep results">
               <thead><tr><th scope="col">{param.label}</th><th scope="col">ESG score / 100</th></tr></thead>
               <tbody>

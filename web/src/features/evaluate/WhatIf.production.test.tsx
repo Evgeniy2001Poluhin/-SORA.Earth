@@ -173,6 +173,21 @@ describe("WhatIf on the production path", () => {
     expect(screen.getByText(value)).toBeVisible();
   });
 
+  it("distinguishes tiny changes at the input limits from no change", async () => {
+    const nearLimits = { ...FORM, budget_usd: 99_999_999_999.999, social_impact_score: 9.9999,
+      co2_reduction_tons_per_year: 9_999.9999 };
+    stubJson({ base: { total_score: 50 }, variations: {
+      budget: variation(100_000_000_000, 0),
+      social_impact: variation(10, 0),
+      co2_reduction: variation(10_000, 0),
+    } });
+    renderWithQuery(<WhatIf form={nearLimits} lastRun={nearLimits} />);
+    expect(await screen.findByText("Social increase <0.001")).toBeVisible();
+    expect(screen.getByText("CO2 increase <0.001 t/yr")).toBeVisible();
+    expect(screen.getByText("Budget increase <$0.01")).toBeVisible();
+    expect(screen.getAllByText("+0.00")).toHaveLength(3);
+  });
+
   it("shows a fractional increase at the CO2 limit", async () => {
     const nearLimit = { ...FORM, co2_reduction_tons_per_year: 9999.8 };
     stubJson({ base: { total_score: 50 }, variations: { co2_reduction: variation(10000, 0.1) } });
@@ -468,6 +483,35 @@ describe("the baseline dot on the production path", () => {
       timeout: 3000,
     });
   }
+
+  it("keeps the annual CO2 unit on every horizontal tick", async () => {
+    vi.spyOn(evaluateApi, "evaluate").mockResolvedValue(scored(60));
+    stubJson(SERVER_WHATIF);
+    const { container } = renderWithQuery(<WhatIf form={FORM} lastRun={FORM} />);
+    await userEvent.click(screen.getByRole("button", { name: "CO2 (t/yr)" }));
+    await runSweep(container);
+    // The test layout gives every text measurement the full chart width,
+    // so Recharts may only draw the last tick and split it into tspans.
+    await waitFor(() => {
+      const ticks = container.querySelectorAll(".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value");
+      const labels = Array.from(ticks, tick => tick.textContent?.replace(/\s/g, ""));
+      expect(labels).toContain("800t/yr");
+      labels.forEach(label => expect(label).toMatch(/^[\d.]+t\/yr$/));
+    });
+  });
+
+  it("does not round a sweep score up to a threshold or a perfect score", async () => {
+    const scores = [39.999, 74.995, 99.999, 0, 100, 61.125];
+    vi.spyOn(evaluateApi, "evaluate").mockImplementation(async () => scored(scores.shift() ?? 60));
+    stubJson(SERVER_WHATIF);
+    const { container } = renderWithQuery(<WhatIf form={FORM}
+      lastRun={{ ...FORM, budget_usd: 49_999.999, total_score: 74.999 }} />);
+    await runSweep(container);
+    expect(screen.getByText(/\$49,999.999 is outside the sweep range. ESG 74.999\/100/)).toBeVisible();
+    await userEvent.click(screen.getByText("View 12 values"));
+    const cells = within(screen.getByRole("table", { name: "Sweep results" })).getAllByRole("cell");
+    expect(cells.slice(0, 6).map(cell => cell.textContent)).toEqual(["39.999", "74.995", "99.999", "0", "100", "61.13"]);
+  });
 
   it("shows coverage and breaks the curve at unavailable sweep points", async () => {
     let point = 0;
