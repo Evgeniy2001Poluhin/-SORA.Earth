@@ -1225,7 +1225,7 @@ def _favicon():
     return _RR(url="/favicon.svg", status_code=302)
 
 # ===== SORA_SPA_MOUNT =====
-from fastapi.staticfiles import StaticFiles
+from app.spa_assets import SpaAssets
 from fastapi.responses import FileResponse
 from fastapi import HTTPException
 from pathlib import Path as _P
@@ -1237,7 +1237,7 @@ _SPA_INDEX = _SPA_DIR / "index.html"
 _SPA_ASSETS = _SPA_DIR / "assets"
 
 if _SPA_ASSETS.exists():
-    app.mount("/assets", StaticFiles(directory=_SPA_ASSETS), name="spa_assets")
+    app.mount("/assets", SpaAssets(directory=_SPA_ASSETS), name="spa_assets")
 
 if _SPA_INDEX.exists():
     @app.get("/{spa_path:path}", include_in_schema=False)

@@ -14,6 +14,14 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   await createSpecialist(baseURL!, adminToken, username);
   const allBefore = await getHistoryIds(baseURL!, adminToken);
 
+  // This journey includes full reloads. Revalidating every bundle used to
+  // exhaust the request budget and leave History without its stylesheet.
+  const refusedAssets: string[] = [];
+  page.on('response', response => {
+    const path = new URL(response.url()).pathname;
+    if (path.startsWith('/assets/') && response.status() === 429) refusedAssets.push(path);
+  });
+
   await signInUI(page, username, SPECIALIST_PASSWORD, '/history');
   const tokenA = (await sessionToken(page))!;
   expect(await getHistoryIds(baseURL!, tokenA)).toEqual([]);
@@ -225,6 +233,7 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   // History lists exactly one row.
   await page.goto('/history');
   await expect(page.locator('.hist-item')).toHaveCount(1);
+  expect(refusedAssets).toEqual([]);
 
   await signOutUI(page);
   await signInUI(page, username, SPECIALIST_PASSWORD, '/history');
@@ -308,4 +317,5 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
     expect(text).toContain('unvalidated');
     expect(saveRequests).toHaveLength(1);
   });
+  expect(refusedAssets).toEqual([]);
 });
