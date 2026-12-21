@@ -3,7 +3,7 @@ import { formatSavedAt } from "@/lib/formatSavedAt";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { historyApi, IncompleteHistoryError } from "../../api/endpoints/history";
+import { canRetryHistoryRead, historyApi, IncompleteHistoryError } from "../../api/endpoints/history";
 import type { HistoryParams } from "../../api/endpoints/history";
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/store/auth";
@@ -37,6 +37,7 @@ export default function HistoryPage() {
     queryKey: ["history", user?.user_id ?? "anonymous", epoch, params],
     queryFn: ({ signal }) => historyApi.list(params, { signal }),
     enabled: phase === "ready",
+    retry: false,
   });
   // Absent and empty are different answers (#236). `/history` answers 200 with
   // `items` and `total` every time; a failed request has no answer at all, and
@@ -183,17 +184,18 @@ export default function HistoryPage() {
         Dates include the whole UTC day. Older records with an unknown save time appear when date filters are cleared.
       </p>
 
-      {(err || csvError) && <div className="hist-error" role="alert">
+      {csvError && <div className="hist-error" role="alert">{csvError}</div>}
+      {err && <div className="hist-error" role="alert">
         {status === 401
           ? "Sign in to view evaluation history"
           : status === 403
           ? "Evaluation history is not available for your role"
           : status === 422
           ? "Choose a valid UTC date range: the start must not follow the end."
-          : csvError || `Failed to load: ${err}`}
-        {query.error instanceof IncompleteHistoryError && (
+          : `Failed to load: ${err}`}
+        {(invalidIds || canRetryHistoryRead(query.error)) && (
           <button type="button" className="hist-reset" disabled={query.isFetching}
-            onClick={() => void query.refetch()}>Retry history</button>
+            onClick={() => void query.refetch({ cancelRefetch: false })}>Retry history</button>
         )}
       </div>}
 

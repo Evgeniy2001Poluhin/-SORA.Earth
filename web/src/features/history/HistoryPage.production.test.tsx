@@ -16,7 +16,7 @@
  * Measured with transport stubs, not deduced.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { waitFor, screen } from "@testing-library/react";
+import { fireEvent, waitFor, screen } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 
@@ -28,7 +28,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 import HistoryPage from "./HistoryPage";
 import { isMock } from "@/api/mock";
 import { ADMIN, ANALYST, SPECIALIST_A, deferred, renderWithQuery, seedSession } from "@/test/utils";
-import { stubJson, stubStatus } from "@/test/http";
+import { callsOf, stubJson, stubStatus } from "@/test/http";
 import { historyApi } from "@/api/endpoints/history";
 import { session, SessionChangedError } from "@/lib/session";
 
@@ -82,6 +82,37 @@ describe("HistoryPage when the request fails", () => {
     const { container } = renderPage();
     await waitFor(() => expect(container.textContent).toContain("Failed to load"));
     expect(container.textContent).not.toContain("No evaluations match the current filters.");
+  });
+
+  it.each(["503", "network"])("retries %s once with the region filter and never posts", async failure => {
+    const stub = stubJson({ items: [row(3, 73)], total: 1, limit: 20, offset: 0 });
+    stub.mockResolvedValueOnce(Response.json({ items: [], total: 0, limit: 20, offset: 0 }));
+    if (failure === "503") stub.mockResolvedValueOnce(new Response("private diagnostic", { status: 503 }));
+    else stub.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    renderPage();
+    await screen.findByText("No evaluations match the current filters.");
+    const region = screen.getByRole("textbox", { name: "Filter by region" });
+    fireEvent.change(region, { target: { value: "Europe" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load");
+    expect(screen.queryByText(/No evaluations match/)).toBeNull();
+    expect(screen.queryByText(/private diagnostic/)).toBeNull();
+    expect(stub).toHaveBeenCalledTimes(2);
+    await userEvent.click(screen.getByRole("button", { name: "Retry history" }));
+
+    expect(await screen.findByText("Evaluation #3")).toBeVisible();
+    expect(region).toHaveValue("Europe");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(callsOf(stub).map(call => call.method)).toEqual(["GET", "GET", "GET"]);
+    const [, initial, retry] = callsOf(stub);
+    expect(new URL(initial.url, "http://localhost").searchParams.get("region")).toBe("Europe");
+    expect(retry.url).toBe(initial.url);
+  });
+
+  it.each([403, 422])("does not offer Retry history for HTTP %i", async status => {
+    stubStatus(status);
+    renderPage();
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("button", { name: "Retry history" })).not.toBeInTheDocument();
   });
 });
 

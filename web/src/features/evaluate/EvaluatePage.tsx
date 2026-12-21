@@ -13,7 +13,7 @@ import MonteCarlo from "./MonteCarlo";
 import { WhatIf } from "./WhatIf";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { historyApi, IncompleteHistoryError, linkedOriginalId, repeatedNames } from "@/api/endpoints/history";
+import { canRetryHistoryRead, historyApi, IncompleteHistoryError, linkedOriginalId, repeatedNames } from "@/api/endpoints/history";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
@@ -667,7 +667,7 @@ const shown = (v: number | null | undefined, digits = 1) =>
  * recalculate anything, and a missing column is shown as missing.
  */
 function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }: {
-  query: { data?: HistoryItem; error: unknown; refetch: () => Promise<unknown>; fetchStatus: string };
+  query: { data?: HistoryItem; error: unknown; refetch: (options?: { cancelRefetch: boolean }) => Promise<unknown>; fetchStatus: string };
   invalid: boolean;
   onClose: () => void;
   onUseInputs: (it: HistoryItem) => void;
@@ -695,9 +695,9 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
   else if (query.error) body = (
     <>
       <p role="alert" className="ev-snapshot-error">{snapshotFailure(query.error)}</p>
-      {query.error instanceof IncompleteHistoryError && (
+      {canRetryHistoryRead(query.error) && (
         <button type="button" className="ev-tab" disabled={query.fetchStatus === "fetching"}
-          onClick={() => void query.refetch()}>Retry saved evaluation</button>
+          onClick={() => void query.refetch({ cancelRefetch: false })}>Retry saved evaluation</button>
       )}
     </>
   );

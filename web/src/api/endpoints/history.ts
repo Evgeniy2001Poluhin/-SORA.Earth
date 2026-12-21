@@ -233,6 +233,13 @@ export class IncompleteHistoryError extends IncompleteResponseError {
   }
 }
 
+/** A user-requested retry of a read cannot create a second record.
+ * Permission and request errors instead require login or changed inputs. */
+export function canRetryHistoryRead(error: unknown): boolean {
+  return error instanceof IncompleteHistoryError || error instanceof TypeError ||
+    (error instanceof ApiError && (error.status === 408 || error.status >= 500));
+}
+
 // Even a well-formed partial response can carry the expected ID or note.
 // Only a complete response may enter the cache or confirm a write.
 async function historyJson<T>(path: string, init: RequestInit): Promise<T> {

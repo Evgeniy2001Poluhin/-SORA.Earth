@@ -112,6 +112,27 @@ describe("a saved evaluation requires a complete response", () => {
 
 describe("a failed load is said as a failure", () => {
 
+  it.each(["503", "network"])("reloads the same saved ID on explicit retry after %s", async failure => {
+    let reads = 0;
+    const fetches = routeFetch([
+      ["GET", "/api/v1/history/7", () => {
+        if (++reads > 1) return jsonResponse(ROW);
+        if (failure === "network") throw new TypeError("Failed to fetch");
+        return new Response("private diagnostic", { status: 503 });
+      }],
+    ], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const saved = within(card());
+    expect(await saved.findByRole("alert")).toHaveTextContent("Could not load the evaluation");
+    expect(saved.queryByRole("button", { name: /PDF|inputs|variant/i })).toBeNull();
+    expect(reads).toBe(1);
+    await userEvent.click(saved.getByRole("button", { name: "Retry saved evaluation" }));
+    expect(await saved.findByText(ROW.name)).toBeVisible();
+    expect(saved.queryByRole("alert")).toBeNull();
+    expect(reads).toBe(2);
+    expect(callsOf(fetches).every(call => call.method === "GET")).toBe(true);
+  });
+
   it.each([8, "7", null, undefined])("rejects a history response with a mismatched or unverified id (%s)", async id => {
     const fetches = routeFetch([
       ["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, id, name: "Unrelated assessment" })],
@@ -141,6 +162,7 @@ describe("a failed load is said as a failure", () => {
 
     await waitFor(() => expect(within(card()).getByRole("alert")).toHaveTextContent(message));
     expect(card()).not.toHaveTextContent("private diagnostic");
+    if (status < 500) expect(within(card()).queryByRole("button", { name: "Retry saved evaluation" })).toBeNull();
     // Nothing from a preset stands in for the record.
     expect(card().textContent).not.toContain("Solar Farm");
     expect(card().textContent).not.toMatch(/\d+\.\d/);
