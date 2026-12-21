@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useAuth } from "@/store/auth";
 import { apiStream, ApiError, IncompleteResponseError } from "@/api/client";
+import { isUtcTimestamp } from "@/lib/formatSavedAt";
 import { isSessionEnded, session } from "@/lib/session";
 
 type Subscription = { id: number; event_type: string; active: boolean; url?: string };
@@ -45,23 +46,13 @@ function subscriptions(rows: Subscription[], admin: boolean): Subscription[] {
   }));
 }
 
-// The API emits UTC timestamps with optional microseconds. Date.parse alone
-// silently rolls e.g. 31 February into March and assumes local time with no zone.
-function utcStamp(value: string) {
-  if (typeof value !== "string" ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(value)) return false;
-  const seconds = value.slice(0, 19);
-  const instant = new Date(seconds + "Z");
-  return Number.isFinite(instant.getTime()) && instant.toISOString().startsWith(seconds);
-}
-
 function deliveries(rows: Delivery[]) {
   if (!Array.isArray(rows) || new Set(rows.map(d => d?.id)).size !== rows.length) {
     throw new IncompleteResponseError();
   }
   return rows.map(row => {
     if (!row || !validId(row.id) || !validId(row.subscription_id) ||
-        !present(row.event_type) || !utcStamp(row.created_at)) throw new IncompleteResponseError();
+        !present(row.event_type) || !isUtcTimestamp(row.created_at)) throw new IncompleteResponseError();
     const {id, subscription_id, event_type, status_code: code, ok, created_at} = row;
     if ((code !== null && (!Number.isInteger(code) || code < 100 || code > 599)) ||
         ok !== (code !== null && code >= 200 && code < 300)) throw new IncompleteResponseError();
