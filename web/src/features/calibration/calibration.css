@@ -1,41 +1,77 @@
-.calib-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.calibration-page {
+  --calib-purple: #bb9af7;
+  --calib-warning: var(--sun);
+  min-width: 0;
+  padding: clamp(14px, 3vw, 32px);
+  overflow-wrap: anywhere;
+}
+:root[data-theme="light"] .calibration-page {
+  --calib-purple: #754893;
+  --calib-warning: #764e0e;
+}
+.calibration-page .display { font-size: clamp(30px, 4vw, 40px); margin: 8px 0; line-height: 1.1; }
+.calib-intro, .calib-idle { margin: 10px 0 24px; color: var(--muted); font-size: 14px; }
+.calib-idle { margin-top: 20px; }
+.calib-presets { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; font-size: 13px; color: var(--muted); }
+.calib-presets > span { margin-right: 6px; }
+.calib-example { background: var(--bg-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 8px; min-height: 36px; cursor: pointer; font: inherit; padding: 6px 12px; }
+.calib-example:hover { color: var(--planet); border-color: var(--planet); }
+.calibration-page button:focus-visible { outline: 2px solid var(--planet); outline-offset: 3px; }
 .calib-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 12px; align-items: end; }
-.calib-form label { display: flex; min-width: 0; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); }
-.calib-form input { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 10px; background: var(--bg-3); border: 1px solid var(--line); color: var(--text); border-radius: 8px; font-family: inherit; font-size: 13px; }
-.calib-form input:focus { outline: none; border-color: var(--planet); }
-.rec-banner { display: flex; align-items: center; gap: 12px; margin-top: 24px; padding: 14px 18px; border: 1px solid; border-radius: 12px; font-size: 13px; }
-.rec-dot { width: 10px; height: 10px; border-radius: 50%; }
-.rec-label { font-weight: 700; letter-spacing: 0.05em; font-size: 13px; }
-.rec-spread { margin-left: auto; color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; }
-.chart-wrap { background: var(--bg-2); padding: 16px; border-radius: 12px; }
-.model-meta { display: flex; flex-direction: column; gap: 6px; margin-top: 16px; }
-.model-meta-row { display: grid; grid-template-columns: 16px 160px 1fr 1fr; gap: 12px; align-items: center; font-size: 12px; }
-.model-dot { width: 12px; height: 12px; border-radius: 3px; }
-.muted { color: var(--muted); }
-.calib-unvalidated { margin-left: 8px; font-size: 11px; font-weight: 500; letter-spacing: .04em; color: #F5C84B; vertical-align: middle; }
-.calib-kpi-note { margin-top: 6px; font-size: 11px; color: var(--muted); }
-.placeholder { color: var(--muted); padding: 60px 0; text-align: center; font-size: 13px; }
+.calib-form label { display: flex; min-width: 0; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.calib-form input { box-sizing: border-box; width: 100%; min-width: 0; height: 40px; padding: 8px 10px; background: var(--bg-3); border: 1px solid var(--line-2); color: var(--text); border-radius: 8px; font-family: inherit; font-size: 14px; }
+.calib-form input:focus { outline: 2px solid var(--planet); outline-offset: 1px; }
+.calib-kpi-note { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.calib-result { background: var(--bg-2); margin: 24px 0 0; border: 1px solid var(--line-2); border-radius: 16px; }
+.calibration-page .rec-banner, .calib-alert { padding: 14px 20px; font-size: 14px; }
+.calib-alert { color: var(--text); border-left: 3px solid var(--calib-warning); background: var(--bg-2); }
+.calibration-page .rec-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; border-bottom: 1px solid var(--line-2); }
+.calibration-page .rec-label { display: inline-flex; align-items: center; gap: 8px; color: var(--planet); font: 600 12px/1.5 var(--f-mono); letter-spacing: .04em; }
+.calibration-page .rec-label::before { content: ""; height: 8px; width: 8px; border-radius: 50%; background: currentColor; }
+.calibration-page .moderate_disagreement .rec-label { color: var(--calib-warning); }
+.calibration-page .high_disagreement .rec-label { color: var(--coral); }
+.calib-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 40px; padding: 20px; }
+.calib-summary p { flex: 1 1 320px; max-width: 60ch; color: var(--muted); font-size: 14px; margin: 0; }
+.calib-kpi-label { font-weight: 500; font-size: 14px; }
+.calib-figure { margin-top: 5px; font: 500 36px/1.1 var(--f-display); }
+.calib-unvalidated { margin-left: 6px; color: var(--calib-warning); vertical-align: middle; font: 500 12px/1.5 var(--f-sans); }
+.calibration-page .chart-wrap { margin: 0; padding: 0 20px 20px; min-width: 0; }
+.calib-chart-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line-2); font-size: 14px; font-weight: 500; }
+.calib-key, .calib-chart-note, .calib-weight, .calib-tree { color: var(--muted); font-size: 13px; font-weight: 400; }
+.calib-key::before { content: ""; display: inline-block; height: 14px; border-left: 2px dashed var(--text); margin-right: 7px; vertical-align: middle; }
+.calib-chart-note { margin: 18px 0 0; }
+.calibration-page .model-meta-row {
+  display: grid; grid-template-columns: 146px 104px minmax(0, 1fr) 75px;
+  grid-template-areas: "model weight track value"; margin-top: 18px; gap: 10px; align-items: center; font-size: 14px;
+}
+.calib-model { grid-area: model; }
+.calib-value { grid-area: value; text-align: right; }
+.calib-weight { grid-area: weight; }
+.calib-track { position: relative; grid-area: track; height: 12px; background: var(--line-2); border-radius: 3px; }
+.calib-track > div { height: 100%; border-radius: inherit; }
+.calib-track i { position: absolute; inset-block: -5px; border-left: 2px dashed var(--text); transform: translateX(-1px); filter: drop-shadow(0 0 1px var(--bg)); }
+.calib-tree { display: flex; flex-wrap: wrap; gap: 8px 24px; border-top: 1px solid var(--line-2); padding: 16px 20px; }
+.calib-tree b { color: var(--text); white-space: nowrap; }
+.calib-tree p { margin: 0; }
 @media (max-width: 900px) {
   .calib-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .calib-form .primary-btn { grid-column: 1 / -1; }
-}
-@media (max-width: 600px) {
-  .model-meta-row {
-    grid-template-columns: 12px minmax(0, 1fr) auto;
-    gap: 4px 8px;
-    padding-block: 6px;
-    border-bottom: 1px solid var(--line);
-    overflow-wrap: anywhere;
+  .calibration-page .model-meta-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "model value" "track track" "weight weight";
+    gap: 9px;
   }
-  .model-meta-row > .mono { grid-column: 2 / -1; }
-  .model-meta-row > .mono + .tabular { grid-column: 2; }
-  .rec-banner { flex-wrap: wrap; gap: 6px; }
-  .rec-spread { margin-left: 0; line-height: 1.5; }
 }
-@media (max-width: 480px) {
-  .calib-form { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 540px) {
+  .calib-presets > span { flex-basis: 100%; }
+  .calib-presets { gap: 6px; }
+  .calib-example { padding-inline: 8px; font-size: 12px; }
+  .calib-form input { font-size: 16px; }
+  .calib-form label { font-size: 12px; }
+  .calib-summary, .calib-tree, .calibration-page .rec-banner { padding: 14px; }
+  .calibration-page .chart-wrap { padding: 0 14px 16px; }
+  .calib-tree > span { flex-basis: 100%; }
 }
-
 
 /* Brier + Reliability panel (E1) */
 .brier-panel { overflow-wrap: anywhere; margin-top: 32px; padding: 20px; background: var(--bg-1); border-radius: 12px; border: 1px solid var(--line-2); }
@@ -45,7 +81,7 @@
 .scn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .scn-row button { padding: 8px 16px; background: var(--line-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; cursor: pointer; font-size: 0.875rem; }
 .scn-row button:hover:not(:disabled) { background: var(--line-2); }
-.scn-row button.active { background: var(--planet); color: white; border-color: var(--planet); }
+.scn-row button.active { background: var(--planet); color: var(--bg); border-color: var(--planet); }
 .scn-row button:disabled { opacity: 0.5; cursor: wait; }
 .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .kpi-row .kpi { background: var(--line-2); padding: 12px; border-radius: 8px; text-align: center; }
@@ -56,7 +92,6 @@
 .rel-empty { padding: 60px; text-align: center; color: var(--muted); background: var(--bg-1); border-radius: 8px; }
 .rel-caption { margin: 8px 0 0; font-size: 0.75rem; color: var(--muted); text-align: center; }
 
-.chart-wrap { width: 100%; height: 280px; min-width: 0; }
 .rel-chart-wrap { width: 100%; height: 360px; min-width: 0; }
 
 /* Compare models — primary button, matches project pill style (radius 8) */
@@ -69,7 +104,7 @@
   font-size: 13px;
   letter-spacing: .02em;
   padding: 0 18px;
-  height: 38px;
+  height: 40px;
   border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
@@ -77,21 +112,7 @@
   min-width: 140px;
   transition: filter .15s ease, transform .05s ease;
 }
+:root[data-theme="light"] .calib-form .primary-btn { color: var(--bg-2); }
 .calib-form .primary-btn:hover { filter: brightness(1.07); }
 .calib-form .primary-btn:active { transform: translateY(1px); }
 .calib-form .primary-btn:disabled { opacity: .5; cursor: not-allowed; }
-
-/* Preset chips (WEAK / MED /eset-btn {
-  appearance: none;
-  background: transparent;
-  color: var(--text);
-  border: 1px solid var(--line);
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 12px;
-  letter-spacing: .04em;
-  cursor: pointer;
-  transition: border-color .15s ease, color .15s ease;
-}
-.calib-presets .preset-btn:hover { border-color: var(--planet); color: var(--planet); }
-.calib-presets .preset-btn:active { transform: translateY(1px); }

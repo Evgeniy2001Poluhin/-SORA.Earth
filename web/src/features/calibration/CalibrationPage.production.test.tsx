@@ -94,7 +94,7 @@ describe("CalibrationPage on the production path", () => {
     const { queryClient } = renderWithQuery(<CalibrationPage />);
     try {
       onlineManager.setOnline(false);
-      await userEvent.click(screen.getByRole("button", { name: "MED" }));
+      await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
     } finally {
       await act(async () => { onlineManager.setOnline(true); });
     }
@@ -111,7 +111,7 @@ describe("CalibrationPage on the production path", () => {
     if (status === 200) res.headers.set("Content-Range", "bytes 0-399/500");
     const stub = routeFetch([["POST", "/api/v1/calibration/discrepancy", () => res]]);
     renderWithQuery(<CalibrationPage />);
-    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Comparison unavailable");
     expect(screen.queryByText("71.8%")).toBeNull();
     expect(callsOf(stub)).toHaveLength(1);
@@ -121,7 +121,7 @@ describe("CalibrationPage on the production path", () => {
     const late = deferred<Response>();
     const stub = routeFetch([["POST", "/api/v1/calibration/discrepancy", () => late.promise]]);
     const { queryClient } = renderWithQuery(<CalibrationPage />);
-    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
     await waitFor(() => expect(callsOf(stub)).toHaveLength(1));
     fireEvent.change(screen.getByLabelText("Budget USD"), { target: { value: "42000" } });
     await act(async () => late.resolve(jsonResponse(DISCREPANCY)));
@@ -140,10 +140,10 @@ describe("CalibrationPage on the production path", () => {
   ])("rejects inconsistent $reason even with verified origins", async ({ patch }) => {
     stubJson({ ...DISCREPANCY, ...patch, copied_from: {} });
     const { container } = renderWithQuery(<CalibrationPage />);
-    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Comparison unavailable");
     expect(container.querySelector(".rec-banner")).toBeNull();
-    expect(screen.queryByText("Weighted proba")).toBeNull();
+    expect(screen.queryByText("Weighted estimate")).toBeNull();
   });
 
   // Independent expected values using the server's four-decimal summaries.
@@ -164,14 +164,56 @@ describe("CalibrationPage on the production path", () => {
       copied_from: {}, recommendation,
     });
     renderWithQuery(<CalibrationPage />);
-    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
     expect(await screen.findByText(String(label))).toBeInTheDocument();
+    const points = Number(((Number(proba) - .6) * 100).toFixed(4));
+    expect(screen.getByText(new RegExp(points + " percentage points"))).toBeVisible();
+  });
+
+  it.each([0, 1])("warns that a calibrated endpoint of %s is not certainty", async proba => {
+    stubJson({
+      models: {
+        rf_v1: { proba: 0.5, weight: 0.2 }, stacking_v2: { proba: 0.5, weight: 0.4 },
+        calibrated_v2: { proba, weight: 0.4, near_deterministic: true },
+      },
+      consensus: { weighted_proba: 0.3 + proba * 0.4, method: "weighted_avg" },
+      divergence: { max_spread: 0.5, std: 0.2357 },
+      copied_from: {}, recommendation: "high_disagreement",
+    });
+    renderWithQuery(<CalibrationPage />);
+    await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
+    expect(await screen.findByText(/does not make the outcome certain/)).toBeVisible();
+  });
+
+  it("keeps every model, its weight and the comparison scale visible together", async () => {
+    stubJson({ ...DISCREPANCY, copied_from: {} });
+    const { container } = renderWithQuery(<CalibrationPage />);
+    await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
+    expect(await screen.findByText("LOW SPREAD")).toBeVisible();
+    const rows = [...container.querySelectorAll(".model-meta-row")];
+    expect(rows).toHaveLength(3);
+    for (const [index, name, weight] of [[0, "Random forest", "34%"], [1, "Base model", "33%"], [2, "Calibrated model", "33%"]] as const) {
+      expect(rows[index]).toHaveTextContent(name);
+      expect(rows[index]).toHaveTextContent(weight);
+    }
+    expect(screen.getByText(/1.1 percentage points/)).toBeVisible();
+    expect(screen.queryByText(/does not make the outcome certain/)).not.toBeInTheDocument();
+    expect(screen.getByText(/administrative status/i)).toBeVisible();
+  });
+
+  it("suppresses impossible tree variation without discarding valid estimates", async () => {
+    stubJson({ ...DISCREPANCY, copied_from: {}, tree_uncertainty: { ...DISCREPANCY.tree_uncertainty, std: 0.6 } });
+    renderWithQuery(<CalibrationPage />);
+    await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
+    expect(await screen.findByText("LOW SPREAD")).toBeVisible();
+    expect(screen.getByText(/Tree spread unavailable/)).toBeVisible();
+    expect(screen.queryByText("60.00%")).toBeNull();
   });
 
   it("never promises independent validation from a small spread", async () => {
     stubJson({ ...DISCREPANCY, copied_from: {} });
     const { container } = renderWithQuery(<CalibrationPage />);
-    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
     expect(await screen.findByText("LOW SPREAD")).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/consensus = trust|independent models/i);
     expect(screen.getByText(/does not establish forecast accuracy/i)).toBeInTheDocument();
@@ -184,7 +226,7 @@ describe("CalibrationPage on the production path", () => {
   ])("withholds a verdict on copied or unknown results %#", async overrides => {
     stubJson({ ...DISCREPANCY, ...overrides });
     const { container } = renderWithQuery(<CalibrationPage />);
-    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Comparison unavailable");
     expect(container.querySelector(".rec-banner")).toBeNull();
     expect(screen.queryByText("71.8%")).toBeNull();
@@ -193,7 +235,7 @@ describe("CalibrationPage on the production path", () => {
   it("marks legacy origins unverified and keeps other results when the tree spread is absent", async () => {
     stubJson({ ...DISCREPANCY, tree_uncertainty: {} });
     const { container } = renderWithQuery(<CalibrationPage />);
-    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
     expect(await screen.findByText("71.8%")).toHaveTextContent("unvalidated");
     expect(screen.getByText(/model sources unverified/i)).toBeInTheDocument();
     expect(screen.getByText(/tree spread unavailable/i)).toBeInTheDocument();
@@ -205,7 +247,7 @@ describe("CalibrationPage on the production path", () => {
     const user = userEvent.setup();
     renderWithQuery(<CalibrationPage />);
 
-    await user.click(screen.getByRole("button", { name: "MED" }));
+    await user.click(screen.getByRole("button", { name: "$100,000" }));
 
     const figure = await screen.findByText("71.8%");
     expect(figure).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
@@ -217,11 +259,11 @@ describe("CalibrationPage on the production path", () => {
     const user = userEvent.setup();
     renderWithQuery(<CalibrationPage />);
 
-    await user.click(screen.getByRole("button", { name: "MED" }));
+    await user.click(screen.getByRole("button", { name: "$100,000" }));
 
-    expect(await screen.findByText("proba 71.20%")).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
-    expect(screen.getByText("proba 72.30%")).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
-    expect(screen.getByText("proba 72.00%")).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
+    expect(await screen.findByText("71.20%")).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
+    expect(screen.getByText("72.30%")).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
+    expect(screen.getByText("72.00%")).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
     expect(screen.getByText(/Per-model probability/)).toHaveTextContent("unvalidated");
   });
 
@@ -230,7 +272,7 @@ describe("CalibrationPage on the production path", () => {
     const user = userEvent.setup();
     const { container } = renderWithQuery(<CalibrationPage />);
 
-    await user.click(screen.getByRole("button", { name: "MED" }));
+    await user.click(screen.getByRole("button", { name: "$100,000" }));
 
     expect(await screen.findByText("Tree spread (5–95%)")).toBeInTheDocument();
     expect(screen.getByText("not a confidence interval for the outcome")).toBeInTheDocument();
