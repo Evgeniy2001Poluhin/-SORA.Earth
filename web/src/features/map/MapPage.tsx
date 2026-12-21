@@ -192,7 +192,7 @@ export default function MapPage() {
             top: hover.y < 186 ? `min(${hover.y + 12}px, 100% - 194px)` : undefined,
             bottom: hover.y < 186 ? undefined : `calc(100% - ${hover.y - 12}px)`,
           }}>
-            <CountryTooltipBody country={preview} compact />
+            <CountryTooltipBody country={preview} nowMs={nowMs} compact />
           </div>
         )}
         {/* `worldCopyJump` is gone with the repeating world it was there for:
@@ -261,7 +261,7 @@ export default function MapPage() {
             <Link to={"/evaluate?country=" + encodeURIComponent(selected.name)}>Evaluate project →</Link>
             <button type="button" aria-label="Close country details" onClick={() => selectCode("")}>×</button>
           </div>
-          <CountryTooltipBody country={selected} meanings={data.esg_source_meanings} />
+          <CountryTooltipBody country={selected} nowMs={nowMs} meanings={data.esg_source_meanings} />
         </aside>
       )}
       </div>

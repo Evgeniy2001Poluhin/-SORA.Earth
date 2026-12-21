@@ -374,7 +374,13 @@
 .country-details .tip-name{font-size:20px}
 .country-details .tip-score-band,.tip-inputs,.tip-source,.tip-missing{color:var(--muted)}
 .country-details .tip-score-num{font-size:24px}
-.country-details .tip-rows>div{padding-block:5px}
+.country-details .tip-rows>div{padding-block:10px;align-items:baseline;border-top:1px solid var(--line-2)}
+.country-details .tip-rows b{font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.country-details .tip-rows small{display:block;color:var(--muted);font-size:12px;line-height:1.45;margin-top:3px;overflow-wrap:anywhere}
+.country-details .tip-nodata{color:var(--muted);font-weight:400}
+.tip-evidence{margin-top:5px;font-size:13px;border-top:1px solid var(--line-2);overflow-wrap:anywhere}
+.tip-evidence summary{color:var(--planet);font-weight:600;cursor:pointer;padding:12px 0}
+.tip-evidence .tip-inputs{margin:0}
 .tip-inputs,.tip-reasons{list-style:none;padding:0;margin:12px 0}
 .tip-inputs li,.tip-reasons li,.tip-source{border-top:1px solid var(--line-2);padding:10px 0;line-height:1.52}
 .tip-inputs span{display:block;color:var(--text);font-weight:610}

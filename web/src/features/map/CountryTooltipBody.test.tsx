@@ -79,6 +79,50 @@ describe("the country tooltip", () => {
     expect(text).not.toContain("Gini index 27");
   });
 
+  it("ties the year and source to each observation even when the score is incomplete", () => {
+    const { container } = renderBody({
+      ...ICELAND_INCOMPLETE, renewable_share_pct: 60.1, co2_intensity_t_per_capita: 3.6,
+      inputs: { ...SWEDEN_INPUTS, co2_per_capita: {
+        value: 3.6143, year: "2024", source: "CO2 series", age_years: 2,
+        release: null, fetched_at: null, unit: "t",
+      } },
+    });
+    const [renew, co2] = container.querySelectorAll(".tip-rows > div");
+    expect(renew).toHaveTextContent("World Bank");
+    expect(renew).toHaveTextContent("2021");
+    expect(co2).toHaveTextContent("2024");
+    expect(co2).toHaveTextContent("CO2 series");
+    expect(co2).not.toHaveTextContent("World Bank");
+  });
+
+  it("does not attribute a legacy or conflicting value to an unrelated input", () => {
+    const { container } = renderBody({ ...SWEDEN_OK, renewable_share_pct: 21, co2_intensity_t_per_capita: 0 });
+    const [renew, co2] = container.querySelectorAll(".tip-rows > div");
+    expect(renew).toHaveTextContent("Year and source unverified");
+    expect(renew).not.toHaveTextContent("World Bank");
+    expect(co2).toHaveTextContent("0 t");
+    expect(co2).toHaveTextContent("Year and source unverified");
+  });
+
+  it.each([true, false])("hides stale observations for an already incomplete country, compact %s", compact => {
+    const { container } = render(<CountryTooltipBody compact={compact} nowMs={Date.parse("2027-01-01T00:00:00Z")}
+      country={{ ...ICELAND_INCOMPLETE, inputs: SWEDEN_INPUTS, renewable_share_pct: 60.1 }}/>);
+    expect(container).not.toHaveTextContent("60.1%");
+    expect(container).toHaveTextContent("expired");
+  });
+
+  it("keeps detailed provenance behind a disclosure on selection only", () => {
+    const { container, rerender } = render(<CountryTooltipBody country={SWEDEN_OK} />);
+    const summary = container.querySelector<HTMLElement>("details > summary")!;
+    expect(summary).toHaveTextContent("Inputs and sources");
+    expect(container.querySelector(".tip-inputs")).not.toBeVisible();
+    summary.click();
+    expect(container.querySelector(".tip-inputs")).toBeVisible();
+    rerender(<CountryTooltipBody country={SWEDEN_OK} compact />);
+    expect(container.querySelector("details")).toBeNull();
+    expect(container).not.toHaveTextContent("World Bank");
+  });
+
   it("shows a real 0 score as 0, not as incomplete", () => {
     const { container } = renderBody(ZERO_OK, MEANINGS);
     const text = container.textContent ?? "";
@@ -180,5 +224,6 @@ describe("the country tooltip", () => {
     expect(text).not.toContain("source:");
     expect(text).not.toContain("usable until");
     expect(text, "the withheld score is not shown").not.toContain("81.5");
+    expect(text).not.toContain("60.1%");
   });
 });
