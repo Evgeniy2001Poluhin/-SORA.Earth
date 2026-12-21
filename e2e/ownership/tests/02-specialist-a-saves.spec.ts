@@ -1,5 +1,5 @@
 import {
-  test, expect, apiHeaders,
+  test, expect, apiHeaders, API,
   getAdminToken, createSpecialist, uniqueName, SPECIALIST_PASSWORD, signInUI, signOutUI,
   fillEvaluationForm, saveButton, isCalculateRequest, isSaveRequest, getHistory, getHistoryIds, getRecord, sessionToken, pdfText,
 } from './helpers';
@@ -52,6 +52,39 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
       await expect(page.locator('.cmp-estimate')).toHaveCount(2);
       expect(await page.locator('.cmp-page').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     }
+    expect(await getHistoryIds(baseURL!, tokenA)).toEqual([]);
+  });
+
+  await test.step('the unsaved screening stays consistent after Compare and does not create a record', async () => {
+    const original = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('navigation').getByRole('link', { name: 'Compliance', exact: true }).click();
+    const screenExample = async () => {
+      const response = page.waitForResponse(r =>
+        r.request().method() === 'POST' && new URL(r.url()).pathname === API + '/compliance/csrd');
+      await page.getByRole('button', { name: 'Run CSRD/ESRS check' }).click();
+      const reply = await response;
+      expect(reply.status()).toBe(200);
+      const data = await reply.json();
+      const report = page.getByRole('heading', { name: 'Screening result' }).locator('..');
+      await expect(report).toBeVisible();
+      await expect(report).toContainText(data.project_name);
+      await expect(report.locator('.big-score')).toContainText(String(data.overall_readiness));
+      await expect(report).toContainText('Below threshold');
+      expect(data.audit_ready).toBe(false);
+      await expect(report.getByText('Which assessment covers water risks at this site?', { exact: true }).first()).toBeVisible();
+      // The Compare stylesheet used to add padding and a border to this
+      // report only when the user arrived from that screen.
+      const bounds = await report.boundingBox();
+      const contents = await report.locator('.overall').boundingBox();
+      expect(bounds).not.toBeNull();
+      expect(contents).not.toBeNull();
+      return [contents!.x - bounds!.x, bounds!.width - contents!.width];
+    };
+    const afterCompare = await screenExample();
+    await page.reload();
+    expect(await screenExample()).toEqual(afterCompare);
+    await page.setViewportSize(original);
     expect(await getHistoryIds(baseURL!, tokenA)).toEqual([]);
   });
 

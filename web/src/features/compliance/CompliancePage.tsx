@@ -239,7 +239,7 @@ export function CompliancePage() {
 
   return (
     <div className="compliance-page">
-      <header className="cmp-header">
+      <header className="csrd-header">
         <h1>CSRD / ESRS screening</h1>
         <p className="muted">
           SORA estimates five category scores from project inputs. It does not examine documents or certify compliance.
@@ -247,8 +247,8 @@ export function CompliancePage() {
         </p>
       </header>
 
-      <h2 id="cmp-samples">Examples with synthetic data</h2>
-      <div className="cmp-presets" role="group" aria-labelledby="cmp-samples">
+      <h2 id="csrd-samples">Examples with synthetic data</h2>
+      <div className="csrd-presets" role="group" aria-labelledby="csrd-samples">
         {PRESETS.map((p) => (
           <button
             key={p.id}
@@ -262,19 +262,19 @@ export function CompliancePage() {
         ))}
       </div>
 
-      <form className="cmp-form" ref={draft} noValidate onSubmit={event => {
+      <form className="csrd-form" ref={draft} noValidate onSubmit={event => {
         event.preventDefault();
         if (ready && !mut.isPending) mut.mutate(form);
       }}>
         <div className="row">
-          <div className="cmp-field">
+          <div className="csrd-field">
             <label htmlFor="csrd-name">Project name</label>
             <input id="csrd-name" required value={form.project_name}
               aria-invalid={missingName} aria-describedby={missingName ? "csrd-name-error" : undefined}
               onChange={e => update("project_name", e.target.value)} />
             {missingName && <small id="csrd-name-error" role="alert">Enter the project name.</small>}
           </div>
-          <div className="cmp-field">
+          <div className="csrd-field">
             <label htmlFor="csrd-country">Country</label>
             <input id="csrd-country" ref={countryInput} required value={form.country}
               aria-invalid={missingCountry || rejected}
@@ -300,7 +300,7 @@ export function CompliancePage() {
           </label>
         </div>
         <div className="row">
-          <ProjectNumberFields form={form} onChange={update} prefix="csrd" className="cmp-number" />
+          <ProjectNumberFields form={form} onChange={update} prefix="csrd" className="csrd-number" />
         </div>
         <button
           className="primary"
@@ -314,7 +314,7 @@ export function CompliancePage() {
       {changed && <p role="status">Inputs changed. Run the check again to see results for this draft.</p>}
       {!changed && mut.data && (
         <motion.section
-          className="cmp-result"
+          className="csrd-result"
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           key={mut.data.project_name + mut.data.overall_readiness}
@@ -380,7 +380,7 @@ export function CompliancePage() {
                 {mut.data.recommended_actions.map((a, i) => (
                   <li key={i} className={`prio-${a.priority}`}>
                     <span className="prio-tag">{a.priority}</span>
-                    <div className="cmp-action-detail">
+                    <div className="csrd-action-detail">
                       <b>{CATEGORY_LABELS[a.category]}</b>
                       <span>{reviewQuestion(a.action)}</span>
                     </div>

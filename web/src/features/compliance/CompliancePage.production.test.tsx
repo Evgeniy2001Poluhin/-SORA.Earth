@@ -91,7 +91,7 @@ describe("readiness request boundaries", () => {
     const { container } = renderWithQuery(<CompliancePage />);
     await runCheck();
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm");
-    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(container.querySelector(".csrd-result")).toBeNull();
     expect(callsOf(stub)).toHaveLength(1);
   });
 
@@ -122,12 +122,12 @@ describe("readiness request boundaries", () => {
     await userEvent.type(screen.getByLabelText(/Budget/), "0");
     await act(async () => first.resolve(jsonResponse(SCREEN)));
     await waitFor(() => expect(screen.getByRole("button", { name: /Run CSRD/ })).toBeEnabled());
-    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(container.querySelector(".csrd-result")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Inputs changed");
     await runCheck();
     await screen.findByText("Solar Farm France");
     await userEvent.click(screen.getByRole("button", { name: "Reforestation" }));
-    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(container.querySelector(".csrd-result")).toBeNull();
     expect(callsOf(stub)).toHaveLength(2);
   });
 });
@@ -146,7 +146,7 @@ describe("CompliancePage when the API answers with nothing", () => {
 
     expect(container.textContent ?? "").not.toBe("");
     expect(screen.getByRole("button", { name: /Run CSRD\/ESRS check/i })).toBeInTheDocument();
-    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(container.querySelector(".csrd-result")).toBeNull();
   });
 
   it("renders the readiness the server actually returned", async () => {
@@ -163,7 +163,7 @@ describe("CompliancePage when the API answers with nothing", () => {
     const { container } = renderWithQuery(<CompliancePage />);
     await runCheck();
 
-    await waitFor(() => expect(container.querySelector(".cmp-result")).not.toBeNull(), {
+    await waitFor(() => expect(container.querySelector(".csrd-result")).not.toBeNull(), {
       timeout: 3000,
     });
     expect(container.querySelector(".big-score")).toHaveTextContent("73.5/100");
@@ -179,7 +179,7 @@ describe("CompliancePage when the API answers with nothing", () => {
     await runCheck();
     await new Promise((resolve) => setTimeout(resolve, 500));
 
-    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(container.querySelector(".csrd-result")).toBeNull();
     expect(screen.getByRole("button", { name: /Run CSRD\/ESRS check/i })).toBeInTheDocument();
   });
 
@@ -199,7 +199,7 @@ describe("CompliancePage when the API answers with nothing", () => {
     const { container } = renderWithQuery(<CompliancePage />);
     await runCheck();
 
-    await waitFor(() => expect(container.querySelector(".cmp-result")).not.toBeNull(), {
+    await waitFor(() => expect(container.querySelector(".csrd-result")).not.toBeNull(), {
       timeout: 3000,
     });
     expect(container.querySelectorAll(".cat")).toHaveLength(1);
@@ -241,7 +241,7 @@ describe("screening identity and evidence", () => {
     await runCheck();
     await waitFor(() => expect(count).toBe(1));
     await waitFor(() => expect(screen.getByRole("button", { name: /Run CSRD/ })).toBeEnabled());
-    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(container.querySelector(".csrd-result")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm");
     expect(container).not.toHaveTextContent("Another project");
     await runCheck();
@@ -310,7 +310,7 @@ describe("internal screening", () => {
     const { container } = renderWithQuery(<CompliancePage />);
     await runCheck();
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm");
-    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(container.querySelector(".csrd-result")).toBeNull();
     expect(screen.getByRole("button", { name: /Run CSRD/ })).toBeEnabled();
   });
 });
