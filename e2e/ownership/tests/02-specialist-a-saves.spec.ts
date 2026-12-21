@@ -56,7 +56,8 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   });
 
   await page.goto('/evaluate');
-  const projectName = `SpecialistA-Project-${Date.now()}`;
+  // Consecutive ones exposed extra spaces in the extracted PDF title.
+  const projectName = `SpecialistA-Project-111${Date.now()}`;
   await fillEvaluationForm(page, projectName);
 
   const saveRequests: string[] = [];

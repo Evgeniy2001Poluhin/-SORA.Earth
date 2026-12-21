@@ -356,7 +356,8 @@ export function EvaluatePage() {
       .score{font:600 64px/1 ui-monospace,monospace;color:#0a8a5e;margin:24px 0 4px}
       table{width:100%;border-collapse:collapse;margin:18px 0}td{padding:10px 0;border-bottom:1px solid #eee}
       .k{color:#666;width:40%}.badge{display:inline-block;padding:4px 10px;border-radius:999px;background:#e8f7ef;color:#0a8a5e;font-size:11px;letter-spacing:.18em;text-transform:uppercase}
-      @media print{body{padding:0;font-size:11pt}td{padding:6px 0}}
+      /* Keep adjacent digits together in the PDF text layer (e.g. project ID 111). */
+      @media print{body{padding:0;font-size:11pt}h1{font-kerning:none}td{padding:6px 0}}
       </style></head><body>
       <div class="muted">SORA.Earth · ESG evaluation summary</div>
       <h1>${escapeHtml(inputs.project_name)}</h1>
