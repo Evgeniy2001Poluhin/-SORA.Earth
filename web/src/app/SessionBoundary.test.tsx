@@ -8,7 +8,7 @@
  * on B's final screen.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -195,6 +195,96 @@ describe("A then B: nothing of A's is ever on B's screen", () => {
     });
     expect(screen.queryByText(/evaluation #77/)).not.toBeInTheDocument();
     expect(await screen.findByText("No evaluation yet")).toBeInTheDocument();
+  });
+});
+
+describe("history after a save", () => {
+  const SAVE = "/api/v1/evaluate?save=true";
+  const confirmed = () => jsonResponse({ total_score: 71, risk_level: "Low", saved: true, evaluation_id: 1 }, 201);
+  const empty = () => jsonResponse({ items: [], total: 0, limit: 20, offset: 0 });
+  const navigate = (name: string) =>
+    userEvent.click(within(screen.getByRole("navigation", { name: "Sections" })).getByRole("link", { name }));
+
+  async function startSave() {
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await userEvent.click(await screen.findByRole("button", { name: "Calculate and save" }));
+  }
+
+  it.each(["loaded", "pending"])("refreshes a %s pre-save list after leaving Evaluate", async (state) => {
+    const save = deferred<Response>();
+    const earlier = deferred<Response>();
+    const latest = deferred<Response>();
+    let committed = false;
+    const reads: (string | undefined)[] = [];
+    const stub = routeFetch([
+      ["POST", SAVE, () => save.promise],
+      ["GET", HISTORY, ({ init }) => {
+        reads.push(bearerOf(init));
+        if (committed) return latest.promise;
+        return state === "pending" ? earlier.promise : empty();
+      }],
+    ], () => jsonResponse({}));
+    seedSession(SPECIALIST_A, "tok-a");
+    renderApp("/evaluate", <App />);
+    await startSave();
+    await waitFor(() => expect(callsOf(stub).some(c => c.url === SAVE)).toBe(true));
+    await navigate("History");
+    await waitFor(() => expect(reads).toHaveLength(1));
+    if (state === "loaded") await screen.findByText(/No evaluations match/);
+
+    await act(async () => {
+      committed = true;
+      save.resolve(confirmed());
+      await save.promise;
+    });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByText(/No evaluations match/)).not.toBeInTheDocument());
+    latest.resolve(jsonResponse(page("New-Region", "Solar Farm")));
+    expect(await screen.findByText("New-Region")).toBeVisible();
+    if (state === "pending") {
+      await act(async () => { earlier.resolve(empty()); await earlier.promise; });
+      expect(screen.getByText("New-Region")).toBeVisible();
+    }
+    expect(reads).toEqual(["Bearer tok-a", "Bearer tok-a"]);
+    expect(callsOf(stub).filter(c => c.method === "POST").map(c => c.url)).toEqual([SAVE]);
+    expect(screen.queryByText(/Saved as evaluation/)).not.toBeInTheDocument();
+  });
+
+  it("checks a warm history again after losing the save acknowledgement without replaying the POST", async () => {
+    let committed = false;
+    const stub = routeFetch([
+      ["GET", HISTORY, () => committed ? jsonResponse(page("Recovered-Region", "Solar Farm")) : empty()],
+      ["POST", SAVE, () => { committed = true; return jsonResponse({}, 502); }],
+    ], () => jsonResponse({}));
+    seedSession(SPECIALIST_A, "tok-a");
+    renderApp("/history", <App />);
+    await screen.findByText(/No evaluations match/);
+    await navigate("Evaluate");
+    await startSave();
+    await screen.findByText(/Save not confirmed. Check your history/);
+    await navigate("History");
+    expect(await screen.findByText("Recovered-Region")).toBeVisible();
+    expect(callsOf(stub).filter(c => c.method === "POST").map(c => c.url)).toEqual([SAVE]);
+  });
+
+  it("never invalidates B's list when A's save finishes late", async () => {
+    const save = deferred<Response>();
+    const stub = routeFetch([
+      ["POST", SAVE, () => save.promise],
+      ["POST", LOGIN, () => jsonResponse(tokenFor("tok-b"))],
+      ["GET", ME, () => jsonResponse(SPECIALIST_B)],
+      ["GET", HISTORY, () => jsonResponse(page("Beta-Region", "Beta project"))],
+    ], () => jsonResponse({}));
+    seedSession(SPECIALIST_A, "tok-a");
+    renderApp("/evaluate", <App />);
+    await startSave();
+    await waitFor(() => expect(callsOf(stub).some(c => c.url === SAVE)).toBe(true));
+    await signIn("spec-b");
+    await screen.findByText("Beta-Region");
+    await act(async () => { save.resolve(confirmed()); await save.promise; });
+    expect(callsOf(stub).filter(c => HISTORY.test(c.url)).map(c => c.headers.Authorization)).toEqual(["Bearer tok-b"]);
+    expect(screen.getByText("Beta-Region")).toBeVisible();
+    expect(screen.queryByText(/Saved as evaluation/)).not.toBeInTheDocument();
   });
 });
 

@@ -198,6 +198,19 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
     ...immediateSaveOptions,
     mutationFn: ({ payload, source }: { payload: EvaluateRequest; source?: number }) =>
       evaluateApi.save(payload, { variantOf: source }),
+    // A save can finish after the user has opened History. A lost response
+    // can also mean the row was committed. Re-read only this session's lists,
+    // never replay the write or replace an open snapshot/comparison.
+    onSettled: (_, error) => {
+      const current = useAuth.getState();
+      if (!user || current.phase !== "ready" || current.epoch !== epoch ||
+          current.user?.user_id !== user.user_id) return;
+      if (error instanceof OfflineSaveError ||
+          (error instanceof ApiError && [401, 403, 422].includes(error.status))) return;
+      // Invalidation alone can reuse an unfinished first read and keep
+      // showing a pre-save empty page. Reset cancels it and reloads active lists.
+      void qc.resetQueries({ queryKey: ["history", user.user_id, epoch] });
+    },
   });
   const { data: ranking, status: rankingStatus, mutate: requestRanking, reset: resetRanking } =
     useMutation({ ...immediateCalculationOptions, mutationFn: evaluateApi.ranking });
@@ -285,7 +298,6 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
       setPrintBlocked(false);
       setRun({ revision: ++runRevision.current, inputs: payload, result: answer, save });
       if (save.kind === "saved") {
-        void qc.invalidateQueries({ queryKey: ["history"] });
         toast.success("Saved as evaluation #" + save.id);
         if (!hasScore) setSubmitProblem(MISSING_TOTAL_SCORE + " Open the saved evaluation from History.");
       } else {
