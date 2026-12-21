@@ -202,6 +202,60 @@ describe("only a confirmed calculation can replace the displayed assessment", ()
     expect(saves(stub)).toHaveLength(1);
   });
 
+  it.each(["headers", "body"])("bounds stalled calculation %s without replacing the current result", async stage => {
+    vi.useFakeTimers();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    const inits: RequestInit[] = [];
+    const stub = routeFetch([
+      countryRoute,
+      ["POST", CALC_URL, ({ init }) => {
+        if (inits.push(init) !== 2) return jsonResponse(SCORED);
+        if (stage === "headers") return headers.promise;
+        const response = jsonResponse({});
+        vi.spyOn(response, "json").mockReturnValue(json.promise);
+        return response;
+      }],
+    ], () => jsonResponse({}));
+    const view = renderAs(SPECIALIST_A);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const calculate = screen.getByRole("button", { name: "Calculate" });
+    try {
+      fireEvent.click(calculate);
+      await advance(100);
+      expect(screen.getByRole("heading", { name: "Solar Farm" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Wind Farm" }));
+      fireEvent.click(calculate);
+      await advance(9_999);
+      expect(calculate).toBeDisabled();
+      expect(inits[1].signal?.aborted).toBe(false);
+      await advance(51);
+      expect(calculate).toBeEnabled();
+      expect(inits[1].signal?.aborted).toBe(true);
+      expect(screen.getByText(/Calculation timed out.*Showing the previous assessment/)).toHaveAttribute("role", "alert");
+      expect(screen.getByRole("heading", { name: "Solar Farm" })).toBeVisible();
+      expect(screen.getByLabelText("Project name")).toHaveValue("Offshore Wind");
+      await advance(20_000);
+      expect(inits).toHaveLength(2);
+      fireEvent.click(calculate);
+      await advance(100);
+      const late = { ...SCORED, total_score: 97, risk_level: "Low" };
+      headers.resolve(jsonResponse(late));
+      json.resolve(late);
+      await advance(50);
+      expect(screen.getByRole("heading", { name: "Offshore Wind" })).toBeVisible();
+      expect(screen.queryByText(/Calculation timed out|Low risk/)).toBeNull();
+      expect(callsOf(stub).filter(c => c.url === "/api/v1/predict/explain")).toHaveLength(2);
+      expect(inits).toHaveLength(3);
+      expect(saves(stub)).toHaveLength(0);
+    } finally {
+      view.unmount();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      vi.useRealTimers();
+    }
+  });
+
   it("explains an initial failure without publishing a result or a server diagnostic", async () => {
     const stub = routeFetch([
       ["POST", CALC_URL, () => jsonResponse({ detail: "private example" }, 503)],

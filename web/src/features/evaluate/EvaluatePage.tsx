@@ -332,6 +332,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
         setSubmitProblem(saveFailure(e));
       } else {
         const message = e instanceof UnexpectedSaveError || e instanceof OfflineCalculationError ? e.message
+          : e instanceof ReadTimeoutError ? "Calculation timed out. Select Calculate to try again."
           : e instanceof ApiError && e.status === 422 ? "Check the project inputs and calculate again."
           : "Calculation not confirmed. Please try again.";
         setSubmitProblem(result ? message + " Showing the previous assessment." : message);

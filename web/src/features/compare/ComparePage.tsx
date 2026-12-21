@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { ReadTimeoutError } from "@/api/client";
 import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, EvaluateProjectRequest } from "@/api/types";
 import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
@@ -72,7 +73,7 @@ function ResultCard(props: { side: Side; result: EvaluateResponse | undefined; l
   // `{}` is truthy, so this guard used to pass an empty 200 straight to
   // `r.total_score.toFixed(1)` and take the page down (#236). Guarded on
   // the score itself: a comparison with no score is not a result.
-  if (!r || r.total_score == null) return <div className="cmp-result empty">Press Run to evaluate.</div>;
+  if (!r || r.total_score == null) return null;
   const { formula, identity } = probabilitySource(r.calculation_provenance, r.model_identity);
   const label = formula ? FORMULA_PROBABILITY_LABEL : identity ? SUCCESS_PROBABILITY_LABEL : UNRECORDED_PROBABILITY_LABEL;
   const note = formula ? FORMULA_PROBABILITY_NOTE : identity ? SUCCESS_PROBABILITY_NOTE : UNRECORDED_PROBABILITY_NOTE;
@@ -122,6 +123,7 @@ function usableResult(value: unknown): value is EvaluateResponse {
 }
 function sideAnswer(answer: PromiseSettledResult<EvaluateResponse>): SideAnswer {
   if (answer.status === "rejected") {
+    if (answer.reason instanceof ReadTimeoutError) return { error: "Calculation timed out. Run both again." };
     return { error: answer.reason instanceof UnexpectedSaveError ? answer.reason.message : "Calculation failed. Run both again." };
   }
   return usableResult(answer.value) ? { result: answer.value } : { error: "The calculation response is incomplete or invalid. Run both again." };
@@ -204,8 +206,8 @@ export function ComparePage() {
       {!comparison.isPending && batch && !(side === "A" ? currentA : currentB) && (
         <p className="cmp-notice" role="status">Inputs changed. Run both again to update this result.</p>
       )}
-      {!comparison.isPending && batch?.[side].error && (
-        <p className="cmp-notice" role="alert">{batch[side].error}</p>
+      {!comparison.isPending && (side === "A" ? currentA : currentB) && batch?.[side].error && (
+        <p className="cmp-notice" role="alert" aria-label={`Project ${side}`}>{batch[side].error}</p>
       )}
       <ResultCard side={side} result={side === "A" ? ra : rb} loading={comparison.isPending} isWinner={winnerSide === side} delta={diff?.total ?? 0} />
     </section>

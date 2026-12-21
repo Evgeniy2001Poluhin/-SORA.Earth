@@ -42,10 +42,15 @@ describe("ComparePage when the API answers with nothing", () => {
 
     const { container } = renderWithQuery(<ComparePage />);
     await runBoth();
-    await new Promise((resolve) => setTimeout(resolve, 600));
-
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
     expect(container.textContent ?? "").not.toBe("");
-    expect(screen.getAllByText(/Press Run to evaluate/i).length).toBe(2);
+    for (const side of ["A", "B"]) {
+      expect(screen.getByRole("alert", { name: "Project " + side }))
+        .toHaveTextContent("The calculation response is incomplete or invalid. Run both again.");
+    }
+    expect(screen.getByRole("button", { name: "Run both" })).toBeEnabled();
+    expect(screen.queryByText(/Press Run to evaluate/i)).toBeNull();
+    expect(container.querySelector(".cmp-diff")).toBeNull();
   });
 
   it("renders both scores when the server actually sends them", async () => {
@@ -64,10 +69,9 @@ describe("ComparePage when the API answers with nothing", () => {
     const { container } = renderWithQuery(<ComparePage />);
     await runBoth();
 
-    await waitFor(() => expect(screen.queryAllByText(/Press Run to evaluate/i).length).toBe(0), {
-      timeout: 3000,
-    });
-    expect(container.textContent ?? "").toContain("63.5");
+    await waitFor(() => expect(container.querySelectorAll(".cmp-score")).toHaveLength(2));
+    for (const score of container.querySelectorAll(".cmp-score")) expect(score).toHaveTextContent("63.5");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

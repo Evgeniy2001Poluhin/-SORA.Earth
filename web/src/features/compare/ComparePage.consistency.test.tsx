@@ -21,6 +21,48 @@ async function finish(requests: ReturnType<typeof pending>, start=0, bStatus=200
 async function difference() { await screen.findByText("Higher ESG index: Offshore Wind · Δ (B − A) +10.0"); }
 beforeEach(()=>vi.restoreAllMocks());
 describe("comparison run consistency",()=>{
+ it.each([0, 1])("recovers from one stalled side %i without mixing comparison runs", async stalled => {
+  vi.useFakeTimers();
+  const requests = pending();
+  const view = renderWithQuery(<ComparePage/>);
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const button = screen.getByRole("button", { name: "Run both" });
+  try {
+   await advance(50);
+   expect(requests).toHaveLength(2);
+   requests[1 - stalled].resolve(json(answer(81)));
+   await advance(9_949);
+   expect(button).toBeDisabled();
+   await advance(51);
+   expect(button).toBeEnabled();
+   expect(screen.getByRole("alert", { name: stalled ? "Project B" : "Project A" }))
+     .toHaveTextContent("Calculation timed out. Run both again.");
+   expect(view.container.querySelector(".cmp-diff")).toBeNull();
+   expect(view.container.querySelectorAll(".cmp-score")).toHaveLength(1);
+   fireEvent.change(screen.getAllByLabelText("Category")[stalled], { target: { value: "Edited" } });
+   expect(screen.queryByRole("alert")).toBeNull();
+   expect(screen.getByText(/Inputs changed/)).toHaveAttribute("role", "status");
+   await advance(20_000);
+   expect(requests).toHaveLength(2);
+   fireEvent.click(button);
+   await advance(20);
+   expect(requests).toHaveLength(4);
+   expect(requests[2 + stalled].body.category).toBe("Edited");
+   requests[2].resolve(json(answer(60)));
+   requests[3].resolve(json(answer(70)));
+   await advance(50);
+   requests[stalled].resolve(json(answer(98)));
+   await advance(50);
+   expect(screen.getByText("Higher ESG index: Offshore Wind · Δ (B − A) +10.0")).toBeVisible();
+   expect(screen.queryByRole("alert")).toBeNull();
+   expect(requests).toHaveLength(4);
+  } finally {
+   view.unmount();
+   requests.forEach(r => r.resolve(json({})));
+   vi.useRealTimers();
+  }
+ });
+
  it("sends the displayed categories instead of silently defaulting both projects to solar",async()=>{
   const requests=pending();
   renderWithQuery(<ComparePage/>);

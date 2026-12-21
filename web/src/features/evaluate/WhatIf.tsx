@@ -4,7 +4,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceDot, Re
 import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateProjectRequest, WhatIfRequest } from "@/api/types";
 import { immediateCalculationOptions } from "@/app/queryClient";
-import { ApiError, ReadTimeoutError, withReadDeadline } from "@/api/client";
+import { ApiError, ReadTimeoutError } from "@/api/client";
 import { formatProjectInput, formatRecordedNumber, isEsgScore } from "@/lib/format";
 import { projectNumberError, type ProjectNumber } from "@/lib/projectNumbers";
 import { isSessionEnded, session } from "@/lib/session";
@@ -215,8 +215,7 @@ export function WhatIf({ form, lastRun }: Props) {
       try {
         // Bound each point, including its response body. Never queue the rest
         // of a stalled sweep or let an old answer complete a newer series.
-        const response = await withReadDeadline(ctrl.signal, "Sweep point timed out", signal =>
-          evaluateApi.evaluate({ ...sweepBase, ...override }, { signal }));
+        const response = await evaluateApi.evaluate({ ...sweepBase, ...override }, { signal: ctrl.signal });
         score = response?.total_score;
       } catch (e) {
         if (!live() || isSessionEnded(e)) return stop();

@@ -197,7 +197,9 @@ export const evaluateApi = {
   /** Computes and writes nothing. */
   evaluate: async (b: EvaluateRequest, opts: { signal?: AbortSignal } = {}) => {
     if (isMock) return delay(mockEvaluate(b));
-    const data = await completedCalculation<EvaluateResponse>("/evaluate", b, "Calculation not confirmed", opts.signal);
+    // One deadline for the draft, each comparison side and each sweep point.
+    const data = await withReadDeadline(opts.signal, "Calculation timed out.", signal =>
+      completedCalculation<EvaluateResponse>("/evaluate", b, "Calculation not confirmed", signal));
     // Older answers omit both fields. Explicit save information must agree
     // with an unsaved calculation before a comparison or sweep can use it.
     if ((data?.saved !== undefined && data.saved !== false) || data?.evaluation_id != null) {
