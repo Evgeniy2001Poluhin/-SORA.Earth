@@ -967,12 +967,14 @@ const forestLabels: Record<string, string> = {
   quarter: "Calculation quarter (UTC)",
 };
 
+// The API reports probabilities to two decimal places and fractions to
+// six. Converting fractions to percentage points leaves four decimals.
+const shapNumber = new Intl.NumberFormat("en-US", {
+  useGrouping: false, minimumFractionDigits: 1, maximumFractionDigits: 4,
+});
 function signedEffect(fraction: number) {
-  // The API rounds effects to six decimals in probability units. Preserve
-  // even a one-millionth shift when one decimal place would suggest zero.
   const points = pct(fraction);
-  const digits = points !== 0 && Math.abs(points) < 0.05 ? 4 : 1;
-  return (points > 0 ? "+" : "") + points.toFixed(digits) + " pp";
+  return (points > 0 ? "+" : "") + shapNumber.format(points || 0) + " pp";
 }
 
 export function ShapWaterfall({data}:{data:ExplainResponse}) {
@@ -980,11 +982,11 @@ export function ShapWaterfall({data}:{data:ExplainResponse}) {
   const max = Math.max(...feats.map(f=>Math.abs(f.shap_value))) || 1;
   return (
     <div className="shap">
-      <p className="muted">Values beside feature names are scaled model inputs. Each bar shows the change from the model baseline in percentage points (pp). Displayed values are rounded.</p>
-      <div className="shap-head mono">
-        <span>f(x) = {data.probability.toFixed(1)}%</span>
-        <span>E[f(X)] = {pct(data.base_value).toFixed(1)}%</span>
+      <div className="shap-head">
+        <div>Model baseline<strong>E[f(X)] = {shapNumber.format(pct(data.base_value))}%</strong></div>
+        <div>Model estimate<strong>f(x) = {shapNumber.format(data.probability)}%</strong></div>
       </div>
+      <p className="muted">The numbers beside feature names are scaled model inputs. Signed values show each contribution in percentage points (pp). The longest bar marks the largest absolute contribution. Rounding can affect the sum.</p>
       <div className="shap-rows">
         {feats.map(f => {
           const width = Math.abs(f.shap_value) / max * 100;
@@ -993,12 +995,12 @@ export function ShapWaterfall({data}:{data:ExplainResponse}) {
             <div className="shap-row" key={f.feature} data-feature={f.feature}>
               <div className="shap-label">
                 <b title={f.feature}>{forestLabels[f.feature] ?? f.feature}</b>
-                <span className="mono">{f.value.toFixed(3)}</span>
+                <span className="mono">{f.value.toFixed(4)}</span>
               </div>
-              <div className="shap-track">
+              <div className="shap-track" aria-hidden="true">
                 <motion.span className={"shap-fill " + tone} initial={{width:0}} animate={{width:`${width}%`}} transition={{duration:.7,ease:[.16,1,.3,1]}}/>
-                <span className={"shap-val " + tone}>{signedEffect(f.shap_value)}</span>
               </div>
+              <span className={"shap-val " + tone}>{signedEffect(f.shap_value)}</span>
             </div>
           );
         })}

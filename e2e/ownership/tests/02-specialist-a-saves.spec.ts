@@ -110,25 +110,34 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
 
     const panel = page.getByRole('region', { name: 'SHAP · Feature contributions' });
     await expect(panel).toContainText(model.identity);
-    await expect(panel.locator('.shap-head')).toContainText(`f(x) = ${body.success_probability.toFixed(1)}%`);
+    const headline = await panel.locator('.shap-head').innerText();
+    expect(Number(headline.match(/f\(x\) = ([\d.]+)%/)?.[1])).toBe(body.success_probability);
+    expect(Number(headline.match(/E\[f\(X\)\] = ([\d.]+)%/)?.[1])).toBeCloseTo(explanation.base_value * 100, 8);
+    await expect(panel).toContainText("largest absolute contribution");
     await expect(panel.locator('.shap-row')).toHaveCount(names.length);
     for (const row of rows) {
       expect(Number.isFinite(row.value) && Number.isFinite(row.shap_value)).toBe(true);
       const chartRow = panel.locator(`[data-feature="${row.feature}"]`);
       await expect(chartRow.locator('.shap-label b')).toBeVisible();
-      await expect(chartRow.locator('.shap-label .mono')).toHaveText(row.value.toFixed(3));
+      const input = chartRow.locator('.shap-label .mono');
+      await expect(input).toHaveText(row.value.toFixed(4));
+      expect(Number(await input.innerText())).toBe(row.value === 0 ? 0 : row.value);
       const effect = await chartRow.locator('.shap-val').innerText();
       expect(effect).toMatch(/^[+-]?\d+\.\d+ pp$/);
       const points = Number(effect.slice(0, -3));
       expect(Math.sign(points)).toBe(Math.sign(row.shap_value) || 0);
-      expect(Math.abs(points - row.shap_value * 100)).toBeLessThanOrEqual(0.05 + 1e-12);
+      expect(Math.abs(points - row.shap_value * 100)).toBeLessThanOrEqual(1e-12);
     }
     const original = page.viewportSize()!;
     for (const viewport of [{ width: 390, height: 844 }, original]) {
       await page.setViewportSize(viewport);
       expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       expect(await panel.locator('.shap-val').evaluateAll(nodes =>
-        nodes.every(el => el.getBoundingClientRect().width <= el.parentElement!.clientWidth))).toBe(true);
+        nodes.every(el => {
+          const label = el.getBoundingClientRect();
+          const bar = el.closest('.shap-row')!.querySelector('.shap-track')!.getBoundingClientRect();
+          return label.width <= el.parentElement!.clientWidth && bar.right <= label.left;
+        }))).toBe(true);
     }
   });
 
