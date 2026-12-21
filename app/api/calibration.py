@@ -1,5 +1,6 @@
 """Calibration & uncertainty endpoints for thesis."""
 import io
+from decimal import Decimal
 from pickle import UnpicklingError
 from typing import Annotated
 
@@ -8,13 +9,13 @@ import os, pickle, json
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from dataclasses import dataclass
 from pydantic import BeforeValidator
 
 from app.api.evaluate import NO_STORE
 from app.paths import data_dir, models_dir
 from app.schemas import PROJECT_CO2_MAX, UncertaintyOk
-from app.validators import binary_probability, normalize_flat_project
+from app.validators import binary_probabilities, binary_probability, normalize_flat_project
 
 router = APIRouter(tags=["calibration"])
 
@@ -46,115 +47,178 @@ def _diagnostic_headers(response, project):
 FlatProject = Annotated[dict, BeforeValidator(_flat_project)]
 
 
+@dataclass(frozen=True)
+class TrainingSample:
+    labels: np.ndarray
+    rf_inputs: pd.DataFrame
+    v2_inputs: pd.DataFrame | None
+    synthetic: int
+    unclassified: int
+
+    def headers(self, missing):
+        headers = {
+            **NO_STORE,
+            "X-Evaluation-Scope": "training-sample",
+            "X-Samples": str(len(self.labels)),
+            "X-Synthetic-Samples": str(self.synthetic),
+            "X-Unclassified-Samples": str(self.unclassified),
+        }
+        if missing:
+            headers["X-Unavailable-Models"] = ", ".join(missing)
+        return headers
+
+    def caption(self):
+        return (f"Training sample  /  {len(self.labels)} rows  /  {self.synthetic} marked synthetic"
+                f"  /  {self.unclassified} unclassified sources")
+
+
+def training_sample(runtime, root, limit, scaler, *, use_v2):
+    """Build both model inputs from exactly the same labelled training rows."""
+    from app.scales import social_impact_from_training
+    from app.validators import ProjectInput
+
+    try:
+        # Keep labels as text so a fractional input cannot be truncated to a class.
+        df = pd.read_csv(os.path.join(root, "projects.csv"), dtype={"success": str, "is_successful": str})
+    except FileNotFoundError:
+        raise HTTPException(404, "Training data not found", headers=NO_STORE) from None
+    except (OSError, ValueError):
+        raise HTTPException(503, "Training data unavailable", headers=NO_STORE) from None
+
+    if len(df) > limit:
+        df = df.sample(limit, random_state=42)
+
+    try:
+        # make_features_v2 otherwise silently returns RF features.
+        if use_v2 and getattr(runtime, "scaler_v2", None) is None:
+            raise ValueError
+
+        columns = [key for key in ("success", "is_successful") if key in df]
+        if len(df) < 20 or not columns:
+            raise ValueError
+        labels = []
+        for values in df[columns].itertuples(index=False, name=None):
+            outcomes = {Decimal(str(value)) for value in values}
+            if len(outcomes) != 1 or not outcomes <= {0, 1}:
+                raise ValueError
+            labels.append(int(outcomes.pop()))
+        if set(labels) != {0, 1}:
+            raise ValueError
+        if not all(df[key].dtype.kind in "iuf" and np.isfinite(df[key]).all() for key in _MEASUREMENTS):
+            raise ValueError
+
+        sources = df.get("source", pd.Series("", index=df.index)).fillna("").astype(str).str.strip().str.lower()
+        synthetic = int((sources == "synthetic").sum())
+        unclassified = int((~sources.isin(["synthetic", "worldbank"])).sum())
+
+        def frame(features):
+            return features if isinstance(features, pd.DataFrame) else pd.DataFrame(np.atleast_2d(features))
+
+        first, second = [], []
+        for _, row in df.iterrows():
+            project = ProjectInput(
+                budget=row["budget"], co2_reduction=row["co2_reduction"],
+                social_impact=social_impact_from_training(row["social_impact"]),
+                duration_months=row["duration_months"],
+            )
+            first.append(frame(_diagnostic_features(runtime.make_features, project, feature_scaler=scaler)))
+            if use_v2:
+                category, region = row["category"], row["region"]
+                if not all(isinstance(v, str) and v.strip() for v in (category, region)):
+                    raise ValueError
+                second.append(frame(_diagnostic_features(runtime.make_features_v2, project, category, region)))
+
+        def batch(rows):
+            if any(not entry.columns.equals(rows[0].columns) for entry in rows):
+                raise ValueError
+            return pd.concat(rows, ignore_index=True)
+
+        return TrainingSample(np.array(labels), batch(first), batch(second) if use_v2 else None,
+                              synthetic, unclassified)
+    except (AttributeError, LookupError, TypeError, ValueError, ArithmeticError, RuntimeError):
+        raise HTTPException(503, "Training sample unavailable", headers=NO_STORE) from None
+
+
+def chart_predictions(sample, models):
+    """Missing models have no series. Equal scores from distinct models are valid."""
+    predictions = {}
+    seen = set()
+    for name, (model, features) in models.items():
+        if model is None:
+            continue
+        if id(model) in seen or features is None:
+            raise HTTPException(503, "Model comparison unavailable", headers=NO_STORE)
+        seen.add(id(model))
+        try:
+            predictions[name] = np.asarray(binary_probabilities(model, features, expected_rows=len(sample.labels)))
+        except ValueError:
+            raise HTTPException(503, "Model comparison unavailable", headers=NO_STORE) from None
+    return predictions
+
+
 @router.get("/model/reliability-diagram")
 def reliability_diagram():
+    """Visualize the training sample only. No holdout or independent outcomes."""
     import app.main as m
-    # A bare Figure, never registered with pyplot (see app/pyplot_lock.py).
     from matplotlib.figure import Figure
     from sklearn.calibration import calibration_curve
-
-    csv_path = os.path.join(data_dir(), "projects.csv")
-    if not os.path.exists(csv_path):
-        raise HTTPException(404, "Training data not found")
-
-    df = pd.read_csv(csv_path)
-    # Sample at most MAX_RELIABILITY_ROWS for performance
-    if len(df) > MAX_RELIABILITY_ROWS:
-        df = df.sample(MAX_RELIABILITY_ROWS, random_state=42)
-
-    from app.validators import ProjectInput as PI
-
-    # Build features per row (keep try/except semantics), collect for batching
-    feats_v1_list, feats_v2_list, labels = [], [], []
-    # Pre-load calibrated model once
-    cal_path = os.path.join(models_dir(), "ensemble_model_v2_cal.pkl")
-    cal_model = None
-    if os.path.exists(cal_path) and m.ensemble_model_v2:
-        with open(cal_path, "rb") as f:
-            cal_model = pickle.load(f)
-    from app.scales import social_impact_from_training
-    for _, row in df.iterrows():
-        try:
-            # Training rows are on model scale (0-100); convert to API scale (0-10) for validator
-            p = PI(budget=row.get("budget", 10000), co2_reduction=row.get("co2_reduction", 50),
-                   social_impact=social_impact_from_training(row.get("social_impact", 50)), duration_months=row.get("duration_months", 12))
-            feats = m.make_features(p)
-
-            cat = row.get("category", "Solar Energy") if "category" in row else "Solar Energy"
-            reg = row.get("region", "Europe") if "region" in row else "Europe"
-            feats2 = m.make_features_v2(p, cat, reg) if m.ensemble_model_v2 else None
-
-            feats_v1_list.append(feats)
-            feats_v2_list.append(feats2)
-            labels.append(int(row.get("success", row.get("is_successful", 0))))
-        except Exception:
-            continue
-
-    if len(labels) < 20:
-        raise HTTPException(500, "Not enough valid samples")
-
-    # Batch predictions: concat frames, call each model once
-    X_v1 = pd.concat(feats_v1_list, ignore_index=True)
-    probas_v1 = m.rf_model.predict_proba(X_v1)[:, 1].tolist()
-
-    if m.ensemble_model_v2:
-        X_v2 = pd.concat(feats_v2_list, ignore_index=True)
-        probas_v2 = m.ensemble_model_v2.predict_proba(X_v2)[:, 1].tolist()
-    else:
-        probas_v2 = probas_v1
-
-    if cal_model is not None and m.ensemble_model_v2:
-        probas_cal = cal_model.predict_proba(X_v2)[:, 1].tolist()
-    else:
-        probas_cal = probas_v2
-
-    y = np.array(labels)
-    fig = Figure(figsize=(14, 6))
-    axes = fig.subplots(1, 2)
-
-    ax = axes[0]
-    for name, probs, color, ls in [
-        ("RF v1", probas_v1, "#e74c3c", "--"),
-        ("Stacking v2", probas_v2, "#3498db", "-"),
-        ("Calibrated v2", probas_cal, "#2ecc71", "-"),
-    ]:
-        prob_true, prob_pred = calibration_curve(y, probs, n_bins=8, strategy="uniform")
-        ax.plot(prob_pred, prob_true, marker="o", label=name, color=color, linestyle=ls, linewidth=2)
-
-    ax.plot([0, 1], [0, 1], "k--", alpha=0.5, label="Perfect calibration")
-    ax.set_xlabel("Mean predicted probability", fontsize=12)
-    ax.set_ylabel("Fraction of positives", fontsize=12)
-    ax.set_title("Reliability Diagram", fontsize=14, fontweight="bold")
-    ax.legend(loc="lower right")
-    ax.grid(True, alpha=0.3)
-
-    ax2 = axes[1]
-    ax2.hist(probas_v1, bins=20, alpha=0.4, label="RF v1", color="#e74c3c")
-    ax2.hist(probas_v2, bins=20, alpha=0.4, label="Stacking v2", color="#3498db")
-    ax2.hist(probas_cal, bins=20, alpha=0.4, label="Calibrated v2", color="#2ecc71")
-    ax2.set_xlabel("Predicted probability", fontsize=12)
-    ax2.set_ylabel("Count", fontsize=12)
-    ax2.set_title("Prediction Distribution", fontsize=14, fontweight="bold")
-    ax2.legend()
-    ax2.grid(True, alpha=0.3)
-
-    fig.tight_layout()
-    # Rendered into memory: a GET does not rewrite a tracked file in data/.
-    png = io.BytesIO()
-    fig.savefig(png, format="png", dpi=150, bbox_inches="tight")
-
     from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
+
+    forest, scaler = _serving_forest(m.champion)
+    base, calibrated = _comparison_pair(m.ensemble_model_v2)
+    sample = training_sample(m, data_dir(), MAX_RELIABILITY_ROWS, scaler, use_v2=base is not None)
+    y = sample.labels
+    series = {
+        "rf_v1": (forest, sample.rf_inputs),
+        "stacking_v2": (base, sample.v2_inputs),
+        "calibrated_v2": (calibrated, sample.v2_inputs),
+    }
+    predictions = chart_predictions(sample, series)
+    styles = {
+        "rf_v1": ("RF v1", "#195b92", "o"),
+        "stacking_v2": ("Base v2", "#ac5608", "s"),
+        "calibrated_v2": ("Calibrated v2", "#007957", "^"),
+    }
+    missing = [key for key in series if key not in predictions]
+    # A bare Figure, never registered with pyplot (see app/pyplot_lock.py).
+    fig = Figure(figsize=(13, 6), facecolor="#f7fafb")
+    left, right = fig.subplots(1, 2)
+    fig.text(.055, .93, "Model reliability", fontsize=18, weight="bold", color="#163447")
+    fig.text(.055, .875, sample.caption(), fontsize=11, color="#395669")
+    footer = "Training data only. These curves do not establish accuracy on new projects."
+    if missing:
+        footer += "    Unavailable: " + ", ".join(styles[key][0] for key in missing)
+    fig.text(.055, .04, footer, fontsize=10, color="#475764")
     metrics = {}
-    for name, probs in [("rf_v1", probas_v1), ("stacking_v2", probas_v2), ("calibrated_v2", probas_cal)]:
-        metrics[name] = {
-            "brier_score": round(brier_score_loss(y, probs), 4),
-            "log_loss": round(log_loss(y, probs), 4),
-            "auc_roc": round(roc_auc_score(y, probs), 4),
+    for key, probs in predictions.items():
+        name, color, marker = styles[key]
+        observed, predicted = calibration_curve(y, probs, n_bins=8, strategy="uniform")
+        left.plot(predicted, observed, marker=marker, label=name, color=color, linewidth=2)
+        right.hist(probs, bins=20, range=(0, 1), histtype="step", label=name, color=color, linewidth=2)
+        metrics[key] = {
+            "brier_score": round(float(brier_score_loss(y, probs)), 4),
+            "log_loss": round(float(log_loss(y, probs)), 4),
+            "auc_roc": round(float(roc_auc_score(y, probs)), 4),
         }
 
-    return Response(png.getvalue(), media_type="image/png",
-                    headers={"Content-Disposition": 'attachment; filename="reliability_diagram.png"',
-                             "X-Metrics": json.dumps(metrics), "X-Samples": str(len(labels))})
+    left.plot([0, 1], [0, 1], "--", color="#667a88", linewidth=1.2, label="Perfect calibration")
+    left.set(xlabel="Mean predicted probability", ylabel="Observed fraction of positive labels",
+             xlim=(-.02, 1.02), ylim=(-.02, 1.02))
+    right.set(xlabel="Predicted probability", ylabel="Rows per bin", xlim=(-.02, 1.02))
+    for axis, title in ((left, "Observed vs. predicted"), (right, "Prediction distribution")):
+        axis.set_title(title, fontsize=12, loc="left", fontweight="bold", pad=12)
+        axis.set_axisbelow(True)
+        axis.grid(True, color="#dce5eb", linewidth=.7)
+        axis.spines[["top", "right"]].set_visible(False)
+        axis.legend(frameon=False, loc="best")
+    fig.tight_layout(rect=(.02, .08, .98, .83), w_pad=3)
+    png = io.BytesIO()
+    fig.savefig(png, format="png", dpi=150, bbox_inches="tight")
+    return Response(png.getvalue(), media_type="image/png", headers={
+        **sample.headers(missing),
+        "Content-Disposition": 'attachment; filename="reliability_diagram.png"',
+        "X-Metrics": json.dumps(metrics, allow_nan=False),
+    })
 
 
 def _serving_forest(current):

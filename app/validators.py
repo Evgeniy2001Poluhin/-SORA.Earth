@@ -5,6 +5,11 @@ from pydantic import BaseModel, field_validator
 
 def binary_probability(model, features) -> float:
     """Accept a single binary prediction in the expected class order."""
+    return binary_probabilities(model, features, expected_rows=1)[0]
+
+
+def binary_probabilities(model, features, *, expected_rows: int) -> list[float]:
+    """The entire batch must correspond to the requested rows and class order."""
     import numpy as np
 
     try:
@@ -13,21 +18,23 @@ def binary_probability(model, features) -> float:
         if not np.array_equal(getattr(model, "classes_", (0, 1)), (0, 1)):
             raise ValueError
         matrix = model.predict_proba(features)
-        if not isinstance(matrix, (list, tuple, np.ndarray)) or len(matrix) != 1:
+        if not isinstance(matrix, (list, tuple, np.ndarray)) or len(matrix) != expected_rows or expected_rows < 1:
             raise ValueError
-        row = matrix[0]
-        if not isinstance(row, (list, tuple, np.ndarray)) or len(row) != 2:
-            raise ValueError
-        for value in row:
-            if (isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating))
-                    or not 0 <= value <= 1):
+        result = []
+        for row in matrix:
+            if not isinstance(row, (list, tuple, np.ndarray)) or len(row) != 2:
                 raise ValueError
-        negative, positive = map(float, row)
-        # Allow float32 representation noise, without normalizing a bad result.
-        if abs(negative + positive - 1.0) > 1e-7:
-            raise ValueError
-        return positive
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError, ArithmeticError, RuntimeError):
+            for value in row:
+                if (isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating))
+                        or not 0 <= value <= 1):
+                    raise ValueError
+            negative, positive = map(float, row)
+            # Allow float32 representation noise, without normalizing a bad result.
+            if abs(negative + positive - 1.0) > 1e-7:
+                raise ValueError
+            result.append(positive)
+        return result
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, ArithmeticError, RuntimeError, OSError):
         raise ValueError("Invalid binary prediction") from None
 
 
