@@ -15,6 +15,7 @@ import random
 from typing import Optional
 from app.drift_detection import drift_detector
 from app.paths import data_dir
+from app.api.monitoring_dependency import redis_unavailable
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -97,6 +98,7 @@ def observe(
 
 
 @router.get("/mlops/drift/baseline", tags=["mlops"])
+@redis_unavailable
 def baseline_status():
     base = drift_detector.get_baseline()
     fitted = bool(base)
