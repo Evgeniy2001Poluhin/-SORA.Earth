@@ -1,4 +1,4 @@
-import { api, apiStream } from "../client";
+import { apiStream, IncompleteResponseError } from "../client";
 import { session } from "@/lib/session";
 import type { EvaluateRequest, EvaluateResponse, ExplainResponse, CountriesMap, ShapFeature, EvaluateProjectRequest,
   MonteCarloResponse, EvaluateRankingResponse, SavedEvaluation, EvaluateRankingEntry, WhatIfResponse, WhatIfVariation, WhatIfRequest } from "../types";
@@ -155,10 +155,39 @@ async function completedCalculation<T>(path: string, inputs: unknown, message: s
   return data;
 }
 
+// The world map covers more countries than the calculation service.
+// A failed or partial catalogue cannot establish which countries are missing.
+async function countries({ signal }: { signal?: AbortSignal } = {}): Promise<CountriesMap> {
+  if (isMock) return delay(COUNTRIES, 100);
+  const { res, epoch } = await apiStream("/countries", { signal, cache: "no-store" });
+  const incomplete = new IncompleteResponseError("Could not verify the list of supported countries.");
+  if (res.status !== 200 || res.headers.has("Content-Range")) {
+    void res.body?.cancel().catch(() => undefined);
+    throw incomplete;
+  }
+  const data = await res.json().catch(error => {
+    session.assertCurrent(epoch);
+    if (error instanceof SyntaxError) throw incomplete;
+    throw error;
+  });
+  session.assertCurrent(epoch);
+  if (!data || typeof data !== "object" || Array.isArray(data) || !Object.keys(data).length ||
+      !Object.entries(data).every(([name, region]) =>
+        name && name.trim() === name && !Object.hasOwn(Object.prototype, name) &&
+        typeof region === "string" && region.trim())) throw incomplete;
+  return data;
+}
+
+export const evaluationCountriesQuery = {
+  queryKey: ["countries"],
+  queryFn: countries,
+  retry: false,
+} as const;
+
 let mockSavedId = 1000;
 
 export const evaluateApi = {
-  countries: () => isMock ? delay(COUNTRIES, 100) : api<CountriesMap>("/countries"),
+  countries,
   /** Computes and writes nothing. */
   evaluate: async (b: EvaluateRequest, opts: { signal?: AbortSignal } = {}) => {
     if (isMock) return delay(mockEvaluate(b));

@@ -6,10 +6,11 @@ import {
   TILE_URL, TILE_ATTRIBUTION, TILE_MAX_NATIVE_ZOOM, WORLD_BOUNDS,
 } from "./tiles";
 import { ApiError, apiStream, IncompleteResponseError } from "@/api/client";
+import { evaluationCountriesQuery } from "@/api/endpoints/evaluate";
 import { session } from "@/lib/session";
 import "./map.css";
 import { ResizeMap } from "./ResizeMap";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import RussiaMapModal from "./RussiaMapModal";
 import CountryTooltipBody from "./CountryTooltipBody";
 import { useUtcNow } from "./useUtcNow";
@@ -54,6 +55,10 @@ export default function MapPage() {
   const closeRussia = useCallback(() => setRuOpen(false), []);
   // Keep the code, never a copy of the country. Open cards must expire too.
   const [selectedCode, selectCode] = useState("");
+  const picker = useRef<HTMLSelectElement>(null);
+  const details = useRef<HTMLElement>(null);
+  const rankTrigger = useRef<HTMLButtonElement | null>(null);
+  const catalogue = useQuery({ ...evaluationCountriesQuery, enabled: Boolean(selectedCode) });
   const [hover, setHover] = useState<{code: string; x: number; y: number} | null>(null);
   const queryClient = useQueryClient();
   const { data, isLoading, isPaused, isFetching, refetch, error, dataUpdatedAt } = useQuery({
@@ -156,7 +161,10 @@ export default function MapPage() {
         )}
         <div className="map-tools">
           <label>Country
-            <select value={selected?.code ?? ""} onChange={event => selectCode(event.target.value)}>
+            <select ref={picker} value={selected?.code ?? ""} onChange={event => {
+              rankTrigger.current = null;
+              selectCode(event.target.value);
+            }}>
               <option value="">Select a country</option>
               {countries.slice().sort((a,b) => a.name.localeCompare(b.name)).map(c =>
                 <option key={c.code} value={c.code}>{c.name}</option>
@@ -248,7 +256,7 @@ export default function MapPage() {
                 eventHandlers={{
                   mouseover: ({ containerPoint }) => setHover({ code: c.code, x: containerPoint.x, y: containerPoint.y }),
                   mouseout: () => setHover(null),
-                  click: () => { selectCode(c.code); setHover(null); },
+                  click: () => { rankTrigger.current = null; selectCode(c.code); setHover(null); },
                 }}
               />
             );
@@ -256,10 +264,24 @@ export default function MapPage() {
         </MapContainer>
       </div>
       {selected && (
-        <aside className="country-details" aria-label="Country details" key={selected.code}>
+        <aside className="country-details" aria-label="Country details" key={selected.code} ref={details} tabIndex={-1}>
           <div className="country-actions">
-            <Link to={"/evaluate?country=" + encodeURIComponent(selected.name)}>Evaluate project →</Link>
-            <button type="button" aria-label="Close country details" onClick={() => selectCode("")}>×</button>
+            <div className="country-availability" aria-live="polite" aria-atomic="true">
+              {catalogue.isPaused ? "Reconnect to check project availability."
+                : catalogue.isPending || catalogue.isFetching ? "Checking project availability…"
+                : catalogue.isError ? <>
+                  Could not check project availability.{" "}
+                  <button type="button" onClick={() => void catalogue.refetch()}>Retry countries</button>
+                </>
+                : catalogue.data && Object.hasOwn(catalogue.data, selected.name)
+                  ? <Link to={"/evaluate?country=" + encodeURIComponent(selected.name)}>Evaluate project →</Link>
+                  : <>Map only. Project evaluation is not available for {selected.name}.</>}
+            </div>
+            <button type="button" aria-label="Close country details" onClick={() => {
+              selectCode("");
+              (rankTrigger.current?.isConnected ? rankTrigger.current : picker.current)?.focus();
+              rankTrigger.current = null;
+            }}>×</button>
           </div>
           <CountryTooltipBody country={selected} nowMs={nowMs} meanings={data.esg_source_meanings} />
         </aside>
@@ -279,7 +301,18 @@ export default function MapPage() {
               style={{ borderLeft: `3px solid ${(c.band && BAND_COLOR[c.band]) || NEUTRAL_COLOR}` }}
             >
               <span className="rank">#{i + 1}</span>
-              <Link to={"/evaluate?country=" + encodeURIComponent(c.name)}><b>{c.name}</b></Link>
+              <button type="button" aria-label={`View details for ${c.name}`}
+                aria-pressed={selected?.code === c.code}
+                onClick={event => {
+                  const trigger = event.currentTarget;
+                  rankTrigger.current = trigger;
+                  selectCode(c.code);
+                  requestAnimationFrame(() => {
+                    if (rankTrigger.current === trigger) details.current?.focus();
+                  });
+                }}>
+                <b>{c.name}</b> <span aria-hidden="true">↗</span>
+              </button>
               <em>{c.esg}</em>
             </li>
           ))}

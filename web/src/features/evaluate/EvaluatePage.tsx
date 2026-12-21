@@ -17,7 +17,7 @@ import { canRetryHistoryRead, historyApi, IncompleteHistoryError, linkedOriginal
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
-import { evaluateApi, SaveNotConfirmedError, UnexpectedSaveError } from "@/api/endpoints/evaluate";
+import { evaluateApi, evaluationCountriesQuery, SaveNotConfirmedError, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, ExplainResponse, RiskLevel } from "@/api/types";
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/store/auth";
@@ -109,7 +109,7 @@ export function EvaluatePage() {
 }
 
 function EvaluationWorkspace({ requested }: { requested: string[] }) {
-  const { data: countries, isError: countryError, refetch: reloadCountries } = useQuery({ queryKey:["countries"], queryFn: evaluateApi.countries });
+  const { data: countries, isError: countryError, refetch: reloadCountries } = useQuery(evaluationCountriesQuery);
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
   const phase = useAuth((s) => s.phase);

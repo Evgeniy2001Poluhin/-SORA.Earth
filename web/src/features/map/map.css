@@ -369,7 +369,10 @@
 .world-workspace .tip-rows>div{font-size:13px;line-height:1.55}
 .country-details{flex:0 0 min(340px,37%);max-height:var(--map-h);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line-2);border-radius:var(--r-lg);padding:16px 18px;background:var(--bg-2);overflow-wrap:anywhere;font-size:13px}
 .country-actions{margin-bottom:16px}
-.country-actions button{min-width:40px;font-size:18px;line-height:1}
+.country-availability{line-height:1.55;color:var(--muted)}
+.country-availability a{display:inline-block}
+.country-availability button{margin-top:6px}
+.country-actions>button{min-width:40px;font-size:18px;line-height:1}
 .country-actions a{background:var(--planet);color:var(--bg);font-weight:620;border-radius:9px;padding:10px 12px}
 .country-details .tip-name{font-size:20px}
 .country-details .tip-score-band,.tip-inputs,.tip-source,.tip-missing{color:var(--muted)}
@@ -384,9 +387,11 @@
 .tip-inputs,.tip-reasons{list-style:none;padding:0;margin:12px 0}
 .tip-inputs li,.tip-reasons li,.tip-source{border-top:1px solid var(--line-2);padding:10px 0;line-height:1.52}
 .tip-inputs span{display:block;color:var(--text);font-weight:610}
-.top-list li a::after{content:"";position:absolute;inset:0}
+.top-list li button::after{content:"";position:absolute;inset:0}
 .top-list li{position:relative}
-.top-list li a{color:inherit}
+.top-list li button{padding:0;text-align:left;background:none;border:0;color:var(--muted);font:inherit;cursor:pointer}
+.top-list li button:focus-visible::after,.country-details:focus-visible{outline:2px solid var(--planet);outline-offset:-2px}
+.top-list li button[aria-pressed=true] b,.top-list li button:hover span{color:var(--planet)}
 .top-list .map-scope{padding:10px 18px}
 @media(max-width:820px){
   .map-page{padding:0}
