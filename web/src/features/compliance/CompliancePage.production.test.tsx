@@ -345,6 +345,35 @@ describe("internal screening", () => {
   });
 
   it.each([
+    [{ categories: { E1_Climate: { score: 90, status: "ready", gaps: [] } } }, "1 of 5 category scores"],
+    [{ audit_ready: false }, "The category scores, weights or threshold could not be verified"],
+  ] as const)("separates unverified figures from a decision and restores a complete result %#", async (changes, reason) => {
+    let calls = 0;
+    const spy = routeFetch([["POST", "/api/v1/compliance/csrd", () => jsonResponse(++calls === 1
+      ? { ...forest, ...changes } : { ...forest, recommended_actions: [waterAction] })]]);
+    const { container } = renderWithQuery(<CompliancePage />);
+    await runCheck();
+    const warning = await screen.findByRole("alert");
+    expect(warning).toHaveTextContent(reason);
+    expect(warning).toHaveTextContent(/Do not use these numbers/);
+    const disclosure = screen.getByText("Inspect unverified figures");
+    expect(disclosure.closest("details")).not.toHaveAttribute("open");
+    const number = container.querySelector(".big-score")!;
+    expect(number.closest("details")).toBe(disclosure.closest("details"));
+    expect(container.querySelector(".s-ready, .s-partial, .s-gap, .bar, .actions")).toBeNull();
+    await userEvent.click(disclosure);
+    expect(number).toBeVisible();
+    expect(number).toHaveTextContent("89.8/100");
+    expect(spy).toHaveBeenCalledOnce();
+    await runCheck();
+    await screen.findByText("Met");
+    expect(screen.queryByText("Inspect unverified figures")).toBeNull();
+    expect(container.querySelectorAll(".bar")).toHaveLength(5);
+    expect(container.querySelector(".big-score")).toHaveClass("s-ready");
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
     { audit_ready: "false" }, { audit_ready: false }, { categories: SCREEN.categories },
     { weights: { ...forest.weights, S1_Workforce: .1 } }, { overall_readiness: 90 }, { overall_readiness: 89.79 },
     { categories: { ...forest.categories, E3_Water: { score: 60, status: "ready", gaps: [] } } },

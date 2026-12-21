@@ -134,6 +134,20 @@
 }
 
 .csrd-result { margin-top: 24px; }
+.csrd-review {
+  padding: clamp(14px, 2vw, 20px);
+  border: 1px solid var(--line-2);
+  border-inline-start: 3px solid var(--sun);
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  line-height: 1.55;
+  font-size: 15px;
+}
+.csrd-review [role="alert"] { margin: 12px 0; max-width: 65ch; }
+.csrd-review .big-score.s-unknown { font-size: 16px; line-height: 1.6; letter-spacing: normal; }
+.csrd-review .big-score.s-unknown span { font-size: inherit; }
+.csrd-review .cat { margin-top: 10px; }
+.csrd-review .cat-head b { font-size: 15px; }
 .csrd-result .overall {
   display: flex;
   flex-wrap: wrap;

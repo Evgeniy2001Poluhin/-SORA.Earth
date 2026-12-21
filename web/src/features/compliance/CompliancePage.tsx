@@ -164,6 +164,42 @@ function screeningVerdict(data: CSRDResult) {
   return met;
 }
 
+function UnverifiedFigures({ data }: { data: CSRDResult }) {
+  const available = Object.entries(data.categories).filter(([, item]) => isEsgScore(item?.score));
+  const present = available.filter(([key]) => categoryKeys.includes(key)).length;
+  return (
+    <div className="csrd-review">
+      <div className="meta">
+        <div><b>Project:</b> {data.project_name}</div>
+        <div><b>Internal threshold:</b> Unverified</div>
+      </div>
+      <p role="alert">
+        {present < categoryKeys.length
+          ? `Only ${present} of ${categoryKeys.length} category scores could be read.`
+          : "The category scores, weights or threshold could not be verified."}
+        {" "}Do not use these numbers for a decision. Run the check again.
+      </p>
+      <details>
+        <summary>Inspect unverified figures</summary>
+        <div className="big-score s-unknown">Reported score {data.overall_readiness}<span>/100</span></div>
+        <p>Framework version {data.framework_version || "not reported"}</p>
+        {available.map(([key, item]) => (
+          <div className="cat" key={key}>
+            <div className="cat-head">
+              <span>{categoryKeys.includes(key) ? CATEGORY_LABELS[key] : key}</span>
+              <b>{item.score}</b>
+            </div>
+            {!!item.gaps?.length && <>
+              <small>Unverified rule wording</small>
+              <ul className="gaps">{item.gaps.map((gap, i) => <li key={i}>{gap}</li>)}</ul>
+            </>}
+          </div>
+        ))}
+      </details>
+    </div>
+  );
+}
+
 function countryRejected(error: unknown) {
   if (!(error instanceof ApiError) || error.status !== 422) return false;
   const detail = (error.body as { detail?: unknown } | null)?.detail;
@@ -329,7 +365,13 @@ export function CompliancePage() {
         {changed ? "The previous check timed out. Run the check for this draft."
           : "Screening timed out. Your inputs are still here. Run the check again."}
       </div>}
-      {!changed && mut.data && (
+      {!changed && mut.data && verdict === null && (
+        <section className="csrd-result">
+          <h2 ref={heading} tabIndex={-1}>Screening needs review</h2>
+          <UnverifiedFigures data={mut.data} />
+        </section>
+      )}
+      {!changed && mut.data && verdict !== null && (
         <motion.section
           className="csrd-result"
           initial={{ opacity: 0, y: 8 }}
@@ -338,7 +380,7 @@ export function CompliancePage() {
         >
           <h2 ref={heading} tabIndex={-1}>Screening result</h2>
           <div className="overall">
-            <div className={`big-score s-${verdict === null ? "unknown" : verdict ? "ready" : "partial"}`}>
+            <div className={`big-score s-${verdict ? "ready" : "partial"}`}>
               {mut.data.overall_readiness}
               <span>/100</span>
             </div>
@@ -346,14 +388,10 @@ export function CompliancePage() {
               <div><b>Project:</b> {mut.data.project_name}</div>
               <div>
                 <b>Internal threshold:</b>{" "}
-                {verdict === null ? "Unverified" : verdict ? "Met" : "Below threshold"}
+                {verdict ? "Met" : "Below threshold"}
               </div>
               <div>Requires at least 80 overall and at least 60 in each of five categories.</div>
-              <div>
-                {verdict === null
-                  ? "Incomplete or inconsistent details. Verify the result before using it."
-                  : "The overall score is the weighted sum of category scores, rounded to one decimal."}
-              </div>
+              <div>The overall score is the weighted sum of category scores, rounded to one decimal.</div>
               <div><b>Framework:</b> {mut.data.framework_version}</div>
             </div>
           </div>
