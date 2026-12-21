@@ -2,21 +2,10 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { useParams, useLocation, Link } from "react-router-dom";
 import "./region-detail.css";
 import { ScoreKindNote, StaleNote } from "@/features/map/ProvenanceNotes";
-import { detailSourcesText } from "@/features/map/regionProvenance";
+import { esgColor } from "@/features/map/regionScale";
+import { detailSourcesText, regionTimestamp } from "@/features/map/regionProvenance";
 
 import { indicatorLabel, validRegionDetail, type Input, type RegionDetailData } from "./regionData";
-
-const GREEN = "#5A9A6F";
-const YELLOW = "#C9A96E";
-const RED = "#B85C5C";
-
-function colorForScore(s: number): string {
-  if (s >= 80) return GREEN;
-  if (s >= 60) return "#8FB069";
-  if (s >= 40) return YELLOW;
-  if (s >= 20) return "#D08770";
-  return RED;
-}
 
 const SOURCE_LABELS: Record<string, string> = {
   "sber_veb_baseline": "Сбер/ВЭБ, базовая линия",
@@ -93,11 +82,20 @@ function Region({ code }: { code: string }) {
   if (!data) return <div className="rd-page" role="status">Загружаем данные региона {code}…</div>;
 
   const esg = data.esg;
+  const inputs = data.inputs;
+  const present = inputs?.filter(input => !input.missing);
+  // Snapshot and latest measurements are independent reads. Even when
+  // timestamps look compatible the API doesn't bind the two revisions.
+  // regional_esg_snapshot aliases updated_at as computed_at. Equal
+  // recomputations keep this timestamp, so it cannot date the last run.
+  const changedAt = esg && data.computed_at ? Date.parse(data.computed_at) : null;
+  const later = changedAt != null && present?.some(input =>
+    input.delivered_at && Date.parse(input.delivered_at) > changedAt);
   const kpis = esg ? [
-    { label: "Total ESG", v: esg.score },
-    { label: "Environmental", v: esg.e_score },
-    { label: "Social", v: esg.s_score },
-    { label: "Governance", v: esg.g_score },
+    { label: "Индекс ESG", v: esg.score },
+    { label: "E · Экология", v: esg.e_score },
+    { label: "S · Общество", v: esg.s_score },
+    { label: "G · Управление", v: esg.g_score },
   ] : [];
 
   return (
@@ -126,7 +124,7 @@ function Region({ code }: { code: string }) {
       {esg && (
         <div className="rd-kpis">
           {kpis.map(k => (
-            <div key={k.label} className="rd-card" style={{ "--score-color": colorForScore(k.v) } as CSSProperties}>
+            <div key={k.label} className="rd-card" style={{ "--score-color": esgColor(k.v) } as CSSProperties}>
               <div className="label">{k.label}</div>
               <div className="value">{k.v.toFixed(1)}</div>
             </div>
@@ -134,25 +132,32 @@ function Region({ code }: { code: string }) {
         </div>
       )}
 
+      {esg && (data.model_version || data.computed_at) && <div className="rd-footer">
+        {[data.model_version && "Модель " + data.model_version, data.computed_at && "Последнее изменение оценки · " + regionTimestamp(data.computed_at)].filter(Boolean).join(" · ")}
+      </div>}
+
+      <h2 className="rd-section-title">Данные региона</h2>
       <div className="rd-row">
-        <div className="rd-card">
-          <div className="label">Источников</div>
-          <div className="value" style={{ fontSize: 24 }}>
-            {detailSourcesText(data.inputs, data.sources_used) ?? "-"}
-          </div>
+        <div>
+          <div className="label">Источники с данными</div>
+          <strong>{detailSourcesText(inputs, data.sources_used) ?? "Нет сведений"}</strong>
+        </div>
+        <div>
+          <div className="label">Показатели со значениями</div>
+          <strong>{inputs && present ? `${present.length} из ${inputs.length}` : "Неизвестно"}</strong>
         </div>
         {(data.sources_used.length > 0 || data.sources_missing.length > 0) && (
-          <div className="rd-card">
-            <div className="label">Sources</div>
-            <div className="rd-chips">
-              {data.sources_used.map(s => <span key={s} className="rd-chip used">{s}</span>)}
-              {data.sources_missing.map(s => <span key={s} className="rd-chip missing">{s}</span>)}
-            </div>
+          <div className="rd-chips">
+            {data.sources_used.map(s => <span key={s} className="rd-chip used">{s}</span>)}
+            {data.sources_missing.map(s => <span key={s} className="rd-chip missing">Нет данных · {s}</span>)}
           </div>
         )}
       </div>
 
-      <h2 className="rd-section-title">Входные данные оценки</h2>
+      {esg && inputs && <p className={later ? "rd-caution" : "rd-context"}>
+        {later && <strong>Некоторые показатели поступили после изменения оценки. </strong>}
+        Здесь показаны последние доступные значения. Состав данных на момент расчёта не подтверждён.
+      </p>}
       <div className="rd-table-wrap" tabIndex={0} role="region" aria-label="Исходные показатели">
         <table className="rd-table">
           <thead>
@@ -189,9 +194,6 @@ function Region({ code }: { code: string }) {
         </table>
       </div>
 
-      {esg && (data.model_version || data.computed_at) && <div className="rd-footer">
-        {[data.model_version && "Модель " + data.model_version, data.computed_at && "Расчёт " + data.computed_at].filter(Boolean).join(" · ")}
-      </div>}
     </div>
   );
 }

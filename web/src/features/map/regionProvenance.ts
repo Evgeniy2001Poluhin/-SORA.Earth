@@ -40,10 +40,14 @@ export function detailSourcesText(
   return count == null ? null : String(count);
 }
 
-/** Short-form stale warning for tooltips: day and month only. */
+export function regionTimestamp(value: string) {
+  return new Date(value).toLocaleString("ru-RU", { timeZone: "UTC" }) + " UTC";
+}
+
+/** Use the same calendar day on the marker and in the detail view. */
 export function staleShortText(staleSince: string | null | undefined): string | null {
   if (!staleSince) return null;
   const date = new Date(staleSince);
-  const formatted = date.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
-  return `не подтверждено с ${formatted}`;
+  const formatted = date.toLocaleDateString("ru-RU", { timeZone: "UTC" });
+  return `не подтверждено с ${formatted} UTC`;
 }

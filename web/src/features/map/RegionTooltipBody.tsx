@@ -7,6 +7,7 @@
  * RussiaMap.tsx had no tests at all.
  */
 import type { EnrichedRussianRegion } from "@/data/russia_regions";
+import { esgColor } from "./regionScale";
 import { staleShortText } from "./regionProvenance";
 
 interface RegionTooltipBodyProps {
@@ -19,19 +20,19 @@ export default function RegionTooltipBody({ region: r }: RegionTooltipBodyProps)
     <>
       <strong>{r.capital}</strong>
       <div style={{ fontSize: 11, opacity: 0.8 }}>{r.name}</div>
-      <div style={{ fontSize: 10, opacity: 0.6 }}>
+      <div style={{ fontSize: 12, opacity: 0.9 }}>
         {r.district} · {(r.population / 1e6).toFixed(2)}M
         {r.esgScore != null && ` · ESG ${r.esgScore}`}
       </div>
       {r.esgBreakdown && (
-        <div style={{ fontSize: 10, opacity: 0.75, marginTop: 2, display: "flex", gap: 6 }}>
-          <span style={{ color: "#5A9A6F" }}>E{Math.round(r.esgBreakdown.e_score)}</span>
-          <span style={{ color: "#8FB069" }}>S{Math.round(r.esgBreakdown.s_score)}</span>
-          <span style={{ color: "#C9A96E" }}>G{Math.round(r.esgBreakdown.g_score)}</span>
+        <div style={{ fontSize: 12, marginTop: 2, display: "flex", gap: 6 }}>
+          <span style={{ color: esgColor(r.esgBreakdown.e_score) }}>E{r.esgBreakdown.e_score.toFixed(1)}</span>
+          <span style={{ color: esgColor(r.esgBreakdown.s_score) }}>S{r.esgBreakdown.s_score.toFixed(1)}</span>
+          <span style={{ color: esgColor(r.esgBreakdown.g_score) }}>G{r.esgBreakdown.g_score.toFixed(1)}</span>
         </div>
       )}
       {staleText && (
-        <div style={{ fontSize: 9, marginTop: 2, color: "#B85C5C" }}>
+        <div style={{ fontSize: 12, marginTop: 4, color: "#ffafa8" }}>
           {staleText}
         </div>
       )}

@@ -526,6 +526,38 @@ describe("Region data availability", () => {
     expect(screen.queryByText("27.09.2026")).toBeNull();
   });
 
+  it("distinguishes source presence from indicator coverage and later delivery", async () => {
+    const inputs = [...REGION_MOW_RESPONSE.inputs.slice(0,5), empty.inputs[5]];
+    stubJson({...empty, esg:{...REGION_MOW_RESPONSE.esg, score:58.2}, inputs});
+    show();
+    const total = await screen.findByText("58.2");
+    expect(total.parentElement?.style.getPropertyValue("--score-color")).toBe("#E4954A");
+    expect(screen.getByText("2 из 2 ожидаемых")).toBeInTheDocument();
+    expect(screen.getByText("5 из 6")).toBeInTheDocument();
+    expect(screen.getByText(/поступили после изменения оценки/)).toBeInTheDocument();
+    expect(screen.getByText(/Последнее изменение оценки · 02\.09\.2026, 20:26:28 UTC/)).toBeInTheDocument();
+    expect(screen.getByText("E · Экология")).toBeInTheDocument();
+  });
+
+  it("compares instants, ignoring placeholders and offset differences", async () => {
+    const inputs = [{...REGION_MOW_RESPONSE.inputs[0], delivered_at:"2026-09-03T01:00:00+05:00"}, ...empty.inputs.slice(1)];
+    stubJson({...empty, esg:REGION_MOW_RESPONSE.esg, inputs});
+    show();
+    await screen.findByText("89.3");
+    expect(screen.getByText("1 из 6")).toBeInTheDocument();
+    expect(screen.queryByText(/поступили после изменения оценки/)).toBeNull();
+    expect(screen.getByText(/состав данных на момент расчёта/i)).toBeInTheDocument();
+  });
+
+  it("does not imply zero observations after a failed read", async () => {
+    stubJson({...empty, esg:REGION_MOW_RESPONSE.esg, inputs:null});
+    show();
+    await screen.findByText("89.3");
+    expect(screen.queryByText("0 из 6")).toBeNull();
+    expect(screen.queryByText(/поступили после изменения оценки/)).toBeNull();
+    expect(screen.getByText("Неизвестно")).toBeInTheDocument();
+  });
+
   it("keeps a known region and the missing indicators visible without a score", async () => {
     stubJson(empty);
     show();

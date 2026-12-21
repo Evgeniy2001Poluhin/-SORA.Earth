@@ -33,7 +33,7 @@ export function ScoreKindNote({ scoreKind, scoreVintage }: ScoreKindNoteProps) {
 
   if (scoreKind === "structural") {
     return (
-      <div style={{ fontSize: 10, opacity: 0.45, marginBottom: 6, lineHeight: 1.35 }}>
+      <div style={{ fontSize: 13, color: "var(--muted)", marginBottom: 12, lineHeight: 1.5 }}>
         Структурный индекс{scoreVintage ? `, данные ${scoreVintage}` : ""}
         {" "}— сравнивает регионы между собой, не отражает изменения во времени
       </div>
@@ -50,10 +50,10 @@ type StaleNoteProps = {
 export function StaleNote({ staleSince }: StaleNoteProps) {
   if (!staleSince) return null;
   const date = new Date(staleSince);
-  const formatted = date.toLocaleDateString("ru-RU");
+  const formatted = date.toLocaleDateString("ru-RU", { timeZone: "UTC" });
   return (
-    <div style={{ fontSize: 10, marginBottom: 6, lineHeight: 1.35, color: "#B85C5C" }}>
-      Не подтверждено с {formatted} — источники не присылали данные; показана последняя подтверждённая оценка
+    <div style={{ fontSize: 13, marginBottom: 10, lineHeight: 1.5, color: "var(--text)" }}>
+      Не подтверждено с {formatted} UTC. Часть показателей отсутствовала или источники не присылали данные вовремя. Показана последняя подтверждённая оценка.
     </div>
   );
 }
