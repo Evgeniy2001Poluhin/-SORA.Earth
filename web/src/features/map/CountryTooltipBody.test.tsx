@@ -193,8 +193,25 @@ describe("the country tooltip", () => {
     expect(text).toContain("source: Every input is read from the pinned official table.");
   });
 
-  it("falls back to the raw token when the response carries no meanings", () => {
-    expect(renderBody(SWEDEN_OK).container.textContent).toContain("source: pinned_table");
+  it("names the reference table without exposing its storage location or schema", () => {
+    const { container } = renderBody(SWEDEN_OK, {
+      pinned_table: "Every input is read from data/map_inputs. See expires_at.",
+    });
+    expect(container).toHaveTextContent("source: Pinned reference table");
+    expect(container).not.toHaveTextContent(/data\/map_inputs|expires_at|pinned_table/);
+    expect(renderBody(SWEDEN_OK).container).toHaveTextContent("source: Pinned reference table");
+  });
+
+  it("separates year, value, series and the exclusive UTC deadline per observation", () => {
+    const { container } = renderBody(SWEDEN_OK);
+    const [renew, gini] = container.querySelectorAll(".tip-inputs li");
+    expect(renew.querySelector("time")).toHaveAttribute("datetime", "2021");
+    expect(renew.querySelector("data")).toHaveTextContent("60.1");
+    expect(renew).toHaveTextContent("% (of total final energy consumption)");
+    expect(renew).toHaveTextContent("World Bank EG.FEC.RNEW.ZS");
+    expect(renew.querySelector("time[datetime='2027-01-01T00:00:00Z']")).toHaveTextContent("2027-01-01 · 00:00 UTC");
+    expect(gini.querySelector("time")).toHaveAttribute("datetime", "2022");
+    expect(gini).not.toHaveTextContent(/2027|usable until|undefined/);
   });
 
   it("names missing inputs by their human label", () => {

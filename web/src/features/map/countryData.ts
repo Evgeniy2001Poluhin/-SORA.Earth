@@ -121,13 +121,14 @@ const DECIMALS: Record<string, number> = {
 };
 
 /** One scored input as a tooltip line: its value and unit, its year, its source, and when it expires. */
-export function describeInput(key: string, p: InputProvenance): { label: string; text: string } {
+export function describeInput(key: string, p: InputProvenance): { label: string; value: string; text: string } {
   const decimals = DECIMALS[key] ?? 2;
   const value = Number.isFinite(p.value) ? p.value.toFixed(decimals) : "no value";
   const unit = p.unit ? ` ${p.unit}` : "";
   const expiry = p.expires_at ? `, usable until ${p.expires_at}` : "";
   return {
     label: INPUT_LABELS[key] ?? key,
+    value,
     text: `${value}${unit}, ${p.year}, ${p.source}${expiry}`,
   };
 }
@@ -140,11 +141,16 @@ export function reasonSentence(key: string, reason: InputReason): string {
   if (reason.code === "no_observation") {
     return `${label}: no observation in the pinned source`;
   }
-  if (reason.code === "too_old" && reason.year !== undefined) {
+  if (reason.code === "table_unavailable") return `${label}: reference table unavailable`;
+  if (reason.code === "too_old") {
+    if (!reason.year) return `${label}: observation too old`;
+    if (reason.age_years == null || reason.max_age_years == null) {
+      return `${label}: observation too old (${reason.year})`;
+    }
     return `${label}: observation too old (${reason.year}, ${reason.age_years} years old; `
       + `the limit is ${reason.max_age_years} years)`;
   }
-  return `${label}: ${reason.text ?? reason.code}`;
+  return `${label}: ${reason.text?.trim() || "input unavailable"}`;
 }
 
 const DAY_MS = 86_400_000;
@@ -295,18 +301,17 @@ export function expiredUnavailableText(expiredOn: string): string {
   return `ESG map unavailable: the scores expired on ${expiredOn} (UTC) and fresh data could not be loaded.`;
 }
 
-/** The text the country tooltip shows after "source:": the backend's meaning for
- *  the token when the response carries one, otherwise the raw token, or "unknown"
- *  when there is no token at all. */
+/** Keep readable descriptions. Storage paths, field names and internal tokens
+ *  are not citations. The provider and series are shown on each observation. */
 export function sourceLabelOf(
   source: string | null | undefined,
   meanings?: Readonly<Record<string, string>> | null,
 ): string {
   if (source && meanings && Object.prototype.hasOwnProperty.call(meanings, source)) {
     const meaning = meanings[source];
-    if (typeof meaning === "string" && meaning.trim() !== "") return meaning;
+    if (typeof meaning === "string" && meaning.trim() && !/[_/\\]/.test(meaning)) return meaning.trim();
   }
-  return source ? source : "unknown";
+  return source === "pinned_table" ? "Pinned reference table" : "unknown";
 }
 
 export interface MeasuredPhysical {

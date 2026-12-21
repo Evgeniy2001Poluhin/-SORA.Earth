@@ -71,13 +71,13 @@ describe("sourceLabelOf", () => {
     expect(sourceLabelOf("pinned_table", MEANINGS)).toBe("Every input is read from the pinned official table.");
   });
 
-  it("falls back to the raw token when there is no meaning for it", () => {
-    expect(sourceLabelOf("pinned_table")).toBe("pinned_table");
-    expect(sourceLabelOf("mock", MEANINGS)).toBe("mock");
+  it("uses a readable label and never invents a provider for unmatched keys", () => {
+    expect(sourceLabelOf("pinned_table")).toBe("Pinned reference table");
+    expect(sourceLabelOf("mock", MEANINGS)).toBe("unknown");
   });
 
   it("does not read an inherited property as a meaning", () => {
-    expect(sourceLabelOf("constructor", MEANINGS)).toBe("constructor");
+    expect(sourceLabelOf("constructor", MEANINGS)).toBe("unknown");
   });
 
   it("says unknown when there is no token", () => {

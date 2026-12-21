@@ -400,7 +400,14 @@
 .tip-evidence .tip-inputs{margin:0}
 .tip-inputs,.tip-reasons{list-style:none;padding:0;margin:12px 0}
 .tip-inputs li,.tip-reasons li,.tip-source{border-top:1px solid var(--line-2);padding:10px 0;line-height:1.52}
-.tip-inputs span{display:block;color:var(--text);font-weight:610}
+.tip-input-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px;color:var(--text);font-size:14px;font-weight:600;line-height:1.35}
+.tip-input-heading span::first-letter,.tip-source::first-letter,.tip-deadline::first-letter{text-transform:uppercase}
+.tip-input-heading time{border:1px solid var(--line-2);border-radius:5px;padding:1px 6px;font-size:12px;font-variant-numeric:tabular-nums;flex:none}
+.tip-measure{margin:5px 0;color:var(--text)}
+.tip-measure data{color:var(--planet);font-size:16px;font-weight:620;font-variant-numeric:tabular-nums}
+.tip-citation,.tip-deadline{font-size:12px;line-height:1.5}
+.tip-deadline{display:block;margin-top:3px}
+.tip-deadline time{display:inline-block;font-variant-numeric:tabular-nums}
 .top-list li button::after{content:"";position:absolute;inset:0}
 .top-list li{position:relative}
 .top-list li button{padding:0;text-align:left;background:none;border:0;color:var(--muted);font:inherit;cursor:pointer}

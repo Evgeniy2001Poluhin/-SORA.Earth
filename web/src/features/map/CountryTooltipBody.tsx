@@ -126,10 +126,21 @@ export default function CountryTooltipBody({
           <summary>Inputs and sources</summary>
           {c.inputs && <ul className="tip-inputs">
             {INPUT_ORDER.filter((k) => c.inputs?.[k]).map((k) => {
-              const line = describeInput(k, c.inputs![k]!);
+              const input = c.inputs![k]!;
+              const line = describeInput(k, input);
               return (
                 <li key={k}>
-                  <span>{line.label}</span> {line.text}
+                  <div className="tip-input-heading">
+                    <span>{line.label}</span>
+                    <time dateTime={input.year}>{input.year}</time>
+                  </div>
+                  <div className="tip-measure"><data value={input.value}>{line.value}</data> {input.unit}</div>
+                  <div className="tip-citation">{input.source}</div>
+                  {input.expires_at && (
+                    <small className="tip-deadline">
+                      usable until <time dateTime={input.expires_at + "T00:00:00Z"}>{input.expires_at} · 00:00 UTC</time>
+                    </small>
+                  )}
                 </li>
               );
             })}

@@ -33,9 +33,14 @@ describe("reasonSentence", () => {
     expect(old).not.toContain("no observation");
   });
 
-  it("falls back to the reason's own sentence for any other code", () => {
-    expect(reasonSentence("hdi", { code: "table_unavailable", text: "pinned input table unavailable: gone" }))
-      .toBe("human development index: pinned input table unavailable: gone");
+  it("does not print diagnostics when the reference table is missing", () => {
+    expect(reasonSentence("hdi", { code: "table_unavailable", text: "data/map_inputs/manifest.json: gone" }))
+      .toBe("human development index: reference table unavailable");
+  });
+
+  it("explains an old observation even when its age or limit was omitted", () => {
+    expect(reasonSentence("hdi", { code: "too_old", year: "2021" }))
+      .toBe("human development index: observation too old (2021)");
   });
 });
 

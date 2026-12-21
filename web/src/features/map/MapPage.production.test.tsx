@@ -269,6 +269,15 @@ const ZERO_OK = {
 describe("country rankings require one whole response", () => {
   const valid = { total_countries: 2, bands: {}, countries: [SWEDEN_OK, CHILE_OK] };
 
+  it("explains missing reference data without exposing a server path", async () => {
+    stubJson({ total_countries: 1, countries: [ICELAND_INCOMPLETE], bands: {},
+      table_available: false, table_unavailable_reason: "missing data/map_inputs/manifest.json" });
+    const { container } = render();
+    await waitFor(() => expect(container).toHaveTextContent("No pinned data is loaded"));
+    expect(container).not.toHaveTextContent(/map_inputs|manifest\.json/);
+    expect(topNames(container)).toEqual([]);
+  });
+
   it.each([202, 206, 204, 200])("refuses partial HTTP %i and recovers with a fresh read", async status => {
     const read = stubJson(valid);
     read.mockResolvedValueOnce(new Response(status === 204 ? null : JSON.stringify(SCORED_ONE), {

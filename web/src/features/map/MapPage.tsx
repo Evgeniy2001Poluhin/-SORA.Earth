@@ -158,7 +158,7 @@ export default function MapPage() {
           </details>
           {data.table_available === false ? (
             <p className="map-scope map-expiry-notice" role="alert">
-              No pinned data is loaded ({data.table_unavailable_reason ?? "unknown reason"}).
+              No pinned data is loaded.
               Every country is incomplete until the table is restored.
             </p>
           ) : (
