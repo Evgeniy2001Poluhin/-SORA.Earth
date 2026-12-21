@@ -1,4 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import { readProbe } from "@/api/endpoints/health";
+import { useProbeConnection } from "../evaluate/useServiceHealth";
+
+const STATUS_KEY = ["status", "uptime"] as const;
 
 // `ok` is null when the response did not carry a boolean for that component.
 type Comp = { component: string; ok: boolean | null };
@@ -35,10 +39,9 @@ function parseStatus(body: unknown): Status {
   };
 }
 
-async function fetchStatus(): Promise<Status> {
-  const r = await fetch("/api/v1/status/uptime");
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return parseStatus(await r.json());
+async function fetchStatus({ signal }: { signal: AbortSignal }): Promise<Status> {
+  const r = await fetch("/api/v1/status/uptime", { cache: "no-store", signal });
+  return parseStatus(await readProbe(r));
 }
 
 /**
@@ -98,17 +101,21 @@ export default function StatusPage() {
   // continues in background tabs, as the old timer did, and `gcTime: 0` means every
   // visit starts from a fresh answer, never from a cached green one.
   const q = useQuery({
-    queryKey: ["status", "uptime"],
+    queryKey: STATUS_KEY,
     queryFn: fetchStatus,
     refetchInterval: REFRESH_MS,
     refetchIntervalInBackground: true,
     retry: false,
     gcTime: 0,
   });
-  const data = q.data;
+  const online = useProbeConnection(STATUS_KEY);
+  const offline = !online || q.isPaused;
+  const data = offline ? undefined : q.data;
   const refreshFailed = q.isError;
   const checkedAt = q.dataUpdatedAt ? new Date(q.dataUpdatedAt).toLocaleString() : "an unknown time";
-  const head = headlineFor(data, refreshFailed, checkedAt);
+  const head: Headline = offline
+    ? { text: "Current status unknown", tone: GREY }
+    : headlineFor(data, refreshFailed, checkedAt);
 
   return (
     <div style={{padding:24, maxWidth:760}}>
@@ -122,7 +129,8 @@ export default function StatusPage() {
         {head.text}
       </div>
       {head.detail && <p style={{color:"var(--muted)",fontSize:13,margin:"0 0 16px"}}>{head.detail}</p>}
-      {!data ? <p style={{color:"var(--muted)"}}>{refreshFailed ? "Could not reach the status service." : "Loading…"}</p> :
+      {offline ? <p className="muted">You are offline. Checks will resume when you reconnect.</p> :
+        !data ? <p style={{color:"var(--muted)"}}>{refreshFailed ? "Could not reach the status service." : "Loading…"}</p> :
         <>
           {refreshFailed && <p style={{color:"var(--muted)",fontSize:13,margin:"0 0 8px"}}>Rows are from the last successful check.</p>}
           <table style={{width:"100%",fontSize:14,borderCollapse:"collapse"}}>
@@ -140,7 +148,7 @@ export default function StatusPage() {
             </tbody>
           </table>
         </>}
-      <p style={{color:"var(--muted)",fontSize:12,marginTop:16}}>Auto-refreshes every 30s</p>
+      <p style={{color:"var(--muted)",fontSize:12,marginTop:16}}>Checks every 30 seconds while online.</p>
     </div>
   );
 }

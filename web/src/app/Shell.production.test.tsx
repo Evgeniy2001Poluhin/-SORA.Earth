@@ -7,10 +7,10 @@
  * reads Unknown, and so does a refetch that fails after an earlier success:
  * TanStack keeps the old data, so the pill must look at the error, not the data.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import type { QueryClient } from "@tanstack/react-query";
+import { onlineManager, type QueryClient } from "@tanstack/react-query";
 
 vi.mock("@/api/mock", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/mock")>();
@@ -24,7 +24,7 @@ vi.mock("./OnboardingTour", () => ({ default: () => null }));
 import { Shell } from "./Shell";
 import { EvaluatePage } from "../features/evaluate/EvaluatePage";
 import { isMock } from "@/api/mock";
-import { renderWithQuery } from "@/test/utils";
+import { deferred, renderWithQuery, routeFetch } from "@/test/utils";
 
 const HEALTH_URL = "/api/v1/health";
 const HEALTH_KEY = ["service-health"];
@@ -95,6 +95,45 @@ describe("the guard on these tests", () => {
 describe("the header pill reports the service's health", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  afterEach(() => onlineManager.setOnline(true));
+
+  it.each([206, 200])("refuses partial health even with a healthy body (HTTP %i)", async status => {
+    routeFetch([["GET", HEALTH_URL, () => {
+      const r = jsonResponse(HEALTHY, status);
+      if (status === 200) r.headers.set("Content-Range", "bytes 0-23/40");
+      return r;
+    }]]);
+    const { queryClient } = renderShell();
+    await settled(queryClient);
+    expect(queryClient.getQueryState(HEALTH_KEY)?.status).toBe("error");
+    expect(headerPill().textContent).toBe("Unknown");
+  });
+
+  it("drops green offline and requires a fresh answer even if an old request arrives late", async () => {
+    const late = deferred<Response>();
+    const fresh = deferred<Response>();
+    let checks = 0;
+    routeFetch([["GET", HEALTH_URL, () => {
+      checks++;
+      if (checks === 1) return jsonResponse(HEALTHY);
+      return checks === 2 ? late.promise : fresh.promise;
+    }]]);
+    const { queryClient } = renderShell();
+    await waitFor(() => expect(headerPill().textContent).toBe("Core online"));
+    void queryClient.refetchQueries({ queryKey: HEALTH_KEY });
+    await waitFor(() => expect(checks).toBe(2));
+    act(() => onlineManager.setOnline(false));
+    await waitFor(() => expect(headerPill().textContent).toBe("Unknown"));
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(checks).toBe(3));
+    await act(async () => late.resolve(jsonResponse(HEALTHY)));
+    expect(headerPill().textContent).toBe("Unknown");
+    expect(queryClient.getQueryData(HEALTH_KEY)).toBeUndefined();
+    fresh.resolve(jsonResponse(HEALTHY));
+    await waitFor(() => expect(headerPill().textContent).toBe("Core online"));
+    expect(checks).toBe(3);
   });
 
   it("reads Core online for a healthy service, with the Operational class", async () => {

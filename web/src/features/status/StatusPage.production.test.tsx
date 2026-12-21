@@ -11,11 +11,12 @@
  * DOM cannot tell them apart -- the thrown TypeError is the only observable
  * difference, so that is what is asserted (as in MapPage.production.test).
  */
-import { act } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import StatusPage from "./StatusPage";
-import { renderWithQuery } from "@/test/utils";
+import { deferred, renderWithQuery, routeFetch } from "@/test/utils";
 import { stubJson, stubStatus } from "@/test/http";
 
 const ALL_UP = JSON.stringify({
@@ -67,6 +68,39 @@ function captureTypeErrors(): string[] {
 describe("StatusPage survives an unhealthy backend", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  afterEach(() => onlineManager.setOnline(true));
+
+  it.each([206, 200])("rejects a partial response with all four green checks (HTTP %i)", async status => {
+    routeFetch([["GET", "/api/v1/status/uptime", () => {
+      const r = new Response(ALL_UP, { status });
+      if (status === 200) r.headers.set("Content-Range", "bytes 0-99/300");
+      return r;
+    }]]);
+    const { queryByText, findByText } = renderWithQuery(<StatusPage />);
+    expect(await findByText("Status temporarily unavailable")).toBeTruthy();
+    expect(queryByText("All four core checks passed")).toBeNull();
+  });
+
+  it("removes all green checks when offline until the reconnect request succeeds", async () => {
+    const fresh = deferred<Response>();
+    let checks = 0;
+    routeFetch([["GET", "/api/v1/status/uptime", () =>
+      ++checks === 1 ? new Response(ALL_UP) : fresh.promise]]);
+    const { findByText, queryByText, queryAllByText } = renderWithQuery(<StatusPage />);
+    await findByText("All four core checks passed");
+    act(() => onlineManager.setOnline(false));
+    await findByText(/You are offline/);
+    expect(queryByText("All four core checks passed")).toBeNull();
+    expect(queryAllByText("● Operational")).toHaveLength(0);
+    expect(checks).toBe(1);
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(checks).toBe(2));
+    expect(queryByText("All four core checks passed")).toBeNull();
+    fresh.resolve(new Response(ALL_UP));
+    await findByText("All four core checks passed");
+    expect(checks).toBe(2);
   });
 
   it("does not crash when /status/uptime answers 500 (its error body is not a status)", async () => {
