@@ -14,7 +14,8 @@
  *
  * Measured with a transport stub returning 200 and `{}`, not deduced.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAuth } from "@/store/auth";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -289,6 +290,10 @@ describe("DriftTimeline when an event arrives malformed", () => {
 
 describe("the simulate button against its migrated contract", () => {
   beforeEach(() => {
+    useAuth.setState({ user: { username: "test-admin", user_id: "1", role: "admin" } });
+  });
+  afterEach(() => useAuth.setState({ user: null }));
+  beforeEach(() => {
     vi.restoreAllMocks();
   });
 
@@ -319,6 +324,16 @@ describe("the simulate button against its migrated contract", () => {
 
   beforeEach(() => {
     toastCalls.length = 0;
+  });
+
+  it.each([{}, {status:"simulated", mode:"drift", observations:50}])("does not confirm a missing or mismatched simulation", async body => {
+    routed(body);
+    renderWithQuery(<DriftPage />);
+    const button = await screen.findByRole("button", {name:"Simulate stable"});
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    await waitFor(() => expect(toastCalls.some(t => t.kind === "error")).toBe(true));
+    expect(toastCalls.some(t => t.kind === "success")).toBe(false);
   });
 
   /** The same routing, but the simulate call fails with a body. */
@@ -829,5 +844,21 @@ describe("DriftPage names the test each block actually runs (F056)", () => {
     const heading = Array.from(container.querySelectorAll(".eyebrow"))
       .find((n) => (n.textContent ?? "").startsWith("Kolmogorov-Smirnov"));
     expect(heading, "the KS block heading").toBeTruthy();
+  });
+});
+
+describe("monitoring permissions and missing data", () => {
+  beforeEach(() => vi.restoreAllMocks());
+  afterEach(() => useAuth.setState({ user: null }));
+  it.each([null, "specialist", "analyst", "viewer"] as const)("keeps %s read-only", async role => {
+    useAuth.setState({ user: role ? { username: "tester", user_id: "2", role } : null });
+    stubJson({ ...SERVER_DRIFT, status: "insufficient_data", drift_detected: false,
+      observations: 3, required_min_samples: 10, drift_score: 0, exists: true });
+    renderWithQuery(<DriftPage />);
+    expect(await screen.findByText("WAITING FOR DATA")).toBeVisible();
+    expect(screen.getByText(/At least 10 observations/)).toBeVisible();
+    expect(screen.queryByText("NO BASELINE")).toBeNull();
+    expect(screen.queryByRole("button", { name: /baseline|simulate/i })).toBeNull();
+    if (!role) expect(screen.getByRole("link", { name: /Sign in/ })).toHaveAttribute("href", "/login?next=%2Fdrift");
   });
 });

@@ -93,6 +93,10 @@ describe("the map components", () => {
     }
   });
 
+  it("bounds the no-wrap tile layer itself to avoid HTTP 400 outside the world", () => {
+    expect(read("MapPage.tsx")).toMatch(/<TileLayer\b[^>]*\bbounds=\{WORLD_BOUNDS\}/);
+  });
+
   it("stops the world map wrapping", () => {
     // `noWrap` is what actually prevents the repeat; the bounds alone did not.
     expect(read("MapPage.tsx")).toMatch(/\bnoWrap\b/);

@@ -66,14 +66,14 @@
 
 .ev-score-row{display:grid;grid-template-columns:1fr auto;gap:24px;align-items:end;
   padding-bottom:22px;border-bottom:1px solid var(--line);margin-bottom:22px}
-.ev-score{font-family:var(--f-display);font-size:clamp(72px,8vw,120px);line-height:.9;letter-spacing:-.035em;
+.ev-score{font-family:var(--f-display);font-size:clamp(64px,7vw,98px);line-height:1.16;letter-spacing:-.035em;
   background:linear-gradient(180deg,#FFFFFF 0%,#B7C4D6 100%);
   -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 .ev-score-sub{font:500 11px/1.2 var(--f-mono);letter-spacing:.2em;text-transform:uppercase;color:var(--faint);margin-top:8px}
 .ev-prob{text-align:right}
-.ev-prob .big{font-family:var(--f-display);font-size:clamp(40px,4.4vw,60px);line-height:1;letter-spacing:-.02em;color:var(--planet)}
+.ev-prob .big{font-family:var(--f-display);font-size:clamp(30px,3vw,42px);line-height:1.14;letter-spacing:-.02em;color:var(--text)}
 .ev-prob .lbl{font:500 10px/1 var(--f-mono);letter-spacing:.2em;text-transform:uppercase;color:var(--faint);margin-top:8px}
-.ev-prob-note{font-size:11px;line-height:1.45;max-width:260px;margin:8px 0 0 auto}
+.ev-prob-note{font-size:13px;line-height:1.45;max-width:280px;margin:8px 0 0 auto}
 
 .ev-bars{display:grid;grid-template-columns:repeat(3,1fr);gap:18px 28px}
 @media(max-width:760px){.ev-bars{grid-template-columns:1fr}}
@@ -237,3 +237,26 @@
 
 /* Drift page */
 
+
+.ev-provenance{margin:24px 0;padding-top:20px;border-top:1px solid var(--line-2);overflow-wrap:anywhere;line-height:1.5;font-size:14px}
+.ev-provenance h4,.ev-provenance h5{margin:18px 0 10px;font-size:15px}
+.ev-provenance dl,.ev-provenance ul{margin:0;padding:0;list-style:none}
+.ev-provenance dl>div{display:grid;grid-template-columns:minmax(122px,34%) minmax(0,1fr);gap:10px}
+.ev-provenance dl>div,.ev-provenance li{padding:10px 0;border-bottom:1px solid var(--line)}
+.ev-provenance dt,.ev-provenance p{color:var(--muted)}
+.ev-provenance dd{margin:0;font-variant-numeric:tabular-nums}
+.ev-provenance p{margin:10px 0}
+@media(max-width:620px){
+  .ev-grid,.ev-hero,.ev-score-row{grid-template-columns:minmax(0,1fr);gap:16px}
+  .ev-prob{text-align:left}
+  .ev-prob-note{margin-left:0;max-width:none}
+  .ev-hero-meta,.ev-result,.ev-hero-row .v,.ev-grid>*{min-width:0;overflow-wrap:anywhere}
+  .ev-hero-row{grid-template-columns:74px minmax(0,1fr);gap:10px}
+  .ev-provenance dl>div{grid-template-columns:1fr;gap:4px}
+}
+
+.ev-score-sub,.ev-prob .lbl{color:var(--muted);font-size:11px;letter-spacing:.1em;line-height:1.55}
+.ev-score-row{align-items:start}
+.ev-score-row .ev-pdf{grid-column:1/-1;margin:0;justify-self:start;min-height:36px}
+.ev-method,.ev-result [aria-label="Calculation model"]{font-size:14px;line-height:1.6;color:var(--muted);margin:18px 0}
+.ev-method{border-left:2px solid var(--planet);padding-left:12px}

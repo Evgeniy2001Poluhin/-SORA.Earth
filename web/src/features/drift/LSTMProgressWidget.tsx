@@ -36,7 +36,7 @@ export function LSTMProgressWidget() {
   // Query retains old data after failed refetch: the error takes precedence.
   if (isError) return (
     <div className="lstm-progress-widget pending">
-      <div className="widget-header"><h3>LSTM Training Progress</h3>
+      <div className="widget-header"><h3>Forecast data · LSTM</h3>
         <span className="badge pending">Unavailable</span></div>
       <p>Status could not be determined.</p>
     </div>
@@ -52,10 +52,11 @@ export function LSTMProgressWidget() {
 
   return (
     <div className={`lstm-progress-widget ${active ? "ready" : "pending"}`}>
-      <div className="widget-header"><h3>LSTM Training Progress</h3>
+      <div className="widget-header"><h3>Forecast data · LSTM</h3>
         <span className={`badge ${active ? "ready" : "pending"}`}>{label}</span></div>
+      <p>Recorded points in the forecast series. The drift monitor above counts incoming feature observations separately.</p>
       {progress === null ? <p>Observation count unknown; {data.samples} series rows.</p> : (
-        <div className="progress-bar-container">
+        <div className="progress-bar-container" role="progressbar" aria-label="Recorded points for training" aria-valuenow={Math.min(progress, 100)}>
           <div className="progress-bar-fill" style={{ width: `${Math.min(progress, 100)}%`, backgroundColor: active ? "#2FE0A6" : "#F5C84B" }} />
           <span className="progress-label">{observed} / {data.threshold} observations ({progress.toFixed(1)}%)</span>
         </div>
@@ -66,7 +67,7 @@ export function LSTMProgressWidget() {
       {data.reason_code === "ensemble_fit_failed" && <p>Ensemble fit failed; LSTM membership is unknown.</p>}
       {active && <p>LSTM is active in ensemble for this fitted series.</p>}
       <div style={{ fontSize: 13 }}>
-        <strong>Fitted models:</strong> {data.models_active?.join(", ") || "unknown"}<br />
+        <strong>Fitted models:</strong> {Array.isArray(data.models_active) && data.models_active.length ? data.models_active.join(", ") : "unknown"}<br />
         <strong>Weights:</strong> LSTM {share(data.weights?.lstm)}, Prophet {share(data.weights?.prophet)}
       </div>
       <div className="widget-footer"><span className="info-text">

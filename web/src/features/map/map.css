@@ -124,7 +124,7 @@
   border-bottom: 1px solid var(--line) !important;
   width: 30px !important;
   height: 30px !important;
-  line-height: 30px mportant;
+  line-height: 30px !important;
   font-size: 18px !important;
   font-weight: 600 !important;
   text-align: center !important;
@@ -337,20 +337,70 @@
 
 /* F071/F072: a value that is not measured is shown as such, in the muted tone. */
 .esg-tooltip .tip-nodata { color: #8d9a94 !important; font-style: italic; font-weight: 400 !important; }
-/* F070: the source line. A static reference value is italic and muted, so it
-   does not read like the live figures above it. */
-.esg-tooltip .tip-source { margin-top: 4px; font-size: 11px; }
-.esg-tooltip .tip-source-static { color: #8d9a94 !important; font-style: italic; }
-.esg-tooltip .tip-status { margin-top: 4px; font-size: 11px; color: #b8c4bf !important; }
-.esg-tooltip .tip-missing { margin-top: 6px; font-size: 11px; color: #b8c4bf !important; }
-/* C8 part 3: the reasons a country is incomplete, one per line. */
-.esg-tooltip .tip-reasons { list-style: none; padding-left: 0; margin-top: 6px; }
-.esg-tooltip .tip-reasons li { margin-top: 3px; }
-/* C8 part 3: the pinned-data notice, shown when the earliest expiry is near or past. */
-.map-expiry-notice { color: #b45309; font-weight: 600; }
-/* C8 part 2: each scored input's value, year and source. Wraps, since sources are long. */
-.esg-tooltip .tip-inputs { margin: 6px 0 0; padding: 0; list-style: none; font-size: 11px; color: #b8c4bf !important; max-width: 280px; }
-.esg-tooltip .tip-inputs li { margin-top: 3px; overflow-wrap: anywhere; }
-.esg-tooltip .tip-inputs li span { color: #ffffff !important; font-weight: 600; }
 /* F073: which kind of source the aggregates use, and how many countries. */
 .map-scope { font-size: 12px; opacity: .7; margin: 4px 0 0; }
+
+/* Full source text belongs to the inspector. Leaflet tooltips inherit nowrap. */
+.map-tools,.country-actions,.map-tools label,.world-workspace .tip-name,
+.world-workspace .tip-score,.world-workspace .tip-rows>div{display:flex;align-items:center;gap:10px}
+.map-tools,.country-actions,.world-workspace .tip-rows>div{justify-content:space-between}
+.map-tools{flex-wrap:wrap}
+.map-tools label{font-size:13px;color:var(--muted)}
+.map-tools select,.map-tools button,.country-actions button{background:var(--bg-2);color:var(--text);border:1px solid var(--line-2);border-radius:8px;font:inherit;padding:8px 12px;min-height:40px}
+.map-tools select{max-width:60vw}
+.map-tools button,.country-actions button{cursor:pointer;font-size:14px}
+.map-tools button:hover,.country-actions button:hover{border-color:var(--planet)}
+.map-expiry-notice{margin:12px 0;padding:10px 14px;border:1px solid var(--line-2);border-left:3px solid var(--sun);color:var(--sun);border-radius:6px;opacity:1;font-size:13px;line-height:1.55}
+.world-workspace{display:flex;align-items:stretch;gap:12px;--map-h:clamp(370px,65vh,610px)}
+.world-stage{position:relative;isolation:isolate;flex:1;min-width:0;height:var(--map-h)}
+.country-preview{position:absolute;z-index:1010;pointer-events:none;width:204px;padding:12px 14px;border:1px solid #35443f;background:#0e1515f7;box-shadow:0 6px 24px #0005;border-radius:12px;color:#f5fbfb;font:13px/1.35 var(--f-sans)}
+.world-workspace .tip-name{font-weight:620;font-size:15px;overflow-wrap:anywhere;line-height:1.2}
+.tip-flag{border-radius:50%;width:9px;height:9px;flex-shrink:0}
+.world-workspace .tip-score{margin:5px 0}
+.tip-score-num{font-size:18px;font-weight:600}
+.tip-score-band,.tip-cta{font-size:12px;color:#b8c5c3}
+.tip-cta{margin-top:7px}
+.tip-bar{height:4px;border-radius:2px;overflow:hidden;background:var(--line-2);margin-bottom:9px}
+.tip-bar-fill{height:100%}
+.world-workspace .tip-rows>div{font-size:13px;line-height:1.55}
+.country-details{flex:0 0 min(340px,37%);max-height:var(--map-h);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line-2);border-radius:var(--r-lg);padding:16px 18px;background:var(--bg-2);overflow-wrap:anywhere;font-size:13px}
+.country-actions{margin-bottom:16px}
+.country-actions button{min-width:40px;font-size:18px;line-height:1}
+.country-actions a{background:var(--planet);color:var(--bg);font-weight:620;border-radius:9px;padding:10px 12px}
+.country-details .tip-name{font-size:20px}
+.country-details .tip-score-band,.tip-inputs,.tip-source,.tip-missing{color:var(--muted)}
+.country-details .tip-score-num{font-size:24px}
+.country-details .tip-rows>div{padding-block:5px}
+.tip-inputs,.tip-reasons{list-style:none;padding:0;margin:12px 0}
+.tip-inputs li,.tip-reasons li,.tip-source{border-top:1px solid var(--line-2);padding:10px 0;line-height:1.52}
+.tip-inputs span{display:block;color:var(--text);font-weight:610}
+.top-list li a::after{content:"";position:absolute;inset:0}
+.top-list li{position:relative}
+.top-list li a{color:inherit}
+.top-list .map-scope{padding:10px 18px}
+@media(max-width:820px){
+  .map-page{padding:0}
+  .world-workspace{display:block;--map-h:clamp(355px,51vh,470px)}
+  .country-details{margin-top:10px;max-height:none}
+  .map-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:8px;padding:12px}
+  .map-legend .legend-item{gap:5px;font-size:12px}
+  .map-stats{grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:8px}
+  .map-stats .stat{min-width:0;padding:12px 10px;overflow-wrap:anywhere}
+  .map-stats .stat b{font-size:19px}
+}
+
+.ru-dialog{--text:#f4f6f8;--muted:#a9b5b9;--line:#25312f;--bg-1:#0c1112;--bg-2:#151c1c;--bg-3:#202927;color:var(--text)}
+.ru-note{font-size:12px;color:#aab8b6;margin:6px 0}
+.ru-dialog button{min-height:32px}
+@media(max-width:850px){
+  .ru-dialog{padding:8px!important}
+  .ru-dialog>div{height:94dvh!important;max-width:100%}
+  .ru-dialog header,.ru-dialog header>div+div{flex-wrap:wrap;gap:6px!important}
+  .ru-dialog header{padding:10px 12px!important}
+  .ru-dialog header>div+div{width:100%}
+  .ru-dialog input{flex:1 1 155px;min-width:0;width:100%!important}
+  .ru-dialog header+div{padding:8px 12px!important;gap:6px!important;flex-wrap:nowrap!important;overflow-x:auto}
+  .ru-canvas{flex-direction:column;overflow:auto}
+  .ru-canvas>div{min-height:240px}
+  .ru-canvas aside{width:100%!important;max-height:46%;flex-shrink:0;border-top:1px solid #293331}
+}

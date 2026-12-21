@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate, Link } from "react-router-dom";
 import { Shell } from "./Shell";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { HomePage } from "@/features/home/HomePage";
@@ -42,6 +42,14 @@ function PageLoader() {
  */
 function Guarded({ path, children }: { path: string; children: ReactNode }) {
   const user = useAuth((s) => s.user);
+  if (!user && path === "/history") {
+    return <section className="shell-access">
+      <div className="eyebrow">Saved evaluations</div>
+      <h1 className="display">History</h1>
+      <p>Sign in to find your saved projects, compare variants and download reports.</p>
+      <Link to="/login?next=%2Fhistory">Sign in to open history →</Link>
+    </section>;
+  }
   if (!canOpen(path, user)) {
     return (
       <div className="card-body" role="alert" style={{ padding: 32, maxWidth: 560, margin: "0 auto" }}>

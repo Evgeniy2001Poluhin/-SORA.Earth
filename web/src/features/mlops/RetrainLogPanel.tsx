@@ -5,7 +5,7 @@ import { useAuth } from "@/store/auth";
 
 export function RetrainLogPanel() {
   const user = useAuth((s) => s.user);
-  const enabled = !!user;
+  const enabled = user?.role === "admin";
   const q = useQuery({
     queryKey: ["admin-retrain-log"],
     queryFn: adminApi.retrainLog,
@@ -13,6 +13,7 @@ export function RetrainLogPanel() {
     refetchInterval: 30000,
   });
 
+  if (user && !enabled) return null;
   if (!enabled) {
     return (
       <div className="kpi locked-tile" style={{ pointerEvents: "auto", opacity: 1 }}>

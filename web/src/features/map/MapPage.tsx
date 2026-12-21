@@ -1,13 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MapContainer, TileLayer, CircleMarker, Tooltip, AttributionControl } from "react-leaflet";
-import { useNavigate } from "react-router-dom";
+import { MapContainer, TileLayer, CircleMarker, AttributionControl } from "react-leaflet";
+import { Link } from "react-router-dom";
 import "leaflet/dist/leaflet.css";
 import {
   TILE_URL, TILE_ATTRIBUTION, TILE_MAX_NATIVE_ZOOM, WORLD_BOUNDS,
 } from "./tiles";
 import { api } from "@/api/client";
 import "./map.css";
-import { useEffect, useMemo, useState } from "react";
+import { ResizeMap } from "./ResizeMap";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import RussiaMapModal from "./RussiaMapModal";
 import CountryTooltipBody from "./CountryTooltipBody";
 import { useUtcNow } from "./useUtcNow";
@@ -47,7 +48,10 @@ function expiryDatesOfPayload(payload: MapData | undefined): string[] {
 
 export default function MapPage() {
   const [ruOpen, setRuOpen] = useState(false);
-  const nav = useNavigate();
+  const closeRussia = useCallback(() => setRuOpen(false), []);
+  // Keep the code, never a copy of the country. Open cards must expire too.
+  const [selectedCode, selectCode] = useState("");
+  const [hover, setHover] = useState<{code: string; x: number; y: number} | null>(null);
   const queryClient = useQueryClient();
   const { data, isLoading, error, dataUpdatedAt } = useQuery({
     queryKey: MAP_KEY,
@@ -77,13 +81,17 @@ export default function MapPage() {
   if (error) return <div className="map-page"><p className="err">ESG map unavailable: the country scores could not be loaded.</p></div>;
   // #236: `{}` is truthy, so this passed an empty 200 to
   // `data.countries.filter` and blanked the map.
-  if (!data || !Array.isArray(data.countries)) return null;
+  if (!data || !Array.isArray(data.countries) || !data.bands) {
+    return <p role="alert">Map data is incomplete. Reload the page to try again.</p>;
+  }
 
   // A score whose input has expired by this clock is withheld: never drawn, ranked or averaged.
   const countries = withClientExpiry(data.countries, nowMs);
   // Leaders, top-N and averages are over scored countries only. See countryData.ts.
   const scope = aggregateScopeOf(countries);
   const ranked = byEsgDesc(scope.included);
+  const selected = countries.find(c => c.code === selectedCode);
+  const preview = hover && countries.find(c => c.code === hover.code);
   const leaders = scope.included.filter(c => c.band === "leader").length;
   const average = meanScore(scope.included);
   const expiryNotice = expiredOn !== null
@@ -98,7 +106,7 @@ export default function MapPage() {
         <div>
           <h1>Global ESG Map</h1>
           <p className="muted">
-            N = {scope.included.length} of {scope.total} countries have a score. Click a marker to evaluate.
+            N = {scope.included.length} of {scope.total} countries have a score. Select a marker to inspect the data or evaluate a project.
           </p>
           <p className="map-scope">Leaders, top and average: {scope.label}</p>
           {data.table_available === false ? (
@@ -128,11 +136,19 @@ export default function MapPage() {
             </>
           )}
         </div>
-        <button onClick={() => setRuOpen(true)}
-          style={{ marginTop: 8, padding: "6px 14px", borderRadius: 6,
-            background: "#1a1d20", border: "1px solid #2a2e33", color: "var(--text)", cursor: "pointer" }}>
-          🇷🇺 Россия — карта регионов
-        </button>
+        <div className="map-tools">
+          <label>Country
+            <select value={selected?.code ?? ""} onChange={event => selectCode(event.target.value)}>
+              <option value="">Select a country</option>
+              {countries.slice().sort((a,b) => a.name.localeCompare(b.name)).map(c =>
+                <option key={c.code} value={c.code}>{c.name}</option>
+              )}
+            </select>
+          </label>
+          <button type="button" onClick={() => setRuOpen(true)}>
+            🇷🇺 Россия — карта регионов
+          </button>
+        </div>
       </header>
 
       <div className="map-legend">
@@ -140,7 +156,7 @@ export default function MapPage() {
           <div key={band} className="legend-item">
             <span className="dot pulse" style={{ background: color }} />
             <span>{band}</span>
-            <em>{data.bands[band]}</em>
+            <em>{data.bands[band] ?? "—"}</em>
           </div>
         ))}
         <div className="legend-item">
@@ -150,7 +166,17 @@ export default function MapPage() {
         </div>
       </div>
 
-      <div className="map-wrap">
+      <div className="world-workspace">
+      <div className="map-wrap world-stage" onMouseLeave={() => setHover(null)}>
+        {hover && preview && (
+          <div className="country-preview" role="tooltip" style={{
+            left: `clamp(8px, ${hover.x - 102}px, 100% - 212px)`,
+            top: hover.y < 186 ? `min(${hover.y + 12}px, 100% - 194px)` : undefined,
+            bottom: hover.y < 186 ? undefined : `calc(100% - ${hover.y - 12}px)`,
+          }}>
+            <CountryTooltipBody country={preview} compact />
+          </div>
+        )}
         {/* `worldCopyJump` is gone with the repeating world it was there for:
             it moves the view to the nearest copy, and `noWrap` below leaves
             only one. The default `attributionControl` is left off the
@@ -169,9 +195,10 @@ export default function MapPage() {
           attributionControl={false}
           maxBounds={WORLD_BOUNDS}
           maxBoundsViscosity={1.0}
-          style={{ height: 600, width: "100%", background: "var(--bg-1)" }}
+          style={{ height: "100%", width: "100%", background: "var(--bg-1)" }}
         >
           <AttributionControl prefix={false} />
+          <ResizeMap focus={selected} />
           {/* `noWrap` is what stops the world repeating. Without it the tile
               layer keeps painting copies past the bounds, while the markers
               exist once and appear on the first copy only. */}
@@ -179,6 +206,7 @@ export default function MapPage() {
             url={TILE_URL}
             attribution={TILE_ATTRIBUTION}
             maxNativeZoom={TILE_MAX_NATIVE_ZOOM}
+            bounds={WORLD_BOUNDS}
             noWrap
           />
 
@@ -195,21 +223,29 @@ export default function MapPage() {
                   color: "#ffffff",
                   fillColor: incomplete ? NEUTRAL_COLOR : (c.band ? BAND_COLOR[c.band] : undefined) || NEUTRAL_COLOR,
                   fillOpacity: incomplete ? 0.5 : 1,
-                  weight: 1,
+                  weight: selected?.code === c.code ? 3 : 1,
                   opacity: 0.9,
                   dashArray: incomplete ? "2 3" : undefined,
                 }}
                 eventHandlers={{
-                  click: () => nav("/evaluate?country=" + encodeURIComponent(c.name)),
+                  mouseover: ({ containerPoint }) => setHover({ code: c.code, x: containerPoint.x, y: containerPoint.y }),
+                  mouseout: () => setHover(null),
+                  click: () => { selectCode(c.code); setHover(null); },
                 }}
-              >
-                <Tooltip direction="top" offset={[0, -6]} opacity={1} className="esg-tooltip">
-                  <CountryTooltipBody country={c} meanings={data.esg_source_meanings} />
-                </Tooltip>
-              </CircleMarker>
+              />
             );
           })}
         </MapContainer>
+      </div>
+      {selected && (
+        <aside className="country-details" aria-label="Country details" key={selected.code}>
+          <div className="country-actions">
+            <Link to={"/evaluate?country=" + encodeURIComponent(selected.name)}>Evaluate project →</Link>
+            <button type="button" aria-label="Close country details" onClick={() => selectCode("")}>×</button>
+          </div>
+          <CountryTooltipBody country={selected} meanings={data.esg_source_meanings} />
+        </aside>
+      )}
       </div>
 
       <section className="top-list">
@@ -219,17 +255,16 @@ export default function MapPage() {
           {ranked.slice(0, 10).map((c, i) => (
             <li
               key={c.code}
-              onClick={() => nav("/evaluate?country=" + encodeURIComponent(c.name))}
               style={{ borderLeft: `3px solid ${(c.band && BAND_COLOR[c.band]) || NEUTRAL_COLOR}` }}
             >
               <span className="rank">#{i + 1}</span>
-              <b>{c.name}</b>
+              <Link to={"/evaluate?country=" + encodeURIComponent(c.name)}><b>{c.name}</b></Link>
               <em>{c.esg}</em>
             </li>
           ))}
         </ol>
       </section>
-      <RussiaMapModal open={ruOpen} onClose={() => setRuOpen(false)} />
+      <RussiaMapModal open={ruOpen} onClose={closeRussia} />
     </div>
   );
 }

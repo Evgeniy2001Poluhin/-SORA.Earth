@@ -14,3 +14,17 @@
 .mlops-chip{background:var(--bg-3)!important;border-color:var(--line)!important;color:var(--muted)}
 .mlops-table{background:var(--line)!important}
 .mlops-row{background:var(--bg-2)!important}
+
+.mlops-page{padding:clamp(0px,4vw - 15px,32px);overflow-wrap:anywhere}
+.mlops-panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.mlops-page .kpi-grid{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+.mlops-page .kpi-grid .kpi{min-width:0}
+.mlops-page .mlops-table,.mlops-page .mlops-section{overflow-x:auto;min-width:0}
+.mlops-page .mlops-row{min-width:670px}
+@media(max-width:840px){.mlops-panels{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:460px){
+ .mlops-page .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .mlops-page .kpi{padding:10px}
+ .mlops-page .kpi-val{white-space:normal}
+ .mlops-page .kpi-lbl{letter-spacing:.08em}
+}

@@ -97,21 +97,37 @@ function formatPeriod(input: Input): string {
 
 export default function RegionDetail() {
   const { code = "" } = useParams();
+  return <Region key={code} code={code} />;
+}
+
+function Region({ code }: { code: string }) {
   const [data, setData] = useState<RegionDetailData | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState(false);
+  const [attempt, retry] = useState(0);
 
   useEffect(() => {
-    fetch("/api/v1/map/russia/" + code)
-      .then(r => r.json())
-      .then(d => setData(d))
-      .catch(e => setErr(String(e)));
-  }, [code]);
+    const controller = new AbortController();
+    fetch("/api/v1/map/russia/" + encodeURIComponent(code), { signal: controller.signal })
+      .then(async r => {
+        if (r.status === 404) return { error: "not_found" };
+        if (!r.ok) throw new Error();
+        const d = await r.json();
+        if (!d || (!d.error && !d.detail && (d.region?.code !== code || typeof d.region?.name !== "string"
+          || !Array.isArray(d.sources_used) || !Array.isArray(d.sources_missing)
+          || (d.inputs != null && !Array.isArray(d.inputs))))) throw new Error();
+        return d;
+      })
+      .then(d => { if (!controller.signal.aborted) setData(d); })
+      .catch(() => { if (!controller.signal.aborted) setErr(true); });
+    return () => controller.abort();
+  }, [code, attempt]);
 
-  if (err) return <div className="rd-page" style={{ color: RED }}>Error: {err}</div>;
+  if (err || data?.error || data?.detail) return <div className="rd-page">
+    <Link to="/map" className="rd-back">← Back to map</Link>
+    <p role="alert">{err ? "Could not load region data." : "Region not found: " + code}</p>
+    {err && <button className="theme-toggle" onClick={() => { setErr(false); retry(n => n+1); }}>Retry</button>}
+  </div>;
   if (!data) return <div className="rd-page" style={{ color: "var(--muted)" }}>Loading {code}...</div>;
-  if (data.error || data.detail) {
-    return <div className="rd-page" style={{ color: "var(--muted)" }}>Region not found: {code}</div>;
-  }
 
   const esg = data.esg;
   const kpis = esg ? [

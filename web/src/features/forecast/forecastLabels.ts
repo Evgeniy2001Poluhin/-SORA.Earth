@@ -47,3 +47,23 @@ export function historySpan(history: ReadonlyArray<{ ds: string }>): string {
   if (n === 1) return `1 calendar day, ${history[0].ds}`;
   return `${n} calendar days, ${history[0].ds} → ${history[n - 1].ds}; days without an evaluation are interpolated`;
 }
+
+/** A successful HTTP status alone does not make a series safe to plot. */
+export function checkedSeries<T extends {
+  history: {ds:string; y:number}[];
+  forecast: {ds:string; yhat:number; yhat_lower:number; yhat_upper:number}[];
+  model:string;
+  metadata?:{ models_used?:string[]; avg_ci_width?:number; slope_per_day?:number; } | null;
+}>(result: T): T {
+  const validDate = (ds: string) => typeof ds === "string" && Number.isFinite(Date.parse(ds));
+  const meta = result?.metadata;
+  if (!result || typeof result.model !== "string"
+    || !Array.isArray(result.history) || !Array.isArray(result.forecast)
+    || !result.history.every(p => p && validDate(p.ds) && Number.isFinite(p.y))
+    || !result.forecast.every(p => p && validDate(p.ds) && [p.yhat,p.yhat_lower,p.yhat_upper].every(Number.isFinite) && p.yhat_lower <= p.yhat_upper)
+    || (meta?.models_used != null && (!Array.isArray(meta.models_used) || !meta.models_used.every(v => typeof v === "string")))
+    || [meta?.avg_ci_width,meta?.slope_per_day].some(v => v != null && !Number.isFinite(v))) {
+    throw new Error("Cannot verify forecast data.");
+  }
+  return result;
+}

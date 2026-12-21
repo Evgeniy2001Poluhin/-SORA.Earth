@@ -15,7 +15,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { historyApi, IncompleteHistoryError, linkedOriginalId, repeatedNames } from "@/api/endpoints/history";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { evaluateApi, SaveNotConfirmedError, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, ExplainResponse, RiskLevel } from "@/api/types";
@@ -61,15 +61,6 @@ const riskTone: Record<RiskLevel,string> = { Low:"low", Medium:"med", High:"high
 class EvaluationIdMismatchError extends Error {}
 const MISSING_TOTAL_SCORE = "The response did not include a usable ESG score.";
 
-function useCountUp(target:number, duration=900) {
-  const [v, setV] = useState(0);
-  useEffect(()=>{ let raf=0; const start=performance.now();
-    const tick=(t:number)=>{ const k=Math.min(1,(t-start)/duration); const e=1-Math.pow(1-k,3);
-      setV(target*e); if(k<1) raf=requestAnimationFrame(tick); };
-    raf=requestAnimationFrame(tick); return ()=>cancelAnimationFrame(raf);
-  },[target,duration]); return v;
-}
-
 /** What one Calculate or Calculate-and-save produced: the inputs actually
  *  submitted, the answer to that very call, and whether the server confirmed a
  *  save. The result card, What-If and the PDF read these, never the form, which
@@ -112,14 +103,25 @@ function simulationFailure(error: unknown, requested?: number): "no_scores" | "u
 }
 
 export function EvaluatePage() {
-  const { data: countries } = useQuery({ queryKey:["countries"], queryFn: evaluateApi.countries });
+  const [params] = useSearchParams();
+  const requested = params.has("snapshot") ? [] : params.getAll("country");
+  return <EvaluationWorkspace key={JSON.stringify(requested)} requested={requested} />;
+}
+
+function EvaluationWorkspace({ requested }: { requested: string[] }) {
+  const { data: countries, isError: countryError, refetch: reloadCountries } = useQuery({ queryKey:["countries"], queryFn: evaluateApi.countries });
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
   const phase = useAuth((s) => s.phase);
   const epoch = useAuth((s) => s.epoch);
   const canSave = saveAccess(user);
-  const [form, setForm] = useState<EvaluateRequest>(PRESETS[0].body);
-  const [activePreset, setActivePreset] = useState("solar");
+  // Use only canonical names from the calculation API. An unknown, repeated
+  // or still-loading map selection must never silently submit the sample country.
+  const [draft, setForm] = useState<EvaluateRequest | null>(null);
+  const fromMap = requested.length > 0;
+  const picked = requested.length === 1 && countries && Object.hasOwn(countries, requested[0]) ? requested[0] : "";
+  const form = draft ?? (fromMap ? { ...PRESETS[0].body, country: picked } : PRESETS[0].body);
+  const [activePreset, setActivePreset] = useState(fromMap ? "" : "solar");
   const [inputSource, setInputSource] = useState<{
     linkedId: number | null; macro: boolean; account: string | null; epoch: number;
   } | null>(null);
@@ -230,10 +232,8 @@ export function EvaluatePage() {
   const probabilityNote = formula ? FORMULA_PROBABILITY_NOTE : identity ? SUCCESS_PROBABILITY_NOTE : UNRECORDED_PROBABILITY_NOTE;
   const estimateText = formula ? "formula-based estimate" : identity ? "experimental ML estimate" : "unverified probability source";
   const explanationMatch = compareModelPrediction({ model_identity: identity, success_probability: result?.success_probability }, explain);
-  const score = useCountUp(result?.total_score ?? 0);
   const rawProbability = result?.success_probability;
   const probability = isProbabilityPercent(rawProbability) ? rawProbability : undefined;
-  const prob = useCountUp(probability ?? 0);
   const probabilityUnavailable = rawProbability == null
     ? "Success probability was not returned."
     : "Invalid probability. Expected a percentage from 0 to 100.";
@@ -251,7 +251,7 @@ export function EvaluatePage() {
   const countryList = useMemo(()=> countries ? Object.keys(countries).sort() : [], [countries]);
   const setField = <K extends keyof EvaluateRequest>(k: K, v: EvaluateRequest[K]) => {
     if (form[k] === v) return;
-    setForm(current => ({ ...current, [k]: v }));
+    setForm(current => ({ ...(current ?? form), [k]: v }));
     setActivePreset("");
   };
   const applyPreset = (id:string) => { const p=PRESETS.find(x=>x.id===id); if(!p) return; setForm(p.body); setActivePreset(id); setInputSource(null); };
@@ -443,6 +443,13 @@ export function EvaluatePage() {
                 The form uses the project formula and omits the original macro indicators. The two scores are not directly comparable.
               </p>
             )}
+            {countryError && <p role="alert" className="ev-draft-changes">Could not load countries.{" "}
+              <button type="button" className="ev-tab" onClick={() => void reloadCountries()}>Retry countries</button></p>}
+            {fromMap && !countryError && !draft && <p className="ev-draft-changes" role="note">
+              {picked ? "Country selected on the map. The remaining fields are example values. Check them before calculating."
+                : countries ? "The map selection does not match a single supported country. Choose one below."
+                : "Waiting for the list of supported countries."}
+            </p>}
             <div className="ev-presets" role="group" aria-label="Project examples">
               {PRESETS.map(p => <button key={p.id} aria-pressed={activePreset === p.id} className={activePreset===p.id?"active":""} onClick={()=>applyPreset(p.id)}>{p.label}</button>)}
             </div>
@@ -546,11 +553,11 @@ export function EvaluatePage() {
                 <p style={{color:"var(--muted)",fontSize:13,marginBottom:22}}>Weighted index across environment, social and economic axes{typeof result.region === "string" && result.region && ` · region ${result.region}`}</p>
                 <div className="ev-score-row">
                   <div>
-                    <div className="ev-score tabular">{fmtNum(score,1)}</div>
+                    <div className="ev-score tabular">{fmtNum(result.total_score,1)}</div>
                     <div className="ev-score-sub">/ 100 · ESG SCORE</div>
                   </div>
                   <div className="ev-prob" title={probability === undefined ? probabilityUnavailable : probabilityNote}>
-                    <div className="big tabular">{probability === undefined ? "—" : fmtNum(prob,1) + "%"}</div>
+                    <div className="big tabular">{probability === undefined ? "—" : fmtNum(probability,1) + "%"}</div>
                     <div className="lbl">{probabilityLabel}</div>
                     <div className="ev-prob-note muted">{probability === undefined ? probabilityUnavailable : probabilityNote}</div>
                   </div>
@@ -569,6 +576,8 @@ export function EvaluatePage() {
                   <Bar kind="soc" k="Social"      v={result.social_score}/>
                   <Bar kind="eco" k="Economic"    v={result.economic_score}/>
                 </div>
+                {result.calculation_provenance?.methodology?.id === "sora-esg-project-v1" &&
+                  <p className="ev-method">The project index uses economic factors as its third component. The total includes a duration adjustment and uses unrounded components. A larger budget can raise the economic score without increasing CO₂ savings.</p>}
                 {result.calculation_provenance && (
                   <CalculationProvenancePanel provenance={result.calculation_provenance} source={source} stored={run.save.kind === "saved"} />
                 )}
@@ -584,11 +593,8 @@ export function EvaluatePage() {
           )}
         </section>
 
-        <AnimatePresence>
           {result && run && (
-            <motion.section className="card ev-shap" aria-labelledby="ev-shap-title"
-              initial={{opacity:0,y:16}} animate={{opacity:1,y:0}} exit={{opacity:0}}
-              transition={{duration:.4,ease:[.16,1,.3,1]}}>
+            <section className="card ev-shap" aria-labelledby="ev-shap-title">
               <div className="card-head">
                 <h3 id="ev-shap-title">SHAP · Feature contributions</h3>
                 {identity && probability !== undefined && <span className="eyebrow">RandomForest</span>}
@@ -624,9 +630,8 @@ export function EvaluatePage() {
                   </>
                 )}
               </div>
-            </motion.section>
+            </section>
           )}
-        </AnimatePresence>
       </div>
     </div>
   );

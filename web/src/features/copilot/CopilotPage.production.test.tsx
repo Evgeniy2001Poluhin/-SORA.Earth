@@ -168,7 +168,16 @@ const callsTo = (stub: ReturnType<typeof backend>, suffix: string) =>
 
 const shapOf = (call: { body: unknown }) => (call.body as { shap_values: unknown }).shap_values;
 
+it("does not fetch private chat history for a guest", async () => {
+  useAuth.setState({ user: null });
+  const stub = backend();
+  const {container} = renderPage();
+  expect(container.querySelector(".sessions-sidebar")).toBeNull();
+  expect(callsTo(stub, "/copilot/sessions")).toHaveLength(0);
+});
+
 describe("CopilotPage (production path)", () => {
+  beforeEach(() => useAuth.setState({user: ANALYST}));
   beforeEach(() => {
     vi.restoreAllMocks();
     try { localStorage.clear(); } catch { /* not fatal */ }
@@ -243,6 +252,15 @@ describe("CopilotPage (production path)", () => {
     expect(alert).toHaveTextContent("No explanation was generated");
     expect(alert).toHaveTextContent("No SHAP values came back");
     expect(callsTo(stub, "/copilot/explain")).toHaveLength(0);
+  });
+
+  it("explains an assistant outage without printing the transport body", async () => {
+    backend({ copilot: () => json({ detail: "internal transport text" }, 503) });
+    renderPage();
+    await generate();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("assistant is unavailable");
+    expect(alert).not.toHaveTextContent(/API 503|internal transport text/);
   });
 
   // F017: the same stop applies to the streaming path.

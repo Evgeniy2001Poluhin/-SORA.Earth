@@ -11,7 +11,7 @@
  * Measured with a transport stub returning the early-return body.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -132,4 +132,18 @@ describe("ForecastPage: what the numbers and labels claim", () => {
     expect(container.textContent).toContain("10.000");
     expect(container.textContent).not.toContain("±");
   });
+});
+
+it("does not render a chart or print the response for an invalid series", async () => {
+  stubJson({ model: "linear", history: [], forecast: [{ds:"2026-09-10", yhat:"bad", yhat_lower:3, yhat_upper:7}] });
+  renderWithQuery(<MemoryRouter><ForecastPage /></MemoryRouter>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Forecast unavailable");
+  expect(screen.getByRole("button",{name:"Retry"})).toBeEnabled();
+});
+
+it("shows a real zero in the forecast and omits unavailable weights", async () => {
+  stubJson({ model: "ensemble", history: [{ds:"2026-09-09",y:2}], forecast: [{ds:"2026-09-10",yhat:0,yhat_lower:0,yhat_upper:1}],metadata:{weights:{prophet:1}} });
+  const {container} = renderWithQuery(<MemoryRouter><ForecastPage /></MemoryRouter>);
+  await waitFor(() => expect(container.textContent).toContain("0.0"));
+  expect(container.textContent).not.toContain("NaN");
 });

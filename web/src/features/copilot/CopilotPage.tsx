@@ -1,3 +1,5 @@
+import { ApiError } from "@/api/client";
+import { useAuth } from "@/store/auth";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { MarkdownAnswer } from "./MarkdownAnswer";
 import { SessionsSidebar } from "./SessionsSidebar";
@@ -109,10 +111,15 @@ function requestFor(v: FormValues, shap_values: CopilotShapValue[]): CopilotRequ
 }
 
 function failureText(e: unknown): string {
-  return e instanceof ExplainUnavailableError ? e.message : errorMessage(e);
+  if (e instanceof ExplainUnavailableError) return e.message;
+  if (e instanceof ApiError && e.status === 401) return "Sign in again to continue.";
+  if (e instanceof ApiError && e.status === 403) return "This action is unavailable for your role.";
+  if (e instanceof ApiError && e.status === 422) return "Check the project inputs and try again.";
+  return "The assistant is unavailable. Try again later.";
 }
 
 export function CopilotPage() {
+  const signedIn = useAuth(s => Boolean(s.user));
   const { register, handleSubmit, reset, control } = useForm<FormValues>({ defaultValues: PRESETS.HIGH });
   const [result, setResult] = useState<ShownResult | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -164,7 +171,7 @@ export function CopilotPage() {
       toast.success("Loaded chat");
     } catch (e: unknown) {
       if (isSessionEnded(e) || !mounted.current) return;
-      toast.error("Load failed: " + errorMessage(e));
+      toast.error("Load failed: " + failureText(e));
     }
   }, []);
 
@@ -261,7 +268,7 @@ export function CopilotPage() {
         toast("Stream stopped");
       } else {
         setFailure(failureText(e));
-        toast.error(e instanceof ExplainUnavailableError ? failureText(e) : "Stream failed: " + errorMessage(e));
+        toast.error(e instanceof ExplainUnavailableError ? failureText(e) : "Stream failed: " + failureText(e));
       }
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
@@ -273,18 +280,18 @@ export function CopilotPage() {
 
   return (
     <div className="copilot-layout">
-      <SessionsSidebar
+      {signedIn && <SessionsSidebar
         currentId={currentSessionId}
         onSelect={loadSession}
         onNew={newChat}
         refreshToken={sidebarTick}
-      />
+      />}
       <div className="copilot-main">
     <div className="copilot-page">
       <div className="copilot-hero">
         <div className="eyebrow">AI Co-Pilot · Explainability Layer</div>
         <h1>Why this <em>prediction</em>?</h1>
-        <p>Translate raw SHAP attributions and probability scores into human-readable executive summaries with drivers, risks, and recommendations for funding decisions.</p>
+        <p>Explore which inputs influenced this experimental estimate. Check the explanation against the project data before using it. The model has not been validated for funding decisions.</p>
       </div>
 
       <div className="copilot-grid">

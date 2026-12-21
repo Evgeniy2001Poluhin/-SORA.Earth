@@ -1,3 +1,4 @@
+import { checkedSeries } from "./forecastLabels";
 import { useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
@@ -5,6 +6,7 @@ import {
   Tooltip, Legend, ResponsiveContainer, ReferenceLine,
 } from "recharts";
 import { api } from "@/api/client";
+import "../map/map.css";
 import { bandLabel, historySpan, lastObservationLabel, type IntervalLevel } from "./forecastLabels";
 
 /** Model-specific extras returned alongside a forecast; see app/services/forecasting. */
@@ -81,7 +83,7 @@ export default function ForecastComparePage() {
     queries: MODELS.map(model => ({
       queryKey: ["forecast", horizon, model, metric],
       queryFn: () =>
-        api<ForecastResponse>(`/forecast?horizon=${horizon}&metric=${metric}&model=${model}`),
+        api<ForecastResponse>(`/forecast?horizon=${horizon}&metric=${metric}&model=${model}`).then(checkedSeries),
       staleTime: 5 * 60 * 1000, // 5 minutes
     })),
   });
@@ -162,13 +164,13 @@ export default function ForecastComparePage() {
       {/* Controls */}
       <div style={{ padding: "0 24px", display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
         {/* Horizon */}
-        <div style={{ display: "flex", gap: 4 }}>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {[14, 30, 60, 90].map(h => (
-            <button key={h} onClick={() => setHorizon(h)}
+            <button type="button" key={h} aria-pressed={h === horizon} onClick={() => setHorizon(h)}
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
-                background: h === horizon ? "#16a34a" : "#1a1d20",
-                border: "1px solid #2a2e33", color: "var(--text)", fontSize: 12,
+                background: h === horizon ? "var(--planet)" : "var(--bg-2)",
+                border: "1px solid var(--line-2)", color: h === horizon ? "#061b13" : "var(--text)", minHeight: 34, fontSize: 12,
               }}>
               {h}d
             </button>
@@ -176,13 +178,13 @@ export default function ForecastComparePage() {
         </div>
 
         {/* Metric */}
-        <div style={{ display: "flex", gap: 4 }}>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {METRICS.map(mt => (
-            <button key={mt.value} onClick={() => setMetric(mt.value)}
+            <button type="button" key={mt.value} aria-pressed={mt.value === metric} onClick={() => setMetric(mt.value)}
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
-                background: mt.value === metric ? "#8b5cf6" : "#1a1d20",
-                border: "1px solid #2a2e33", color: "var(--text)", fontSize: 12,
+                background: mt.value === metric ? "var(--planet)" : "var(--bg-2)",
+                border: "1px solid var(--line-2)", color: mt.value === metric ? "#061b13" : "var(--text)", minHeight: 34, fontSize: 12,
               }}>
               {mt.label}
             </button>
@@ -200,7 +202,10 @@ export default function ForecastComparePage() {
       <div className="map-wrap" style={{ padding: 16 }}>
         {isLoading && <p className="muted" style={{ textAlign: "center", padding: 40 }}>Loading forecasts…</p>}
         {hasError && <p className="err" style={{ textAlign: "center", padding: 40 }}>Failed to load forecasts</p>}
-        {!isLoading && !hasError && combinedData.length > 0 && (
+        {!isLoading && !hasError && queries[0].data && queries.every(q => q.data?.forecast.length === 0) && (
+          <p className="muted" style={{ textAlign: "center", padding: 40 }}>No history or forecasts are available for this metric yet.</p>
+        )}
+        {!isLoading && !hasError && queries.some(q => q.data?.forecast.length) && (
           <ResponsiveContainer width="100%" height={520}>
             <ComposedChart data={combinedData} margin={{ top: 10, right: 20, bottom: 10, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#2a2e33" />

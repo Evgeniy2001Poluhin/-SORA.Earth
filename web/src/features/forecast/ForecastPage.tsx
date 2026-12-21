@@ -1,3 +1,4 @@
+import { checkedSeries } from "./forecastLabels";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -6,6 +7,7 @@ import {
   Tooltip, Legend, ResponsiveContainer, ReferenceLine,
 } from "recharts";
 import { api } from "@/api/client";
+import "../map/map.css";
 import { bandLabel, historySpan, lastObservationLabel } from "./forecastLabels";
 
 /** Model-specific extras returned alongside a forecast; see app/services/forecasting. */
@@ -49,10 +51,10 @@ export default function ForecastPage() {
   const [model, setModel] = useState<string>("ensemble");
   const [metric, setMetric] = useState<string>("score");
 
-  const { data, isLoading, error, isFetching } = useQuery({
+  const { data, isLoading, error, isFetching, refetch } = useQuery({
     queryKey: ["forecast", horizon, model, metric],
     queryFn: () =>
-      api<ForecastResponse>(`/forecast?horizon=${horizon}&metric=${metric}&model=${model}`),
+      api<ForecastResponse>(`/forecast?horizon=${horizon}&metric=${metric}&model=${model}`).then(checkedSeries),
   });
 
   const band = bandLabel(data?.metadata?.interval_level);
@@ -71,12 +73,12 @@ export default function ForecastPage() {
   const lastActual = data?.history.at(-1)?.y;
   const lastHistoryDate = data?.history.at(-1)?.ds;
   const lastForecast = data?.forecast.at(-1)?.yhat;
-  const delta = lastActual && lastForecast ? lastForecast - lastActual : null;
+  const delta = lastActual != null && lastForecast != null ? lastForecast - lastActual : null;
   // `confidence` is `Optional[...] = None` in `ForecastResponse`, and both of
   // `/forecast`'s early returns -- no history, or under three points -- leave it
   // unset alongside an empty forecast. No forecast has no confidence; `?? "low"`
   // printed a grade for one that was never made.
-  const confidence = data?.confidence ?? null;
+  const confidence = data?.forecast.length && data.confidence && Object.hasOwn(CONFIDENCE_COLOR, data.confidence) ? data.confidence : null;
   const yDomain = metric === "prob" ? [0, 1] : metric === "score" ? [0, 100] : undefined;
 
   return (
@@ -111,7 +113,7 @@ export default function ForecastPage() {
                 <em>+{horizon}d est</em>
               </div>
             )}
-            {data.metadata?.weights && (
+            {data.metadata?.weights && [data.metadata.weights.lstm, data.metadata.weights.prophet].every(w => Number.isFinite(w) && w >= 0 && w <= 1) && (
               <div className="stat">
                 <b>L:{(data.metadata.weights.lstm * 100).toFixed(0)}% P:{(data.metadata.weights.prophet * 100).toFixed(0)}%</b>
                 <em>weights</em>
@@ -125,13 +127,13 @@ export default function ForecastPage() {
       <div style={{ padding: "0 24px", display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
         {/* Horizon */}
-        <div style={{ display: "flex", gap: 4 }}>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {[14, 30, 60, 90, 180].map(h => (
-            <button key={h} onClick={() => setHorizon(h)}
+            <button type="button" key={h} aria-pressed={h === horizon} onClick={() => setHorizon(h)}
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
-                background: h === horizon ? "#16a34a" : "#1a1d20",
-                border: "1px solid #2a2e33", color: "var(--text)", fontSize: 12,
+                background: h === horizon ? "var(--planet)" : "var(--bg-2)",
+                border: "1px solid var(--line-2)", color: h === horizon ? "#061b13" : "var(--text)", minHeight: 34, fontSize: 12,
               }}>
               {h}d
             </button>
@@ -139,13 +141,13 @@ export default function ForecastPage() {
         </div>
 
         {/* Model */}
-        <div style={{ display: "flex", gap: 4 }}>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {MODELS.map(m => (
-            <button key={m} onClick={() => setModel(m)}
+            <button type="button" key={m} aria-pressed={m === model} onClick={() => setModel(m)}
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
-                background: m === model ? "#3b82f6" : "#1a1d20",
-                border: "1px solid #2a2e33", color: "var(--text)", fontSize: 12,
+                background: m === model ? "var(--planet)" : "var(--bg-2)",
+                border: "1px solid var(--line-2)", color: m === model ? "#061b13" : "var(--text)", minHeight: 34, fontSize: 12,
                 textTransform: "capitalize",
               }}>
               {m}
@@ -154,13 +156,13 @@ export default function ForecastPage() {
         </div>
 
         {/* Metric */}
-        <div style={{ display: "flex", gap: 4 }}>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {METRICS.map(mt => (
-            <button key={mt.value} onClick={() => setMetric(mt.value)}
+            <button type="button" key={mt.value} aria-pressed={mt.value === metric} onClick={() => setMetric(mt.value)}
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
-                background: mt.value === metric ? "#8b5cf6" : "#1a1d20",
-                border: "1px solid #2a2e33", color: "var(--text)", fontSize: 12,
+                background: mt.value === metric ? "var(--planet)" : "var(--bg-2)",
+                border: "1px solid var(--line-2)", color: mt.value === metric ? "#061b13" : "var(--text)", minHeight: 34, fontSize: 12,
               }}>
               {mt.label}
             </button>
@@ -190,7 +192,10 @@ export default function ForecastPage() {
       {/* Chart */}
       <div className="map-wrap" style={{ padding: 16 }}>
         {isLoading && <p className="muted" style={{ textAlign: "center", padding: 40 }}>Loading forecast…</p>}
-        {error && <p className="err" style={{ textAlign: "center", padding: 40 }}>{(error as Error).message}</p>}
+        {error && <div role="alert" style={{ textAlign: "center", padding: 24 }}>
+          <p>Forecast unavailable. Check the data or try again.</p>
+          <button className="theme-toggle" disabled={isFetching} onClick={() => void refetch()}>Retry</button>
+        </div>}
         {data && data.forecast.length === 0 && (
           <p className="muted" style={{ textAlign: "center", padding: 40 }}>
             Not enough historical data for forecasting. At least 3 evaluations needed.

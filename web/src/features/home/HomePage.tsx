@@ -6,14 +6,19 @@ import "./home.css";
 export function HomePage() {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!host.current) return;
     const el = host.current;
+    if (!el) return;
+    const fallback = () => { el.dataset.globeFallback = "true"; };
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let renderer: THREE.WebGLRenderer;
+    try {
+      if (!window.WebGLRenderingContext) throw new Error("WebGL unavailable");
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    } catch { fallback(); return; }
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, el.clientWidth/el.clientHeight, 0.1, 100);
-    camera.position.set(0,0,3.6);
-    const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
-    renderer.setSize(el.clientWidth, el.clientHeight);
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+    camera.position.set(0, 0, 3.6);
+    renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
     el.appendChild(renderer.domElement);
     const globe = new THREE.Mesh(new THREE.SphereGeometry(1,64,64),
       new THREE.MeshStandardMaterial({ color:0x0b1720, roughness:.95, metalness:.1 }));
@@ -46,10 +51,55 @@ export function HomePage() {
     });
     scene.add(new THREE.AmbientLight(0xffffff,.35));
     const dir=new THREE.DirectionalLight(0x9fe4cd,1.1); dir.position.set(5,3,5); scene.add(dir);
-    let raf=0; const tick=()=>{globe.rotation.y+=0.0018; renderer.render(scene,camera); raf=requestAnimationFrame(tick);}; tick();
-    const onResize=()=>{const w=el.clientWidth,h=el.clientHeight; camera.aspect=w/h; camera.updateProjectionMatrix(); renderer.setSize(w,h);};
-    window.addEventListener("resize",onResize);
-    return ()=>{cancelAnimationFrame(raf); window.removeEventListener("resize",onResize); renderer.dispose(); if(renderer.domElement.parentNode===el) el.removeChild(renderer.domElement);};
+    let raf = 0;
+    let disposed = false;
+    let contextLost = false;
+    const stop = () => { if (raf) cancelAnimationFrame(raf); raf = 0; };
+    const tick = () => {
+      raf = 0;
+      if (disposed || contextLost || document.hidden || reducedMotion.matches) return;
+      globe.rotation.y += 0.0018;
+      renderer.render(scene, camera);
+      raf = requestAnimationFrame(tick);
+    };
+    const start = () => { if (!disposed && !contextLost && !document.hidden && !reducedMotion.matches && !raf) raf = requestAnimationFrame(tick); };
+    const resize = () => {
+      const w = el.clientWidth, h = el.clientHeight;
+      if (!w || !h) return;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      if (reducedMotion.matches && !contextLost) renderer.render(scene, camera);
+    };
+    const lost = (event: Event) => { event.preventDefault(); contextLost = true; stop(); fallback(); };
+    const restored = () => { contextLost = false; el.removeAttribute("data-globe-fallback"); resize(); start(); };
+    const visibility = () => document.hidden ? stop() : start();
+    const motion = () => { if (reducedMotion.matches) { stop(); if (!contextLost) renderer.render(scene, camera); } else start(); };
+    renderer.domElement.addEventListener("webglcontextlost", lost);
+    renderer.domElement.addEventListener("webglcontextrestored", restored);
+    window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", visibility);
+    reducedMotion.addEventListener("change", motion);
+    resize();
+    start();
+    return () => {
+      disposed = true;
+      stop();
+      window.removeEventListener("resize", resize);
+      document.removeEventListener("visibilitychange", visibility);
+      reducedMotion.removeEventListener("change", motion);
+      renderer.domElement.removeEventListener("webglcontextlost", lost);
+      renderer.domElement.removeEventListener("webglcontextrestored", restored);
+      scene.traverse(object => {
+        if (object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points) object.geometry.dispose();
+        if ("material" in object) {
+          const material = object.material;
+          (Array.isArray(material) ? material : material ? [material] : []).forEach(item => item.dispose());
+        }
+      });
+      renderer.dispose();
+      renderer.domElement.remove();
+    };
   }, []);
   return (
     <div className="home">

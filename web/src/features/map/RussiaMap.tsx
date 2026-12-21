@@ -4,6 +4,7 @@ import type { Feature, FeatureCollection, Geometry } from "geojson";
 import { useEffect, useState, useMemo } from "react";
 import "leaflet/dist/leaflet.css";
 import "./map.css";
+import { ResizeMap } from "./ResizeMap";
 import { TILE_URL, TILE_ATTRIBUTION, TILE_MAX_NATIVE_ZOOM } from "./tiles";
 import { RUSSIA_REGIONS, FD_COLORS, type RussianRegion, type EnrichedRussianRegion } from "@/data/russia_regions";
 import RegionTooltipBody from "./RegionTooltipBody";
@@ -44,9 +45,10 @@ interface Props {
   mode: MapMode;
   onSelect: (r: RussianRegion) => void;
   regions?: EnrichedRussianRegion[];
+  selectedCode?: string;
 }
 
-export default function RussiaMap({ height = 560, activeFD, search, mode, onSelect, regions }: Props) {
+export default function RussiaMap({ height = 560, activeFD, search, mode, onSelect, regions, selectedCode }: Props) {
   const source: EnrichedRussianRegion[] = regions ?? RUSSIA_REGIONS;
   const q = search.trim().toLowerCase();
   const visible = source.filter(r =>
@@ -74,7 +76,7 @@ export default function RussiaMap({ height = 560, activeFD, search, mode, onSele
     const r = byCode.get(feat.properties.code);
     // Only Path layers carry setStyle; GeoJSON polygons always are, but narrow
     // rather than assert so a non-path layer cannot throw at runtime.
-    if (!r || !(layer instanceof Path)) return;
+    if (!r || !visible.includes(r) || !(layer instanceof Path)) return;
     layer.on({
       mouseover: () => layer.setStyle({ weight: 1.5, color: "#fff", fillOpacity: 0.32 }),
       mouseout:  () => layer.setStyle(geoStyle(feat)),
@@ -108,6 +110,7 @@ export default function RussiaMap({ height = 560, activeFD, search, mode, onSele
       >
         <AttributionControl prefix={false} />
         <FitOnMount />
+        <ResizeMap focus={visible.length === 1 ? visible[0] : visible.find(r => r.code === selectedCode)} />
         <TileLayer
           url={TILE_URL}
           attribution={TILE_ATTRIBUTION}

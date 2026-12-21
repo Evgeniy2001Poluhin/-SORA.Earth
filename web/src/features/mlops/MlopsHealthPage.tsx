@@ -8,14 +8,20 @@ import { TRAINING_METRICS_NOTE } from "../evaluate/successProbabilityNote";
 import "./mlops.css";
 
 export function MlopsHealthPage() {
-  const h  = useQuery({ queryKey: ["mlops-health"], queryFn: mlopsApi.health, refetchInterval: 10000 });
+  const h  = useQuery({ queryKey: ["mlops-health"], retry: false, queryFn: mlopsApi.health, refetchInterval: 10000 });
   const st = useQuery({ queryKey: ["model-status"], queryFn: mlopsApi.modelStatus });
   const m  = useQuery({ queryKey: ["model-metrics"], queryFn: mlopsApi.modelMetrics });
 
   if (h.isLoading || st.isLoading || m.isLoading)
     return <div className="card-body"><p style={{ color: "var(--muted)" }}>Loading MLOps status...</p></div>;
   if (h.isError || st.isError || m.isError)
-    return <div className="card-body"><p style={{ color: "var(--danger, #EF4444)" }}>Failed to load MLOps status</p></div>;
+    return <section className="shell-access" role="alert">
+      <div className="eyebrow">Model monitoring</div>
+      <h1 className="display">Failed to load MLOps status</h1>
+      <p>Missing information from {[h.isError && "service health", st.isError && "model status", m.isError && "model metrics"].filter(Boolean).join(", ")}. The health of the models is unknown.</p>
+      <button className="theme-toggle" disabled={[h, st, m].some(q => q.isFetching)}
+        onClick={() => [h, st, m].forEach(q => { if (q.isError) void q.refetch(); })}>Retry</button>
+    </section>;
 
   const health  = h.data!;
   const status  = st.data!;
@@ -70,7 +76,7 @@ export function MlopsHealthPage() {
   const hist = (historyList ?? []).slice().reverse();
 
   return (
-    <div className="card-body" style={{ padding: 32 }}>
+    <div className="card-body mlops-page">
       <div className="eyebrow" style={{ marginBottom: 8 }}>MLOps · Platform Health</div>
       <h1 className="display" style={{ fontSize: 36, margin: "0 0 8" }}>MLOps Control Room</h1>
       <p style={{ color: "var(--muted)", fontSize: 14, marginBottom: 28 }}>
@@ -132,7 +138,7 @@ export function MlopsHealthPage() {
 
       <div className="mlops-section">
         <div className="eyebrow" style={{ marginBottom: 12 }}>Retrain history · {historyList === null ? "—" : hist.length}</div>
-        <div className="mlops-table">
+        <div className="mlops-table" role="region" aria-label="Retrain history" tabIndex={0}>
           <div className="mlops-row mlops-head">
             <div>Version</div><div>Trigger</div><div className="tabular">Dur</div><div className="tabular">Acc</div><div className="tabular">F1</div><div className="tabular">AUC</div><div>Status</div>
           </div>
@@ -167,7 +173,7 @@ export function MlopsHealthPage() {
         <SchedulerPanel/>
       </div>
 
-      <div className="mlops-section" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+      <div className="mlops-section mlops-panels">
         <div className="mlops-section"><RetrainLogPanel/></div>
         <div className="mlops-section"><FeatureImportancePanel/></div>
       </div>

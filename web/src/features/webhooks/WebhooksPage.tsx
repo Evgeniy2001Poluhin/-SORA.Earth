@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { errorMessage } from "@/lib/errors";
+import { useAuth } from "@/store/auth";
 import { api, ApiError } from "@/api/client";
 import { isSessionEnded } from "@/lib/session";
 
@@ -9,14 +9,13 @@ type Sub = { id:number; url:string; event_type:string; active:boolean; created_a
 type Del = { id:number; subscription_id:number; event_type:string; status_code:number; ok:boolean; error:string; created_at:string };
 const API = "/webhooks";
 
-/** What the server said, when it said no: its detail, or the status. */
 function failureText(e: unknown, fallback: string): string {
-  if (e instanceof ApiError) {
-    const detail = (e.body as { detail?: unknown } | null)?.detail;
-    if (typeof detail === "string" && detail) return detail;
-    return `request failed with ${e.status}`;
-  }
-  return errorMessage(e, fallback);
+  if (!(e instanceof ApiError)) return fallback;
+  if (e.status === 401) return "Sign in again to continue.";
+  if (e.status === 403) return "Administrator access is required.";
+  if (e.status === 404) return "Subscription not found. Refresh the list.";
+  if (e.status === 422) return "Check the destination. Use a valid HTTPS URL.";
+  return fallback + " (HTTP " + e.status + ")";
 }
 
 /**
@@ -32,7 +31,22 @@ function NoAnswer({ what, failed }: { what: string; failed: boolean }) {
 }
 
 export default function WebhooksPage() {
+  const user = useAuth(s => s.user);
+  const expired = useAuth(s => s.notice === "expired");
+  if (!user) return <section className="shell-access">
+    <div className="eyebrow">Drift notifications</div>
+    <h1 className="display">Webhook subscriptions</h1>
+    {expired && <p role="alert">Sign in again to continue.</p>}
+    <p>View where model monitoring alerts are sent. Only administrators can change destinations.</p>
+    <a href="/login?next=%2Fwebhooks">Sign in to view webhook subscriptions →</a>
+  </section>;
+  return <Subscriptions key={user.user_id} admin={user.role === "admin"} />;
+}
+
+function Subscriptions({ admin }: { admin: boolean }) {
   const qc = useQueryClient();
+  const [pending, setPending] = useState(false);
+  const sending = useRef(false);
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState<string|null>(null);
   const [problem, setProblem] = useState<string|null>(null);
@@ -54,12 +68,13 @@ export default function WebhooksPage() {
   });
   const delsQuery = useQuery<Del[]>({
     queryKey: ["webhooks", "deliveries"],
+    enabled: admin,
     queryFn: ({ signal }) => api<Del[]>(API + "/deliveries", { signal }),
   });
-  const subs = subsQuery.data;
-  const dels = delsQuery.data;
-  const subsError = subsQuery.error;
-  const delsError = delsQuery.error;
+  const subs = Array.isArray(subsQuery.data) && subsQuery.data.every(s => s && Number.isSafeInteger(s.id) && typeof s.url === "string" && typeof s.active === "boolean" && typeof s.event_type === "string") ? subsQuery.data : undefined;
+  const dels = Array.isArray(delsQuery.data) && delsQuery.data.every(d => d && Number.isSafeInteger(d.id) && Number.isSafeInteger(d.subscription_id) && typeof d.event_type === "string" && typeof d.ok === "boolean" && Number.isFinite(Date.parse(d.created_at)) && (d.status_code == null || Number.isInteger(d.status_code))) ? delsQuery.data : undefined;
+  const subsError = subsQuery.error ?? (subsQuery.isSuccess && !subs ? new Error() : null);
+  const delsError = admin ? delsQuery.error ?? (delsQuery.isSuccess && !dels ? new Error() : null) : null;
 
   const reload = () => qc.invalidateQueries({ queryKey: ["webhooks"] });
 
@@ -73,10 +88,14 @@ export default function WebhooksPage() {
     : null;
 
   const add = async () => {
+    if (!admin || sending.current) return;
+    sending.current = true;
+    setPending(true);
     setProblem(null);
+    setSecret(null);
     try {
       const d = await api<{ secret?: unknown }>(API, { method:"POST",
-        body: JSON.stringify({ url, event_type:"drift" }) });
+        body: JSON.stringify({ url: url.trim(), event_type:"drift" }) });
       if (!mounted.current) return;
       setSecret(typeof d?.secret === "string" ? d.secret : null);
       setUrl("");
@@ -85,16 +104,26 @@ export default function WebhooksPage() {
       if (isSessionEnded(e) || !mounted.current) return;
       // The url stays in the box: it was not accepted, and retyping it is work.
       setProblem(failureText(e, "could not create the subscription"));
+    } finally {
+      sending.current = false;
+      if (mounted.current) setPending(false);
     }
   };
   const del = async (id:number) => {
+    if (!admin || sending.current) return;
+    sending.current = true;
+    setPending(true);
     setProblem(null);
+    setSecret(null);
     try {
       await api(`${API}/${id}`, { method:"DELETE" });
       if (mounted.current) reload();
     } catch (e) {
       if (isSessionEnded(e) || !mounted.current) return;
       setProblem(failureText(e, "could not delete the subscription"));
+    } finally {
+      sending.current = false;
+      if (mounted.current) setPending(false);
     }
   };
 
@@ -102,28 +131,28 @@ export default function WebhooksPage() {
     <div className="webhooks-page" style={{padding:24}}>
       <div className="eyebrow">B2B • Drift Event Webhooks</div>
       <h1>Webhook Subscriptions</h1>
-      <div style={{display:"flex",gap:8,margin:"16px 0"}}>
-        <input value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://your-endpoint.com/hook"
-          style={{flex:1,padding:10,borderRadius:8,background:"var(--bg)",color:"var(--text)",border:"1px solid var(--line-2)"}}/>
-        <button className="btn-primary" onClick={add} disabled={!url}>Subscribe</button>
-      </div>
-      {secret && <p style={{color:"var(--planet)",fontSize:13}}>Secret (save it, shown once): <code>{secret}</code></p>}
-      {problem && <p role="alert" style={{color:"#d50000",fontSize:13}}>{problem}</p>}
-      {loadProblem && <p role="alert" style={{color:"#d50000",fontSize:13}}>Could not load webhooks: {loadProblem}</p>}
+      {admin ? <div style={{display:"flex",gap:8,margin:"16px 0",flexWrap:"wrap"}}>
+        <input aria-label="Webhook destination" disabled={pending} value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://your-endpoint.com/hook"
+          style={{flex:"1 1 200px",minWidth:0,padding:10,borderRadius:8,background:"var(--bg)",color:"var(--text)",border:"1px solid var(--line-2)"}}/>
+        <button className="btn-primary" onClick={add} disabled={!url.trim() || pending}>Subscribe</button>
+      </div> : <p>Read only. An administrator can manage destinations and review recent deliveries.</p>}
+      {admin && secret && <p style={{color:"var(--planet)",fontSize:13}}>Secret (save it, shown once): <code>{secret}</code></p>}
+      {problem && <p role="alert" style={{color:"var(--danger, #ef6666)",fontSize:13}}>{problem}</p>}
+      {loadProblem && <p role="alert" style={{color:"var(--danger, #ef6666)",fontSize:13}}>Could not load webhooks: {loadProblem}</p>}
 
       <h3>Active subscriptions</h3>
       {subs === undefined ? <NoAnswer what="Subscriptions" failed={!!subsError} /> :
        subs.length===0 ? <p style={{color:"var(--muted)"}}>No subscriptions yet</p> :
         <table style={{width:"100%",fontSize:13}}><thead><tr><th>URL</th><th>Event</th><th>Active</th><th></th></tr></thead>
         <tbody>{subs.map(s=>(<tr key={s.id}><td>{s.url}</td><td>{s.event_type}</td><td>{s.active?"yes":"no"}</td>
-          <td><button onClick={()=>del(s.id)} style={{color:"#d50000",background:"none",border:"none",cursor:"pointer"}}>delete</button></td></tr>))}</tbody></table>}
+          <td>{admin && <button disabled={pending} onClick={()=>del(s.id)} style={{color:"var(--danger, #ef6666)",background:"none",border:"none",cursor:"pointer"}}>delete</button>}</td></tr>))}</tbody></table>}
 
-      <h3 style={{marginTop:24}}>Recent deliveries</h3>
+      {admin && <div style={{overflowX:"auto"}}><h3 style={{marginTop:24}}>Recent deliveries</h3>
       {dels === undefined ? <NoAnswer what="Deliveries" failed={!!delsError} /> :
        dels.length===0 ? <p style={{color:"var(--muted)"}}>No deliveries yet</p> :
         <table style={{width:"100%",fontSize:13}}><thead><tr><th>Sub</th><th>Event</th><th>Status</th><th>OK</th><th>When</th></tr></thead>
         <tbody>{dels.map(d=>(<tr key={d.id}><td>{d.subscription_id}</td><td>{d.event_type}</td>
-          <td>{d.status_code??"—"}</td><td>{d.ok?"✓":"✗"}</td><td>{new Date(d.created_at).toLocaleString()}</td></tr>))}</tbody></table>}
+          <td>{d.status_code??"—"}</td><td>{d.ok?"✓":"✗"}</td><td>{new Date(d.created_at).toLocaleString()}</td></tr>))}</tbody></table>}</div>}
     </div>
   );
 }

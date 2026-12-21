@@ -62,6 +62,13 @@ describe("the rule", () => {
 });
 
 describe("the route guard", () => {
+  it("offers a guest a sign-in path instead of requesting private history", async () => {
+    const stub = routeFetch([], () => jsonResponse({}));
+    renderApp("/history", <App />);
+    expect(await screen.findByRole("link", { name: /Sign in to open history/ })).toHaveAttribute("href", "/login?next=%2Fhistory");
+    expect(callsOf(stub).some(c => c.url.includes("/history"))).toBe(false);
+  });
+
   it("refuses /copilot to a specialist before the page mounts or sends anything", async () => {
     const stub = routeFetch([], () => jsonResponse({}));
     seedSession(SPECIALIST_A, "tok-a");

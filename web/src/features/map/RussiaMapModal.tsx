@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import RussiaMap, { type MapMode } from "./RussiaMap";
 import { useRussiaMap } from "@/hooks/useRussiaMap";
-import { FD_COLORS, type RussianRegion, type EnrichedRussianRegion } from "@/data/russia_regions";
+import { FD_COLORS, type RussianRegion } from "@/data/russia_regions";
 import RegionEsgCard from "./RegionEsgCard";
 import { enrichRegions, cardPropsOf } from "./enrichRegions";
 
@@ -26,21 +26,36 @@ export default function RussiaMapModal({
   onClose: () => void;
 }) {
   const [activeFD, setActiveFD] = useState<Set<FD>>(new Set(ALL_FD));
+  const modal = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState<MapMode>("population");
-  const [selected, setSelected] = useState<EnrichedRussianRegion | null>(null);
+  const [selectedCode, setSelectedCode] = useState<string | null>(null);
 
   const { data: apiRegions } = useRussiaMap();
   const enrichedRegions = useMemo(() => enrichRegions(apiRegions), [apiRegions]);
 
+  const selected = enrichedRegions.find(r => r.code === selectedCode && activeFD.has(r.district)
+    && [r.name, r.capital].some(label => label.toLowerCase().includes(search.trim().toLowerCase())));
+
   useEffect(() => {
     if (!open) return;
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const previous = document.activeElement;
+    const overflow = document.body.style.overflow;
+    modal.current?.querySelector("input")?.focus({ preventScroll: true });
+    const k = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key !== "Tab" || !modal.current) return;
+      const stops = Array.from(modal.current.querySelectorAll<HTMLElement>("input,button:not(:disabled),a[href],[tabindex]"))
+        .filter(el => el.tabIndex >= 0 && el.getClientRects().length > 0);
+      if (e.shiftKey && stops[0] === document.activeElement) { e.preventDefault(); stops.at(-1)?.focus(); }
+      else if (!e.shiftKey && stops.at(-1) === document.activeElement) { e.preventDefault(); stops[0]?.focus(); }
+    };
     document.addEventListener("keydown", k);
     document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", k);
-      document.body.style.overflow = "";
+      document.body.style.overflow = overflow;
+      if (previous instanceof HTMLElement) previous.focus({preventScroll:true});
     };
   }, [open, onClose]);
 
@@ -53,20 +68,17 @@ export default function RussiaMapModal({
     });
   };
 
-  // F075: no population total in the header. The static populations carry no
-  // source or reference year anywhere in the code, and a sum of them reads as
-  // current. Per-region populations (side panel, tooltip) are still shown; they
-  // have the same gap and are not yet labelled.
-  const stats = useMemo(() => {
-    const v = enrichedRegions.filter(r => activeFD.has(r.district));
-    return { count: v.length };
-  }, [activeFD, enrichedRegions]);
+  const matches = enrichedRegions.filter(r => activeFD.has(r.district)
+    && [r.name, r.capital].some(label => label.toLowerCase().includes(search.trim().toLowerCase())));
 
   if (!open) return null;
 
   return (
     <div
+      className="ru-dialog"
+      ref={modal}
       role="dialog"
+      aria-label="Карта России"
       aria-modal="true"
       onClick={onClose}
       style={{
@@ -109,13 +121,17 @@ export default function RussiaMapModal({
               Карта России
             </div>
             <div style={{ fontSize: 12, opacity: 0.6, color: "#cfcfcf" }}>
-              {stats.count} субъектов
+              <span aria-live="polite">{matches.length ? "Показано " + matches.length + " из " + enrichedRegions.length : "Нет совпадений"}</span>
             </div>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <input
+              aria-label="Поиск региона или столицы"
               placeholder="Поиск региона или столицы"
               value={search}
+              onKeyDown={event => {
+                if (event.key === "Enter" && matches.length === 1) setSelectedCode(matches[0].code);
+              }}
               onChange={e => setSearch(e.target.value)}
               style={{
                 background: "#0f1214",
@@ -131,6 +147,7 @@ export default function RussiaMapModal({
               {(["population", "esg"] as MapMode[]).map(m => (
                 <button
                   key={m}
+                  aria-pressed={mode === m}
                   onClick={() => setMode(m)}
                   style={{
                     ...btnBase,
@@ -144,7 +161,7 @@ export default function RussiaMapModal({
                 </button>
               ))}
             </div>
-            <button onClick={onClose} style={btnBase}>Esc</button>
+            <button aria-label="Закрыть карту" onClick={onClose} style={btnBase}>Esc</button>
           </div>
         </header>
 
@@ -162,6 +179,7 @@ export default function RussiaMapModal({
             return (
               <button
                 key={fd}
+                aria-pressed={active}
                 onClick={() => toggleFD(fd)}
                 style={{
                   ...btnBase,
@@ -186,15 +204,16 @@ export default function RussiaMapModal({
           })}
         </div>
 
-        <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
+        <div className="ru-canvas" style={{ flex: 1, minHeight: 0, display: "flex" }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <RussiaMap
               height="100%"
               activeFD={activeFD}
               search={search}
               mode={mode}
-              onSelect={(r) => setSelected(enrichedRegions.find(x => x.code === r.code) ?? r)}
+              onSelect={(r) => setSelectedCode(r.code)}
               regions={enrichedRegions}
+              selectedCode={selected?.code}
             />
           </div>
           {selected && (
@@ -210,12 +229,13 @@ export default function RussiaMapModal({
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                 <div style={{ fontSize: 15, fontWeight: 600 }}>{selected.name}</div>
-                <button onClick={() => setSelected(null)} style={btnBase}>x</button>
+                <button aria-label="Закрыть карточку региона" onClick={() => setSelectedCode(null)} style={btnBase}>x</button>
               </div>
               <div style={{ opacity: 0.7, marginBottom: 12 }}>Столица: {selected.capital}</div>
               <Row k="Код" v={selected.code} />
               <Row k="Округ" v={selected.district} color={FD_COLORS[selected.district]} />
-              <Row k="Население" v={`${(selected.population / 1e6).toFixed(2)}M`} />
+              <Row k="Население (справочно)" v={`${(selected.population / 1e6).toFixed(2)}M`} />
+              <p className="ru-note">Год и источник численности не указаны.</p>
               <Row k="Широта" v={selected.lat.toFixed(4)} />
               <Row k="Долгота" v={selected.lon.toFixed(4)} />
               {selected.esgScore != null && (

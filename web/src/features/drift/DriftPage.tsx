@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/store/auth";
 import { toast } from "sonner";
 import { driftBaselineApi } from "@/api/endpoints/driftBaseline";
 import type { DriftBaselineStatus } from "@/api/types";
@@ -23,6 +24,7 @@ type DriftResponse = {
   status: "stable" | "drift_detected" | "insufficient_data" | "no_baseline";
   timestamp: string;
   observations: number;
+  required_min_samples?: number;
   drift_detected: boolean;
   drift_score: number;
   drifted_features: string[];
@@ -36,28 +38,48 @@ const LVL_COLOR: Record<string, string> = {
   HIGH: "#EF4444",
 };
 
+function actionFailure(e: unknown) {
+  if (e instanceof ApiError && e.status === 401) return "Sign in again to manage drift settings.";
+  if (e instanceof ApiError && e.status === 403) return "Administrator access is required.";
+  return "Could not confirm the change. Check the baseline status before trying again.";
+}
+
 export function DriftPage() {
+  const role = useAuth(s => s.user?.role);
+  const admin = role === "admin";
   const q = useQuery({
     queryKey: ["drift"],
     queryFn: () => api<DriftResponse>("/mlops/drift"),
-    refetchInterval: 5000,
+    refetchInterval: 5000, retry: false,
   });
   const qc = useQueryClient();
-  const baseline = useQuery({ queryKey: ["drift-baseline"], queryFn: driftBaselineApi.status });
-  const fitted = baseline.data?.exists ?? false;
+  const baseline = useQuery({ queryKey: ["drift-baseline"], queryFn: driftBaselineApi.status, retry: false, refetchInterval: 30000 });
+  const known = !baseline.isError && typeof baseline.data?.exists === "boolean";
+  const fitted = known && baseline.data?.exists === true;
 
   const fitMut = useMutation({
-    mutationFn: () => driftBaselineApi.fit(),
+    mutationFn: async () => {
+      const r = await driftBaselineApi.fit();
+      if (!r || !["ok", "fitted"].includes(r.status) || !Number.isSafeInteger(r.n_samples) || r.n_samples <= 0) throw new Error();
+      return r;
+    },
     onSuccess: (r) => { toast.success("Baseline fitted: " + r.n_samples + " samples"); qc.invalidateQueries({ queryKey: ["drift"] }); qc.invalidateQueries({ queryKey: ["drift-baseline"] }); },
-    onError: (e: unknown) => toast.error("Fit failed: " + errorMessage(e)),
+    onError: (e: unknown) => toast.error("Fit failed: " + actionFailure(e)),
   });
   const delMut = useMutation({
-    mutationFn: () => driftBaselineApi.remove(),
+    mutationFn: async () => {
+      const r = await driftBaselineApi.remove();
+      if (!r || !["reset", "removed"].includes(r.status)) throw new Error();
+    },
     onSuccess: () => { toast.success("Baseline deleted"); qc.setQueryData<DriftBaselineStatus>(["drift-baseline"], (old) => ({ ...(old ?? { exists: false }), exists: false })); qc.invalidateQueries({ queryKey: ["drift"] }); qc.invalidateQueries({ queryKey: ["drift-baseline"] }); },
-    onError: (e: unknown) => toast.error("Delete failed: " + errorMessage(e)),
+    onError: (e: unknown) => toast.error("Delete failed: " + actionFailure(e)),
   });
   const simMut = useMutation({
-    mutationFn: (mode: "stable" | "drift") => driftBaselineApi.simulate(mode, 50),
+    mutationFn: async (mode: "stable" | "drift") => {
+      const r = await driftBaselineApi.simulate(mode, 50);
+      if (r?.status !== "skipped" && !(r?.status === "simulated" && r.mode === mode && Number.isSafeInteger(r.observations) && r.observations > 0)) throw new Error();
+      return r;
+    },
     // Reads the answer instead of repeating the request. The endpoint
     // debounces itself for two seconds and replies `skipped`; this used to
     // announce "Simulated <mode>" for that too, so the user was told a
@@ -87,13 +109,24 @@ export function DriftPage() {
       if (reason === "baseline_not_fitted" || (reason === null && msg.includes("fit baseline first"))) {
         toast("Fit baseline before simulating");
       } else {
-        toast.error("Simulate failed: " + (msg || "unknown"));
+        toast.error("Simulate failed: " + actionFailure(e));
       }
     },
   });
 
+  const busy = fitMut.isPending || delMut.isPending || simMut.isPending;
   if (q.isLoading) return <div className="card-body"><p style={{ color: "var(--muted)" }}>Loading drift status...</p></div>;
-  if (q.isError) return <div className="card-body"><p style={{ color: "#EF4444" }}>Failed to load drift status</p></div>;
+  if (q.isError) return (
+    <section className="drift-page">
+      <h1 className="display">Feature Drift</h1>
+      <div className="drift-info" role="alert">
+        <strong>Failed to load drift status</strong>
+        <p>Monitoring is unavailable. No conclusion about a change in inputs can be drawn.</p>
+        <button className="preset-btn" disabled={q.isFetching} onClick={() => void q.refetch()}>Retry</button>
+      </div>
+      <LSTMProgressWidget />
+    </section>
+  );
 
   const d = q.data;
   // The worst face of #236, because this is the monitoring page: `{}` is
@@ -105,7 +138,10 @@ export function DriftPage() {
   // of `check_drift()` carries both, including "no_baseline" and
   // "insufficient_data" (drift_score 0.0), so no legitimate answer is
   // suppressed by this -- those still render their own status.
-  if (!d || !d.status || typeof d.drift_score !== "number") {
+  if (!d || !["stable","drift_detected","insufficient_data","no_baseline"].includes(d.status)
+      || !Number.isFinite(d.drift_score) || d.drift_score < 0 || d.drift_score > 1
+      || (d.status === "stable" && d.drift_detected !== false)
+      || (d.status === "drift_detected" && d.drift_detected !== true)) {
     return (
       <div className="card-body">
         <p style={{ color: "var(--muted)" }}>No drift data available yet. Waiting for first observation...</p>
@@ -114,30 +150,29 @@ export function DriftPage() {
   }
 
   const noData = d.status === "insufficient_data" || d.status === "no_baseline";
-  const statusLabel = noData ? "NO BASELINE" : (d.drift_detected ? "DRIFT DETECTED" : "STABLE");
+  const statusLabel = d.status === "insufficient_data" ? "WAITING FOR DATA" : noData ? "NO BASELINE" : (d.drift_detected ? "DRIFT DETECTED" : "STABLE");
   const statusColor = noData ? "var(--muted)" : (d.drift_detected ? "#EF4444" : "#2FE0A6");
-  const features = Object.entries(d.features || {}).sort(
+  const features = Object.entries(d.features || {}).filter(([, f]) => f && typeof f === "object"
+    && [f.baseline_mean,f.current_mean,f.z_score].every(v => v == null || Number.isFinite(v))
+    && (f.drift_level == null || typeof f.drift_level === "string")).sort(
     (a, b) => Math.abs(b[1].z_score ?? 0) - Math.abs(a[1].z_score ?? 0)
   );
   // Absent and zero are different answers (#236). On `insufficient_data` and
   // `no_baseline` the server sends `drift_score: 0.0` as a placeholder and no
   // `features` or `drifted_features` at all -- nothing was measured, and the
   // status line already says so. Every number below is shown only when it was.
-  const measuredFeatures = !noData && d.features ? Object.keys(d.features).length : null;
+  const measuredFeatures = !noData && d.features && features.length === Object.keys(d.features).length ? features.length : null;
   const driftedCount = !noData && Array.isArray(d.drifted_features) ? d.drifted_features.length : null;
 
   return (
-    <div className="card-body" style={{ padding: 32 }}>
+    <section className="drift-page">
       <div className="eyebrow" style={{ marginBottom: 8 }}>MLOps · Model Monitoring</div>
       <h1 className="display" style={{ fontSize: 36, margin: "0 0 8px" }}>Feature Drift</h1>
       <p style={{ color: "var(--muted)", fontSize: 14, marginBottom: 28 }}>
-        Real-time mean-shift check (z-score){measuredFeatures != null ? ` across ${measuredFeatures} model features` : ""}. Auto-refresh every 5s.
+        Compare recent inputs with the reference sample using a mean-shift check (z-score){measuredFeatures != null ? ` across ${measuredFeatures} model features` : ""}. Auto-refresh every 5s.
       </p>
 
-      {/* LSTM Progress Widget */}
-      <LSTMProgressWidget />
-
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 16, marginBottom: 32 }}>
+      <div className="drift-kpis">
         <div className="kpi">
           <div className="kpi-lbl">Status</div>
           <div className="kpi-val" style={{ color: statusColor, fontSize: 18 }}>{statusLabel}</div>
@@ -148,7 +183,7 @@ export function DriftPage() {
         </div>
         <div className="kpi">
           <div className="kpi-lbl">Observations</div>
-          <div className="kpi-val tabular">{d.observations}</div>
+          <div className="kpi-val tabular">{Number.isInteger(d.observations) && d.observations >= 0 ? d.observations : "—"}</div>
         </div>
         <div className="kpi">
           <div className="kpi-lbl">Drifted features</div>
@@ -158,24 +193,46 @@ export function DriftPage() {
         </div>
       </div>
 
-      <div className="eyebrow" style={{ marginBottom: 12 }}>Baseline controls</div>
+      {noData && (
+        <div className="drift-info" role="status">
+          {d.status === "no_baseline" ? (
+            <><strong>No reference sample for comparison</strong>
+              <p>A baseline is needed to tell whether project inputs have changed. An administrator can set one.</p></>
+          ) : (
+            <><strong>Waiting for more observations</strong>
+              <p>{Number.isInteger(d.required_min_samples) && (d.required_min_samples ?? 0) > 0
+                ? `At least ${d.required_min_samples} observations are needed for this check.`
+                : "Too few observations to measure a shift."} A dash means no measurement is available.</p></>
+          )}
+        </div>
+      )}
+      <div className="eyebrow" style={{ marginBottom: 12 }}>Reference sample</div>
       <div style={{ display: "flex", gap: 12, marginBottom: 24, alignItems: "center", flexWrap: "wrap" }}>
         <div className="kpi" style={{ minWidth: 220 }}>
           <div className="kpi-lbl">Baseline</div>
           <div className="kpi-val tabular" style={{ fontSize: 14 }}>
-            {baseline.data === undefined
+            {!known || baseline.data === undefined
               ? "—"
               : baseline.data.exists
                 ? (baseline.data.n_samples + " samples / " + (baseline.data.feature_count ?? "?") + " feats")
                 : "not fitted"}
           </div>
         </div>
-        <button className="preset-btn" disabled={fitMut.isPending} onClick={() => fitMut.mutate()}>{fitMut.isPending ? "Fitting..." : "Fit baseline"}</button>
-        <button className="preset-btn" disabled={delMut.isPending || !fitted} onClick={() => delMut.mutate()}>{delMut.isPending ? "Deleting..." : "Delete baseline"}</button>
-        <button className="preset-btn" disabled={simMut.isPending || !fitted} onClick={() => simMut.mutate("stable")}>Simulate stable</button>
-        <button className="preset-btn" disabled={simMut.isPending || !fitted} onClick={() => simMut.mutate("drift")}>Simulate drift</button>
+        {admin ? <>
+          <button className="preset-btn" disabled={busy || !known} onClick={() => fitMut.mutate()}>{fitMut.isPending ? "Fitting..." : "Fit baseline"}</button>
+          <button className="preset-btn" disabled={busy || !fitted} onClick={() => {
+            if (window.confirm("Remove the reference sample? Monitoring will need a new baseline.")) delMut.mutate();
+          }}>{delMut.isPending ? "Deleting..." : "Delete baseline"}</button>
+          <button className="preset-btn" disabled={busy || !fitted} onClick={() => simMut.mutate("stable")}>Simulate stable</button>
+          <button className="preset-btn" disabled={busy || !fitted} onClick={() => simMut.mutate("drift")}>Simulate drift</button>
+        </> : <p className="drift-access">
+          {role ? "Only administrators can change the baseline or simulate observations." :
+            <><a href="/login?next=%2Fdrift">Sign in as an administrator</a> to manage the baseline or run simulations.</>}
+        </p>}
+        {baseline.isError && <p role="alert">Reference sample status unavailable.</p>}
       </div>
 
+      {!noData && features.length > 0 && <>
       <div className="eyebrow" style={{ marginBottom: 12 }}>Feature breakdown</div>
       <div className="drift-table">
         <div className="drift-row drift-head">
@@ -200,6 +257,7 @@ export function DriftPage() {
         ))}
       </div>
 
+      </>}
       {d.recent_alerts && d.recent_alerts.length > 0 && (
         <>
           <div className="eyebrow" style={{ marginTop: 32, marginBottom: 12 }}>Active alerts</div>
@@ -217,11 +275,12 @@ export function DriftPage() {
 
       <div className="eyebrow" style={{ marginTop: 32, marginBottom: 12 }}>Temporal trend</div>
       <DriftTimeline/>
+      <LSTMProgressWidget />
 
       <p style={{ color: "var(--faint)", fontSize: 11, marginTop: 32, fontFamily: "var(--f-mono)" }}>
-        last update: {d.timestamp ? new Date(d.timestamp).toLocaleTimeString() : "—"}
+        last update: {d.timestamp ? Number.isFinite(Date.parse(d.timestamp)) ? new Date(d.timestamp).toLocaleTimeString() : "—" : "—"}
       </p>
-    </div>
+    </section>
   );
 }
 

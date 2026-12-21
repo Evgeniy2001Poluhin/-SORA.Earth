@@ -151,7 +151,7 @@ export interface DriftBaselineStatus {
 }
 
 export interface DriftBaselineFitResponse {
-  status: "fitted" | "skipped";
+  status: "ok" | "fitted" | "skipped";
   n_samples: number;
   features: string[];
 }

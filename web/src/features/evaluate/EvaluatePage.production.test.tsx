@@ -943,3 +943,24 @@ describe("a new result and its printed report use calculation-bound identity", (
     expect(html).not.toContain("models reported by the service at export");
   });
 });
+
+describe("country links from the map", () => {
+  it("uses the chosen country in the request, without running on arrival", async () => {
+    const fetch = stubJson({ Germany: "Europe", Sweden: "Europe" });
+    renderWithQuery(<MemoryRouter initialEntries={["/evaluate?country=Germany"]}><EvaluatePage /></MemoryRouter>);
+    expect(await screen.findByRole("button", {name: /^Country Germany/})).toBeInTheDocument();
+    const sent = () => callsOf(fetch).filter(c => c.url === "/api/v1/evaluate");
+    expect(sent()).toHaveLength(0);
+    await runEvaluation();
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(JSON.stringify(sent())).toContain("Germany");
+  });
+
+  it.each(["?country=", "?country=Unknown", "?country=Germany&country=Sweden", "?country=constructor"])(
+    "keeps calculation disabled for an ambiguous or unsupported selection %s", async query => {
+      stubJson({ Germany: "Europe", Sweden: "Europe" });
+      renderWithQuery(<MemoryRouter initialEntries={["/evaluate" + query]}><EvaluatePage /></MemoryRouter>);
+      await screen.findByText(/does not match a single supported country/);
+      expect(screen.getByRole("button", {name:"Calculate"})).toBeDisabled();
+    });
+});

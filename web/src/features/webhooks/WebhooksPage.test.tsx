@@ -1,3 +1,5 @@
+import { ADMIN } from "@/test/utils";
+import { useAuth } from "@/store/auth";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -32,6 +34,7 @@ function stubFetch(
 
 describe("WebhooksPage with TanStack Query", () => {
   beforeEach(() => {
+    useAuth.setState({ user: ADMIN });
     stubFetch((url) => ({ ok: true, status: 200, body: url.includes("/deliveries") ? DELS : SUBS }));
   });
 
@@ -82,7 +85,7 @@ describe("WebhooksPage with TanStack Query", () => {
     stubFetch(() => ({ ok: false, status: 403, body: { detail: "admin token required" } }));
     renderWithQuery(<WebhooksPage />);
 
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("admin token required"));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Administrator access is required"));
     // The empty state alone would be indistinguishable from having no webhooks.
     expect(screen.getByText(/Could not load webhooks/)).toBeInTheDocument();
   });
@@ -123,7 +126,7 @@ describe("WebhooksPage with TanStack Query", () => {
     await userEvent.type(box, "http://insecure.example.com/hook");
     await userEvent.click(screen.getByRole("button", { name: "Subscribe" }));
 
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("url must be https"));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Use a valid HTTPS URL"));
     expect(box).toHaveValue("http://insecure.example.com/hook");
     expect(screen.queryByText(/shown once/)).not.toBeInTheDocument();
   });
@@ -173,7 +176,7 @@ describe("WebhooksPage with TanStack Query", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "delete" }));
 
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("no such subscription"));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Subscription not found"));
   });
 
   it("falls back to the status when a refusal carries no detail", async () => {

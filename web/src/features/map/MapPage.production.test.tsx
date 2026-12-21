@@ -8,7 +8,7 @@
  * which needs no malformed payload at all.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { waitFor, screen, fireEvent, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -218,7 +218,10 @@ describe("MapPage scores (C8)", () => {
     expect(topNames(container)).toEqual(["Sweden", "Chile"]);
     expect(statValue(container, "avg ESG"), "(81.5 + 62.5) / 2, without Iceland").toBe("72");
     expect(statValue(container, "leaders"), "Iceland has no score, so it is not a leader").toBe("1");
-    expect(container.textContent ?? "").not.toContain("Iceland");
+    // Every marker can be selected by keyboard, including unscored countries.
+    expect(container.querySelector(".top-list")).not.toHaveTextContent("Iceland");
+    expect(container.querySelector(".map-stats")).not.toHaveTextContent("Iceland");
+    expect(container.querySelector('option[value="IS"]')).toHaveTextContent("Iceland");
   });
 
   it("states N as x of y countries, with the ok count, in the header and above the top-10", async () => {
@@ -293,4 +296,17 @@ describe("MapPage scores (C8)", () => {
     const { container } = render();
     await waitFor(() => expect(container.textContent ?? "").toContain("unavailable"), { timeout: 3000 });
   });
+});
+
+it("keeps details available without hover and offers the selected country to Evaluate", async () => {
+  stubJson(SCORED_ONE);
+  render();
+  const picker = await screen.findByRole("combobox", {name: /Country/});
+  fireEvent.change(picker, {target: {value: "SE"}});
+  const panel = screen.getByRole("complementary", {name:"Country details"});
+  expect(within(panel).getByRole("link")).toHaveAttribute("href", "/evaluate?country=Sweden");
+  expect(panel.querySelector(".tip-source")).toBeInTheDocument();
+  fireEvent.click(within(panel).getByRole("button", {name:"Close country details"}));
+  expect(panel).not.toBeInTheDocument();
+  expect(picker).toHaveValue("");
 });

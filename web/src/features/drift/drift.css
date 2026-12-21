@@ -111,3 +111,16 @@
 /* drift table horizontal scroll guard */
 .drift-table{overflow-x:auto;-webkit-overflow-scrolling:touch;}
 .drift-row{min-width:560px;}
+
+.drift-page{max-width:1180px;margin:auto;overflow-wrap:anywhere}
+.drift-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:20px}
+.drift-page .kpi{background:var(--bg-2);border:1px solid var(--line-2);border-radius:var(--r-md)}
+.drift-page .kpi-lbl,.drift-page .eyebrow{color:var(--muted);line-height:1.55}
+.drift-info{padding:18px 20px;margin-bottom:24px;border:1px solid var(--line-2);border-inline-start:3px solid var(--sun);border-radius:12px;background:var(--bg-2)}
+.drift-info p,.drift-access{font-size:14px;color:var(--muted);line-height:1.55;margin:5px 0}
+.drift-access a{color:var(--planet);text-decoration:underline}
+.drift-page .drift-row{min-width:670px}
+.drift-page .drift-row>div{min-width:0;overflow-wrap:anywhere}
+.drift-page .drift-chart-wrap.drift-empty{min-height:84px;height:auto}
+@media(max-width:850px){.drift-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.drift-page .kpi{padding:14px}.drift-page .kpi-lbl{font-size:10px;letter-spacing:.08em}}
+@media(max-width:360px){.drift-kpis{grid-template-columns:1fr}}

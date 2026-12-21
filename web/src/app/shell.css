@@ -103,3 +103,32 @@ html, body, #root { max-width: 100%; overflow-x: hidden; }
 :root[data-theme="light"] .status-pill.is-degraded::before{background:var(--sun)!important}
 :root[data-theme="light"] .status-pill.is-unknown{background:transparent!important;border-color:var(--line-2)!important;color:var(--muted)!important}
 :root[data-theme="light"] .status-pill.is-unknown::before{background:var(--faint)!important;box-shadow:none!important;animation:none!important}
+
+.shell-access{max-width:620px;margin:6vh auto;padding:clamp(20px,4vw,36px);background:var(--bg-2);border:1px solid var(--line);border-radius:var(--r-lg)}
+.shell-access h1{font-size:clamp(26px,4vw,38px);margin:12px 0}
+.shell-access p{color:var(--muted);line-height:1.55;margin-bottom:24px}
+.shell-access a{color:var(--planet);font-weight:500}
+.webhooks-page{overflow-wrap:anywhere;max-width:1100px;margin:auto}
+.webhooks-page h1{font:400 clamp(30px,5vw,46px)/1.15 var(--f-display);margin:12px 0}
+.webhooks-page h3{margin:24px 0 12px}
+.webhooks-page td,.webhooks-page th{text-align:left;border-bottom:1px solid var(--line)}
+.webhooks-page table td:first-child{white-space:normal;overflow-wrap:anywhere}
+.webhooks-page button{min-height:36px}
+.shell-sections{display:flex;align-items:center;justify-content:center;min-width:0;gap:4px}
+.shell-sections .shell-nav{grid-column:auto;grid-row:auto;scrollbar-width:none}
+.shell-sections .shell-nav::-webkit-scrollbar{display:none}
+.shell-step{border:1px solid var(--line-2);background:var(--bg-2);color:var(--text);border-radius:10px;font:22px/1 var(--f-sans);flex:0 0 32px;height:36px;cursor:pointer}
+.shell-step:disabled{opacity:.35;cursor:default}
+.shell-sections:has(.shell-step:first-child:disabled):has(.shell-step:last-child:disabled) .shell-step{visibility:hidden}
+@media(max-width:1250px){
+  .shell-top{grid-template-columns:auto minmax(0,1fr);gap:12px;padding:12px 16px}
+  .shell-right{grid-row:1;grid-column:2;min-width:0;flex-wrap:wrap;justify-content:flex-end}
+  .shell-sections{grid-row:2;grid-column:1/-1}
+}
+@media(max-width:540px){
+  .webhooks-page{padding:0!important}
+  .webhooks-page table th,.webhooks-page table td{padding-inline:4px}
+}
+
+.shell-demo{border:1px solid var(--line-2);border-left:3px solid var(--sun);color:var(--text);border-radius:8px;font-size:14px;padding:12px 16px;margin:0 0 18px;background:var(--bg-2)}
+@media(max-width:480px){.shell-main{padding:24px 16px 54px}}

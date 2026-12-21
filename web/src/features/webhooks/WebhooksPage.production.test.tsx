@@ -39,6 +39,28 @@ const DEL = {
   created_at: "2026-05-02T00:00:00Z",
 };
 
+beforeEach(() => useAuth.setState({user: ADMIN}));
+
+it("does not load subscriptions or deliveries for guests", () => {
+  useAuth.setState({user:null});
+  const stub = vi.spyOn(globalThis, "fetch");
+  stub.mockClear();
+  renderWithQuery(<WebhooksPage />);
+  expect(screen.getByText(/Sign in to view webhook subscriptions/)).toBeInTheDocument();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(stub).not.toHaveBeenCalled();
+});
+
+it("shows subscriptions only to a signed-in non-admin and skips deliveries", async () => {
+  useAuth.setState({user:{...ADMIN, role:"viewer"}});
+  serve({status:200,body:[SUB]}, "pending");
+  renderWithQuery(<WebhooksPage />);
+  await screen.findByText(SUB.url);
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByText("Recent deliveries")).toBeNull();
+  expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => String(url).includes("/deliveries"))).toBe(false);
+});
+
 type Answer = { status: number; body: unknown } | "pending";
 
 /** Answer the two webhook endpoints separately, as the server does. */
@@ -97,7 +119,7 @@ describe("WebhooksPage when a request fails", () => {
 
     expect(await screen.findByText("Deliveries unavailable: the request failed.")).toBeInTheDocument();
     expect(screen.queryByText("No deliveries yet")).not.toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("admin token required");
+    expect(screen.getByRole("alert")).toHaveTextContent("Administrator access is required");
     // Control: the subscriptions the server did send are still listed.
     expect(screen.getByText("https://hook.example.com/a")).toBeInTheDocument();
   });
@@ -161,8 +183,8 @@ describe("a webhook secret belongs to the session that created it", () => {
   });
 
   it.each([
-    [403, { detail: "admin token required" }, "admin token required"],
-    [401, { detail: "Not authenticated" }, "Not authenticated"],
+    [403, { detail: "admin token required" }, "Administrator access is required"],
+    [401, { detail: "Not authenticated" }, "Sign in again"],
   ])("a %i on create is a refusal, not a subscription", async (status, body, said) => {
     routeFetch(
       [
@@ -179,6 +201,11 @@ describe("a webhook secret belongs to the session that created it", () => {
 
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(said));
     expect(screen.queryByText(/shown once/)).not.toBeInTheDocument();
-    expect(box).toHaveValue("https://hook.example.com/b");
+    if (status === 401) {
+      expect(screen.queryByRole("button", {name: "Subscribe"})).toBeNull();
+      expect(screen.queryByText("Not authenticated")).toBeNull();
+    } else {
+      expect(box).toHaveValue("https://hook.example.com/b");
+    }
   });
 });

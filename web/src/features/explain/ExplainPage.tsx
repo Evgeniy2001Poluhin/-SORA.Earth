@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
@@ -38,17 +38,17 @@ const shapOf = (c: ExplainLocalContribution): number | null =>
 
 // Own the URL for exactly the time this response is on screen.
 function WaterfallImage({ blob }: { blob: Blob }) {
-  const [url, setUrl] = useState<string | null>(null);
+  const image = useRef<HTMLImageElement>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (failed) return;
+    if (failed || !image.current) return;
     const next = URL.createObjectURL(blob);
-    setUrl(next);
+    image.current.src = next;
     return () => URL.revokeObjectURL(next);
   }, [blob, failed]);
   if (failed) return <p role="alert">Random forest image unavailable.</p>;
-  return url ? <img src={url} alt="SHAP waterfall" aria-describedby="forest-heading"
-    onError={() => setFailed(true)} className="explain-img" /> : null;
+  return <img ref={image} alt="SHAP waterfall" aria-describedby="forest-heading"
+    onError={() => setFailed(true)} className="explain-img" />;
 }
 
 export function ExplainPage() {

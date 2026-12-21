@@ -103,7 +103,7 @@ export function DriftTimeline() {
         </ResponsiveContainer>
       </div>
       ) : (
-        <div className="drift-chart-wrap" style={{ marginBottom: 24, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--muted)" }}>
+        <div className="drift-chart-wrap drift-empty" style={{ marginBottom: 24, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--muted)" }}>
           {tl.isLoading
             ? "Loading timeline…"
             : tl.isError
@@ -114,12 +114,12 @@ export function DriftTimeline() {
       {/* The backend returns no threshold for this chart, so none is drawn. A run
           is written only when a check flagged at least one feature, and its score
           is the share flagged (app/mlflow_tracking.py, _log_drift_event_now). */}
-      <p style={{ color: "var(--faint)", fontSize: 11, marginTop: -12, marginBottom: 24, fontFamily: "var(--f-mono)" }}>
+      <p style={{ color: "var(--muted)", fontSize: 13, marginTop: -12, marginBottom: 24 }}>
         Each run is recorded only when at least one feature was flagged. Its drift score is the share of features flagged in that run.
       </p>
 
       <div className="eyebrow" style={{ marginBottom: 12 }}>Kolmogorov-Smirnov per-feature: {ksLabel()}</div>
-      <div className="drift-table" style={{ marginBottom: 24 }}>
+      {ksFeatures.length > 0 && <div className="drift-table" style={{ marginBottom: 24 }}>
         <div className="drift-row drift-head" style={{ gridTemplateColumns: "1.4fr 1fr 1fr 1fr" }}>
           <div>Feature</div>
           <div className="tabular">KS statistic</div>
@@ -151,9 +151,9 @@ export function DriftTimeline() {
             </div>
           );
         })}
-      </div>
+      </div>}
 
-      <div className="eyebrow" style={{ marginBottom: 12 }}>MLflow drift runs</div>
+      {data.length > 0 && <><div className="eyebrow" style={{ marginBottom: 12 }}>MLflow drift runs</div>
       <div className="drift-table">
         <div className="drift-row drift-head" style={{ gridTemplateColumns: "80px 1fr 80px 80px 1fr 1.2fr" }}>
           <div>Run</div>
@@ -178,9 +178,9 @@ export function DriftTimeline() {
             </div>
           );
         })}
-      </div>
+      </div></>}
 
-      <p style={{ color: "var(--faint)", fontSize: 11, marginTop: 16, fontFamily: "var(--f-mono)" }}>
+      <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 16, fontFamily: "var(--f-mono)" }}>
         KS test: H0 = the feature has the same distribution as the training data. The server decides DRIFT or stable at its own significance level; this page does not apply one.
       </p>
     </div>

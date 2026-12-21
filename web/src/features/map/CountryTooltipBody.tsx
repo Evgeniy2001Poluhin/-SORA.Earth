@@ -15,9 +15,11 @@ import {
 
 export default function CountryTooltipBody({
   country: c,
+  compact = false,
   meanings,
 }: {
   country: MapCountry;
+  compact?: boolean;
   /** `esg_source_meanings` from the response, when it sent one. */
   meanings?: Readonly<Record<string, string>> | null;
 }) {
@@ -48,7 +50,7 @@ export default function CountryTooltipBody({
             <div className="tip-score-num">{c.client_expired ? "withheld" : "incomplete"}</div>
             <div className="tip-score-band">no score</div>
           </div>
-          {c.client_expired ? (
+          {compact ? null : c.client_expired ? (
             <div className="tip-missing">
               Score withheld: an input expired on {c.client_expired_on ?? "an unknown date"} (UTC); waiting for fresh data.
             </div>
@@ -87,7 +89,7 @@ export default function CountryTooltipBody({
         </div>
       </div>
 
-      {score !== null && c.inputs && (
+      {!compact && score !== null && c.inputs && (
         <ul className="tip-inputs">
           {INPUT_ORDER.filter((k) => c.inputs?.[k]).map((k) => {
             const line = describeInput(k, c.inputs![k]!);
@@ -99,10 +101,10 @@ export default function CountryTooltipBody({
           })}
         </ul>
       )}
-      {score !== null && (
+      {!compact && score !== null && (
         <div className="tip-source">source: {sourceLabelOf(c.esg_source, meanings)}</div>
       )}
-      <div className="tip-cta">click to evaluate →</div>
+      {compact && <div className="tip-cta">Select for data &amp; sources</div>}
     </div>
   );
 }
