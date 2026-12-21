@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
+import { ReadTimeoutError, withReadDeadline } from "@/api/client";
 import { explainApi } from "@/api/endpoints/explain";
 import type { ExplainLocalContribution, ExplainLocalRequest } from "@/api/types";
 import { PROJECT_NUMBERS } from "@/lib/projectNumbers";
@@ -122,24 +123,36 @@ function WaterfallImage({ blob }: { blob: Blob }) {
   </>;
 }
 
+type ExplanationRequest = {
+  inputs: ExplainLocalRequest;
+  controller: AbortController;
+  epoch: number;
+};
+
 export function ExplainPage() {
   const { register, handleSubmit, reset } = useForm<FormValues>({
     defaultValues: PRESETS.MED,
   });
-  // Hide results on the edit itself, before the queued query notification.
-  // Identity also distinguishes two submissions of the very same preset.
-  const [submitted, setSubmitted] = useState<FormValues | null>(null);
+  // One submission owns both requests. Replacing it must also stop the
+  // previous download, even if the same preset was selected again.
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => { pending.current?.abort(); }, []);
+  const [submitted, setSubmitted] = useState<ExplanationRequest | null>(null);
   const mut = useMutation({
     ...immediateCalculationOptions,
-    mutationFn: async (b: ExplainLocalRequest) => {
+    mutationFn: async ({ inputs, controller, epoch }: ExplanationRequest) => {
+      controller.signal.throwIfAborted();
+      session.assertCurrent(epoch);
       const t0 = performance.now();
-      const epoch = session.epoch();
-      const [j, blob] = await Promise.all([
-        explainApi.local(b),
-        explainApi.waterfallBlob(b),
-      ]);
+      const [j, blob] = await withReadDeadline(controller.signal, "Explanation timed out.", signal =>
+        Promise.all([explainApi.local(inputs, signal), explainApi.waterfallBlob(inputs, signal)]));
       session.assertCurrent(epoch);
       return { j, blob, ms: performance.now() - t0, epoch };
+    },
+    onSettled: (_, error, { controller }) => {
+      // Promise.all rejects on the first failure. Stop its sibling too.
+      if (error) controller.abort();
+      if (pending.current === controller) pending.current = null;
     },
   });
   const current = submitted !== null && submitted === mut.variables;
@@ -149,12 +162,20 @@ export function ExplainPage() {
   const change = json ? json.prediction - json.base_value : null;
 
   const submit = (v: FormValues) => {
-    const inputs = { ...v };
-    setSubmitted(inputs);
-    mut.mutate(inputs);
+    pending.current?.abort();
+    const controller = new AbortController();
+    const request = { inputs: { ...v }, controller, epoch: session.epoch() };
+    pending.current = controller;
+    setSubmitted(request);
+    mut.mutate(request);
   };
   const applyPreset = (k: PresetKey) => { reset(PRESETS[k]); submit(PRESETS[k]); };
-  const discard = () => { setSubmitted(null); mut.reset(); };
+  const discard = () => {
+    pending.current?.abort();
+    pending.current = null;
+    setSubmitted(null);
+    mut.reset();
+  };
 
   const contribs = json?.top_contributions ?? [];
   const maxAbs = Math.max(1e-9, ...contribs.map((c) => Math.abs(shapOf(c) ?? 0)));
@@ -183,7 +204,7 @@ export function ExplainPage() {
         )}
       </div>
 
-      <form onSubmit={handleSubmit(submit)} onChange={discard} className="explain-form">
+      <form onSubmit={event => void handleSubmit(submit)(event)} onChange={discard} className="explain-form">
         <label><span>Budget USD</span><input type="number" required {...inputLimits.budget} {...register("budget", { valueAsNumber: true })} /></label>
         <label><span>CO2 t/y</span><input type="number" required {...inputLimits.co2_reduction} {...register("co2_reduction", { valueAsNumber: true })} /></label>
         <label><span>Social (0-10)</span><input type="number" required {...inputLimits.social_impact} {...register("social_impact", { valueAsNumber: true })} /></label>
@@ -195,6 +216,7 @@ export function ExplainPage() {
 
       {current && mut.isError && !isSessionEnded(mut.error) && (
         <p role="alert">{mut.error instanceof OfflineCalculationError ? mut.error.message
+          : mut.error instanceof ReadTimeoutError ? "Explanation timed out. Select Explain to try again."
           : "Explanation unavailable. Check your inputs and try again."}</p>
       )}
 

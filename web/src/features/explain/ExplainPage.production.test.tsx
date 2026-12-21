@@ -498,3 +498,89 @@ describe("the waterfall belongs to the session that asked for it", () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
   });
 });
+
+describe("bounded explanation pair", () => {
+  it.each(["json headers", "png headers", "json body", "png body"])(
+    "stops waiting for %s and accepts only a new pair", async part => {
+      vi.useFakeTimers();
+      const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      const held = deferred<void>();
+      const normal = stubExplainEndpoints();
+      const stub = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const image = String(url).includes("waterfall");
+        const response = await normal(url);
+        if (JSON.parse(String(init?.body)).budget === 5000 && image === part.startsWith("png")) {
+          // Deliberately ignore cancellation, including during a body read.
+          if (part.endsWith("headers")) await held.promise;
+          else if (image) {
+            const bytes = await response.arrayBuffer();
+            vi.spyOn(response, "arrayBuffer").mockReturnValue(held.promise.then(() => bytes));
+          } else {
+            vi.spyOn(response, "json").mockReturnValue(held.promise.then(() => ({
+              ...SERVER_EXPLANATION, prediction: 0.99,
+            })));
+          }
+        }
+        return response;
+      });
+      globalThis.fetch = stub as typeof fetch;
+      try {
+        renderWithQuery(<ExplainPage />);
+        fireEvent.click(screen.getByRole("button", { name: "WEAK" }));
+        await advance(9999);
+        expect(screen.getByRole("button", { name: "Computing..." })).toBeDisabled();
+        expect(stub).toHaveBeenCalledTimes(2);
+        expect(stub.mock.calls.every(([, options]) => options?.signal?.aborted === false)).toBe(true);
+        await advance(51);
+        expect(screen.getByRole("alert")).toHaveTextContent("Explanation timed out");
+        expect(screen.getByRole("button", { name: "Explain" })).toBeEnabled();
+        expect(stub.mock.calls.every(([, options]) => options?.signal?.aborted)).toBe(true);
+        expect(screen.queryByText("server_side_feature_a")).toBeNull();
+        expect(URL.createObjectURL).not.toHaveBeenCalled();
+        await advance(20000);
+        expect(stub).toHaveBeenCalledTimes(2);
+        fireEvent.click(screen.getByRole("button", { name: "MED" }));
+        await advance(50);
+        expect(screen.getByText("server_side_feature_a")).toBeInTheDocument();
+        held.resolve();
+        await advance(50);
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+        expect(stub).toHaveBeenCalledTimes(4);
+      } finally {
+        held.resolve();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["edit", "preset", "unmount", "failed image"])(
+    "cancels the unfinished request on %s", async reason => {
+      const normal = stubExplainEndpoints();
+      const held = deferred<void>();
+      const stub = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (JSON.parse(String(init?.body)).budget === 5000) {
+          if (reason === "failed image" && String(url).includes("waterfall")) {
+            return new Response(null, { status: 503 });
+          }
+          await held.promise;
+        }
+        return normal(url);
+      });
+      globalThis.fetch = stub as typeof fetch;
+      const { unmount, queryClient } = renderWithQuery(<ExplainPage />);
+      await userEvent.click(screen.getByRole("button", { name: "WEAK" }));
+      await waitFor(() => expect(stub).toHaveBeenCalledTimes(2));
+      if (reason === "edit") fireEvent.change(screen.getByLabelText("Budget USD"), { target: { value: "42000" } });
+      if (reason === "preset") await userEvent.click(screen.getByRole("button", { name: "MED" }));
+      if (reason === "unmount") unmount();
+      if (reason === "failed image") expect(await screen.findByRole("alert")).toHaveTextContent("Explanation unavailable");
+      const aborted = stub.mock.calls.slice(0, 2).every(([, options]) => options?.signal?.aborted);
+      await act(async () => held.resolve());
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      expect(aborted).toBe(true);
+      expect(URL.createObjectURL).toHaveBeenCalledTimes(reason === "preset" ? 1 : 0);
+      if (reason === "preset") expect(screen.getByText("server_side_feature_a")).toBeInTheDocument();
+    },
+  );
+});
