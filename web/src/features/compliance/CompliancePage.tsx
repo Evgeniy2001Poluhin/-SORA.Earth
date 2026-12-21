@@ -96,6 +96,25 @@ const CATEGORY_LABELS: Record<string, string> = {
   G1_Governance: "G1 · Business Conduct",
 };
 
+// The engine derives flags from numeric inputs and category rules. It never
+// inspects evidence. Keep its exact language available for traceability.
+const flagQuestions = new Map([
+  ["Low CO2 reduction - Scope 1+2 inventory required", "Where are Scope 1 and 2 emissions recorded?"],
+  ["Short duration - transition plan not demonstrable", "Which transition milestones are documented for this project period?"],
+  ["Missing Scope 3 emissions disclosure", "Where does the project report Scope 3 emissions?"],
+  ["Missing water risk assessment", "Which assessment covers water risks at this site?"],
+  ["No water consumption baseline", "Which period and measurements define baseline water use?"],
+  ["No biodiversity impact assessment", "How has the project assessed its impact on biodiversity?"],
+  ["Missing site-level ecosystem analysis", "Which study describes ecosystems at this site?"],
+  ["Low social impact - workforce policies not documented", "Which workforce policies apply to this project?"],
+  ["Missing supplier code of conduct (S2)", "Which code of conduct applies to suppliers?"],
+  ["Low budget - governance framework insufficient", "Who approves decisions and oversees this project?"],
+  ["No formal anti-corruption policy disclosed", "Where is the applicable anti-corruption policy documented?"],
+]);
+
+const reviewQuestion = (flag: string) =>
+  flagQuestions.get(flag) ?? "Which project records address this screening flag?";
+
 const categoryKeys = Object.keys(CATEGORY_LABELS);
 const band = (score: number) => score >= 80 ? "ready" : score >= 60 ? "partial" : "gap";
 
@@ -197,7 +216,7 @@ export function CompliancePage() {
         <h1>CSRD / ESRS screening</h1>
         <p className="muted">
           SORA estimates five category scores from project inputs. It does not examine documents or certify compliance.
-          Check each flagged gap against project records.
+          Use the questions below to check project records. A flag alone cannot establish that a document is missing.
         </p>
       </header>
 
@@ -300,11 +319,18 @@ export function CompliancePage() {
                   <div className="fill" style={{ width: `${v.score}%` }} />
                 </div>
                 {(v.gaps?.length ?? 0) > 0 && (
-                  <ul className="gaps">
-                    {(v.gaps ?? []).map((g, i) => (
-                      <li key={i}>{g}</li>
-                ))}
-                  </ul>
+                  <>
+                    <ul className="gaps">
+                      {v.gaps.map((g, i) => <li key={i}>{reviewQuestion(g)}</li>)}
+                    </ul>
+                    <details>
+                      <summary>Show rule wording</summary>
+                      <p>Generated from inputs only. No documents were checked.</p>
+                      <ul className="gaps">
+                        {v.gaps.map((g, i) => <li key={i}>{g}</li>)}
+                      </ul>
+                    </details>
+                  </>
                 )}
               </div>
             ))}
@@ -319,7 +345,7 @@ export function CompliancePage() {
                     <span className="prio-tag">{a.priority}</span>
                     <div className="cmp-action-detail">
                       <b>{CATEGORY_LABELS[a.category]}</b>
-                      <span>{a.action}</span>
+                      <span>{reviewQuestion(a.action)}</span>
                     </div>
                   </li>
                 ))}

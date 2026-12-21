@@ -246,7 +246,8 @@ describe("screening identity and evidence", () => {
     expect(container).not.toHaveTextContent("Another project");
     await runCheck();
     await screen.findByText("Solar Farm France");
-    expect(container.querySelector(".actions")).toHaveTextContent(waterAction.action);
+    expect(container.querySelector(".actions")).toHaveTextContent("Which assessment covers water risks at this site?");
+    expect(container.querySelector("details")).toHaveTextContent(waterAction.action);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(count).toBe(2);
   });
@@ -348,5 +349,35 @@ describe("screening form controls", () => {
     expect(callsOf(stub)).toHaveLength(1);
     expect(screen.getByText("medium").closest("li")).toHaveTextContent("E3 · Water & Marine");
     expect(screen.queryByText(/E3_Water/)).toBeNull();
+  });
+});
+
+describe("screening flags are prompts, not findings about project records", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("asks the reviewer for evidence and keeps the original wording behind a disclosure", async () => {
+    stubJson({ ...forest, recommended_actions: [waterAction] });
+    const { container } = renderWithQuery(<CompliancePage />);
+    await runCheck();
+    await screen.findByText("Solar Farm France");
+    const flag = screen.getByText(waterAction.action);
+    expect(flag.closest("details")).not.toBeNull();
+    expect(flag.closest("details")).not.toHaveAttribute("open");
+    expect(container.querySelector(".actions")).not.toHaveTextContent(waterAction.action);
+    expect(container.querySelector(".actions")).toHaveTextContent("Which assessment covers water risks at this site?");
+    expect(flag.closest(".cat")).toHaveTextContent("Which assessment covers water risks at this site?");
+    await userEvent.click(screen.getByText(/Show rule wording/i));
+    expect(flag.closest("details")).toHaveAttribute("open");
+  });
+
+  it("preserves an unfamiliar flag for review without treating it as proof", async () => {
+    stubJson({ ...forest, categories: { ...forest.categories, E3_Water: {
+      ...forest.categories.E3_Water, gaps: ["Unfamiliar assertion"],
+    } } });
+    renderWithQuery(<CompliancePage />);
+    await runCheck();
+    const flag = await screen.findByText("Unfamiliar assertion");
+    expect(flag.closest("details")).not.toBeNull();
+    expect(flag.closest(".cat")).toHaveTextContent("Which project records address this screening flag?");
   });
 });

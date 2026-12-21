@@ -174,6 +174,19 @@
   color: var(--muted);
 }
 .cmp-result .gaps li { margin: 3px 0; }
+.cmp-result details {
+  margin-top: 12px;
+  border-top: 1px solid var(--line-2);
+  font-size: 13px;
+}
+.cmp-result details p { margin: 0; color: var(--muted); }
+.cmp-result summary {
+  padding: 12px 0;
+  min-height: 44px;
+  color: var(--planet);
+  cursor: pointer;
+}
+.cmp-result summary:focus-visible { outline: 2px solid var(--planet); }
 .cmp-result .actions { padding-left: 0; list-style: none; }
 .cmp-result .actions li {
   display: grid;
