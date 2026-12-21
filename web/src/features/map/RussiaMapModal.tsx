@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import RussiaMap, { type MapMode } from "./RussiaMap";
 import { useRussiaMap } from "@/hooks/useRussiaMap";
@@ -11,6 +11,12 @@ type FD = RussianRegion["district"];
 const ALL_FD: FD[] = ["ЦФО", "СЗФО", "ЮФО", "СКФО", "ПФО", "УФО", "СФО", "ДФО"];
 
 const searchKey = (label: string) => label.trim().toLowerCase().replaceAll("ё", "е");
+
+function focusCompactCard(card: HTMLElement | null) {
+  if (!card || !window.matchMedia?.("(max-width: 850px), (max-height: 570px)").matches) return;
+  card.focus({ preventScroll: true });
+  card.scrollIntoView?.({ block: "start" });
+}
 
 const btnBase = {
   background: "transparent",
@@ -44,19 +50,25 @@ export default function RussiaMapModal({
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState<MapMode>(initialMode);
   const [selectedCode, setSelectedCode] = useState<string | null>(initialCode ?? null);
+  const pendingCard = useRef<string | null>(null);
   function select(code: string | null) {
+    pendingCard.current = code;
+    if (code && card.current?.dataset.region === code) {
+      focusCompactCard(card.current);
+      pendingCard.current = null;
+    }
     setSelectedCode(code);
     onSelection?.(code, mode);
-    // The card follows the map on compact screens. Bring it into view
-    // only on explicit selection, never when the score finishes loading.
-    if (code && window.matchMedia?.("(max-width: 850px), (max-height: 570px)").matches) {
-      requestAnimationFrame(() => {
-        if (card.current?.dataset.region !== code) return;
-        card.current.focus({ preventScroll: true });
-        card.current.scrollIntoView({ block: "start" });
-      });
-    }
   }
+
+  // Commit focus with the requested card. A deferred frame can steal
+  // focus back from a new search, particularly in mobile WebKit.
+  useLayoutEffect(() => {
+    if (pendingCard.current && card.current?.dataset.region === pendingCard.current) {
+      focusCompactCard(card.current);
+    }
+    pendingCard.current = null;
+  }, [selectedCode]);
 
   const { data: apiRegions, loading, offline, error, demo, retry } = useRussiaMap(open);
   const notice = offline ? "Нет связи. Показатели ESG загрузятся после подключения."
@@ -266,9 +278,9 @@ export default function RussiaMapModal({
             }}>Сбросить фильтры</button>
           </div>
         )}
-        {mode === "esg" && matches.length > 0 && (
+        {mode === "esg" && (!notice || loading) && matches.length > 0 && (
           <div className="ru-scale" role="group" aria-label="Шкала ESG">
-            <span>С баллом {matches.filter(r => r.esgScore != null).length} из {matches.length}</span>
+            {!notice && <span>С баллом {matches.filter(r => r.esgScore != null).length} из {matches.length}</span>}
             <div className="ru-bands">
               {regionBands.map(({ start, color }, i) => (
                 <span key={start} style={{
@@ -316,7 +328,7 @@ export default function RussiaMapModal({
               <div style={{ opacity: 0.7, marginBottom: 12 }}>Столица: {selected.capital}</div>
               <Row k="Код" v={selected.code} />
               <Row k="Округ" v={selected.district} color={FD_COLORS[selected.district]} />
-              <Row k="Население (справочно)" v={`${(selected.population / 1e6).toFixed(2)}M`} />
+              <Row k="Население (справочно)" v={selected.population.toLocaleString("ru-RU")} />
               <p className="ru-note">Год и источник численности не указаны.</p>
               <Row k="Широта" v={selected.lat.toFixed(4)} />
               <Row k="Долгота" v={selected.lon.toFixed(4)} />

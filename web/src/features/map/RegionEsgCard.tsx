@@ -10,7 +10,7 @@ import { Link } from "react-router-dom";
 import type { MapMode } from "./RussiaMap";
 import { ScoreKindNote, StaleNote } from "./ProvenanceNotes";
 import { esgColor } from "./regionScale";
-import { sourcesUsedCount, regionTimestamp } from "./regionProvenance";
+import { sourcesUsedCount, regionSourceName, regionTimestamp } from "./regionProvenance";
 
 export type RegionEsgBreakdown = {
   e_score?: number | null;
@@ -74,11 +74,11 @@ export default function RegionEsgCard({
         <Row k="Источников использовано" v={String(sourceCount)} />
       )}
 
-      {sourcesUsed && sourcesUsed.length > 0 && (
-        <div style={{ marginTop: 8, fontSize: 12, overflowWrap: "anywhere", color: "var(--muted)" }}>
-          {sourcesUsed.join(", ")}
-        </div>
-      )}
+      {sourcesUsed?.length ? (
+        <ul className="ru-sources">
+          {sourcesUsed.map(source => <li key={source}>{regionSourceName(source)}</li>)}
+        </ul>
+      ) : <p className="ru-note">Источники оценки не указаны.</p>}
 
       {updatedAt && (
         <div style={{ marginTop: 4, fontSize: 12, color: "var(--muted)" }}>

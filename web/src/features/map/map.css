@@ -432,6 +432,8 @@
 }
 
 .ru-dialog{--text:#f4f6f8;--muted:#a9b5b9;--line:#25312f;--bg-1:#0c1112;--bg-2:#151c1c;--bg-3:#202927;color:var(--text)}
+.ru-sources{margin:8px 0;padding-left:17px;font-size:13px;overflow-wrap:anywhere;line-height:1.55;color:var(--text)}
+.ru-sources li::marker{color:var(--muted)}
 .ru-note{font-size:12px;color:#aab8b6;margin:6px 0}
 .ru-dialog button{min-height:32px}
 .ru-shell{overflow:auto;overscroll-behavior:contain}

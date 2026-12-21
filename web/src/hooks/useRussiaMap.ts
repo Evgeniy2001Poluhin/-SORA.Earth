@@ -47,7 +47,7 @@ function validRegion(row: Region) {
   if (!row || typeof row.code !== "string" || !row.code.trim() || row.score_kind !== "structural") return false;
   const sources = row.sources_used;
   if (sources != null && (!Array.isArray(sources) || new Set(sources).size !== sources.length ||
-    !sources.every(s => typeof s === "string" && s.trim()))) return false;
+    !sources.every(s => typeof s === "string" && s.trim() !== "" && s === s.trim()))) return false;
   const esg = row.esg;
   return (row.score_vintage == null || typeof row.score_vintage === "string") &&
     validDate(row.updated_at) && validDate(row.stale_since) &&

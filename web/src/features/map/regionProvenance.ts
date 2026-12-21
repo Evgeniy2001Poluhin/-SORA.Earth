@@ -6,6 +6,13 @@
  * This file is now the one home for that wording.
  */
 
+/** Use the same names on the map and in the region's input table. */
+export function regionSourceName(source: string): string {
+  if (source === "sber_veb_baseline") return "Сбер/ВЭБ, базовая линия";
+  if (source === "rosstat") return "Росстат";
+  return source;
+}
+
 /** How many sources the score stands on, counted from the names the API lists.
  *
  *  There is no denominator here. The map's expected set is REQUIRED_METRICS in

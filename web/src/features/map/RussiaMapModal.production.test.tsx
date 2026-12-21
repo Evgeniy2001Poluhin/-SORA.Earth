@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import { jsonResponse, renderWithQuery, routeFetch } from "@/test/utils";
@@ -39,6 +39,7 @@ it.each([
   ["mock row in db", () => jsonResponse({...reply, regions:[{...row, score_kind:"mock"}]})],
   ["invalid component", () => jsonResponse({...reply, regions:[{...row, esg:{...row.esg,g_score:null}}]})],
   ["invalid date", () => jsonResponse({...reply, regions:[{...row, updated_at:"yesterday"}]})],
+  ["ambiguous source", () => jsonResponse({...reply, regions:[{...row, sources_used:["rosstat", "rosstat "]}]})],
   ["source shape", () => jsonResponse({...reply, regions:[{...row, sources_used:"abc"}]})],
   ["transport", () => jsonResponse({detail:"private diagnostics"}, 503)],
 ] as const)("keeps geography without ESG for %s and recovers on one explicit retry", async (_, failure) => {
@@ -100,6 +101,7 @@ it("labels the discrete scale separately from missing scores and counts visible 
   expect(screen.queryByRole("group", {name:"Шкала ESG"})).toBeNull();
   fireEvent.click(screen.getByRole("button", {name:"ESG"}));
   const scale = within(screen.getByRole("group", {name:"Шкала ESG"}));
+  expect(scale.queryByText("С баллом 0 из 85")).toBeNull();
   await scale.findByText("С баллом 1 из 85");
   expect(scale.getByText("Нет балла")).toBeVisible();
   for (const boundary of [0, 50, 60, 70, 80, 100]) expect(scale.getByText(String(boundary))).toBeVisible();
@@ -189,4 +191,44 @@ it("recovers from all districts disabled without clearing the chosen scale or re
   fireEvent.click(screen.getByRole("button", {name:"Сбросить фильтры"}));
   expect(screen.getByText("С баллом 1 из 85")).toBeVisible();
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("distinguishes an unavailable layer from measured coverage and missing sources", async () => {
+  let tries = 0;
+  routeFetch([["GET", path, () => ++tries === 1 ? jsonResponse({}, 503) :
+    jsonResponse({ ...reply, regions:[{...row, sources_used:[]}] })]]);
+  renderWithQuery(ui(true));
+  const card = selectMoscow();
+  fireEvent.click(screen.getByRole("button", {name:"ESG"}));
+  const retry = await screen.findByRole("button", {name:"Повторить загрузку ESG"});
+  expect(screen.queryByRole("group", {name:"Шкала ESG"})).toBeNull();
+  expect(screen.queryByText(/С баллом/)).toBeNull();
+  fireEvent.click(retry);
+  await screen.findByText("С баллом 1 из 1");
+  expect(card.getByText("82.6")).toBeVisible();
+  expect(card.getByText("Источники оценки не указаны.")).toBeVisible();
+  expect(card.queryByText("Источников использовано")).toBeNull();
+  expect(card.getByText("13 149 803")).toBeVisible();
+  expect(tries).toBe(2);
+});
+
+it("focuses the compact card immediately and leaves the next search to the user", async () => {
+  routeFetch([["GET", path, () => jsonResponse(reply)]]);
+  renderWithQuery(ui(true));
+  const search = screen.getByRole("textbox");
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  try {
+    for (const [capital, code] of [["Нальчик", "RU-KB"], ["Черкесск", "RU-KC"]]) {
+      fireEvent.change(search, {target:{value:capital}});
+      fireEvent.keyDown(search, {key:"Enter"});
+      const card = screen.getByRole("complementary");
+      expect(card).toHaveTextContent(code);
+      expect(card).toHaveFocus();
+      search.focus();
+      await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+      expect(search).toHaveFocus();
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

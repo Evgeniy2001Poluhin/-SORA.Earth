@@ -3,14 +3,9 @@ import { useParams, useLocation, Link } from "react-router-dom";
 import "./region-detail.css";
 import { ScoreKindNote, StaleNote } from "@/features/map/ProvenanceNotes";
 import { esgColor } from "@/features/map/regionScale";
-import { detailSourcesText, regionTimestamp } from "@/features/map/regionProvenance";
+import { detailSourcesText, regionSourceName, regionTimestamp } from "@/features/map/regionProvenance";
 
 import { indicatorLabel, validRegionDetail, type Input, type RegionDetailData } from "./regionData";
-
-const SOURCE_LABELS: Record<string, string> = {
-  "sber_veb_baseline": "Сбер/ВЭБ, базовая линия",
-  "rosstat": "Росстат",
-};
 
 const UNIT_LABELS: Record<string, string> = {
   "%": "%",
@@ -183,7 +178,7 @@ function Region({ code }: { code: string }) {
                     ? <span className="muted">нет данных</span>
                     : formatValue(inp.value, inp.unit)}
                 </td>
-                <td className="muted" data-label="Источник">{SOURCE_LABELS[inp.source] || inp.source}</td>
+                <td className="muted" data-label="Источник">{regionSourceName(inp.source)}</td>
                 <td className="muted" data-label="Период" data-empty={formatPeriod(inp) === "-"}>{formatPeriod(inp)}</td>
                 <td className="muted" data-label="Получено (UTC)" data-empty={inp.missing || !inp.delivered_at}>
                   {!inp.missing && inp.delivered_at ? new Date(inp.delivered_at).toLocaleDateString("ru-RU", {timeZone:"UTC"}) : "-"}

@@ -117,6 +117,10 @@ describe("the region ESG card", () => {
     expect(text, "a constant denominator must not be shown").not.toContain("из 3");
     expect(text).not.toContain("67%");
     expect(rowValue(container, "Источников использовано")).toBe("2");
+    expect(text).toContain("Сбер/ВЭБ, базовая линия");
+    expect(text).toContain("Росстат");
+    expect(text).not.toContain("sber_veb_baseline");
+    expect(text).not.toContain("Источники оценки не указаны.");
   });
 
   it("omits the source count when the API lists no sources", () => {
@@ -129,6 +133,7 @@ describe("the region ESG card", () => {
     );
 
     expect(container.textContent ?? "").not.toContain("Источников использовано");
+    expect(container.textContent).toContain("Источники оценки не указаны.");
   });
 
   it("renders a link to the detail page when code is provided", () => {
