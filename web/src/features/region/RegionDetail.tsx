@@ -4,42 +4,7 @@ import "./region-detail.css";
 import { ScoreKindNote, StaleNote } from "@/features/map/ProvenanceNotes";
 import { detailSourcesText } from "@/features/map/regionProvenance";
 
-type Input = {
-  source: string;
-  indicator: string;
-  value: number | null;
-  unit: string | null;
-  temporal_kind: string | null;
-  period_start: string | null;
-  period_end: string | null;
-  delivered_at: string | null;
-  source_revision: string | null;
-  missing: boolean;
-};
-
-/** GET /api/v1/map/russia/{code} answers with a region, or an error envelope. */
-type RegionDetailData = {
-  region: {
-    code: string;
-    name: string;
-    capital?: string;
-    district?: string;
-    lat?: number;
-    lon?: number;
-    population?: number;
-  };
-  esg: { score: number; e_score: number; s_score: number; g_score: number } | null;
-  confidence: number | null;
-  sources_used: string[];
-  sources_missing: string[];
-  model_version: string | null;
-  computed_at: string | null;
-  score_kind?: string | null;
-  score_vintage?: string | null;
-  stale_since?: string | null;
-  /** null when the server could not read the inputs -- not the same as none. */
-  inputs: Input[] | null;
-};
+import { indicatorLabel, validRegionDetail, type Input, type RegionDetailData } from "./regionData";
 
 const GREEN = "#5A9A6F";
 const YELLOW = "#C9A96E";
@@ -52,15 +17,6 @@ function colorForScore(s: number): string {
   if (s >= 20) return "#D08770";
   return RED;
 }
-
-const INDICATOR_LABELS: Record<string, string> = {
-  "esg_index_baseline": "Базовый ESG-индекс",
-  "unemployment_rate": "Уровень безработицы",
-  "avg_income_rub": "Средний доход",
-  "life_expectancy": "Ожидаемая продолжительность жизни",
-  "budget_transparency": "Прозрачность бюджета",
-  "digital_gov_index": "Индекс цифрового госуправления",
-};
 
 const SOURCE_LABELS: Record<string, string> = {
   "sber_veb_baseline": "Сбер/ВЭБ, базовая линия",
@@ -80,6 +36,7 @@ function formatValue(value: number, unit: string | null): string {
 }
 
 function formatPeriod(input: Input): string {
+  if (input.missing) return "-";
   if (input.temporal_kind === "period" && input.period_start && input.period_end) {
     // The period bounds are midnight UTC: read the year in UTC, or a viewer
     // west of Greenwich sees 2024-01-01 as 2023.
@@ -105,20 +62,13 @@ function Region({ code }: { code: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/v1/map/russia/" + encodeURIComponent(code), { signal: controller.signal })
+    fetch("/api/v1/map/russia/" + encodeURIComponent(code), { signal: controller.signal, cache: "no-store" })
       .then(async r => {
         if (r.status === 404) return null;
         if (r.status !== 200 || r.headers.has("content-range")) throw new Error();
         const d = await r.json();
         if (d?.error === "region not found" && d.region_code === code) return null;
-        if (!d || d.error || d.detail || d.region?.code !== code || typeof d.region.name !== "string"
-          || !Array.isArray(d.sources_used) || !Array.isArray(d.sources_missing)
-          || (d.inputs != null && (!Array.isArray(d.inputs) || d.inputs.some((item: Input) =>
-            !item || typeof item.source !== "string" || typeof item.indicator !== "string"
-            || typeof item.missing !== "boolean" || (!item.missing && !Number.isFinite(item.value))
-          )))) throw new Error();
-        if (d.esg !== null && ![d.esg?.score, d.esg?.e_score, d.esg?.s_score, d.esg?.g_score]
-          .every(v => Number.isFinite(v) && v >= 0 && v <= 100)) throw new Error();
+        if (d?.error || d?.detail || !validRegionDetail(d, code)) throw new Error();
         return d as RegionDetailData;
       })
       .then(d => {
@@ -155,7 +105,7 @@ function Region({ code }: { code: string }) {
       <div className="rd-meta">
         {data.region.capital && <span>Столица <b>{data.region.capital}</b></span>}
         {data.region.district && <span>Округ <b>{data.region.district}</b></span>}
-        {data.region.population && <span>Население (справочно) <b>{data.region.population.toLocaleString("ru-RU")}</b></span>}
+        {data.region.population != null && data.region.population > 0 && <span>Население (справочно) <b>{data.region.population.toLocaleString("ru-RU")}</b></span>}
       </div>
 
       {esg ? <>
@@ -206,7 +156,7 @@ function Region({ code }: { code: string }) {
               <th className="num">Значение</th>
               <th>Источник</th>
               <th>Период</th>
-              <th>Получено</th>
+              <th>Получено (UTC)</th>
             </tr>
           </thead>
           <tbody>
@@ -217,7 +167,7 @@ function Region({ code }: { code: string }) {
             )}
             {data.inputs && data.inputs.map((inp, i) => (
               <tr key={i}>
-                <td>{INDICATOR_LABELS[inp.indicator] || inp.indicator}</td>
+                <td>{indicatorLabel(inp)}</td>
                 <td className="num">
                   {inp.missing || inp.value == null
                     ? <span className="muted">нет данных</span>
@@ -225,8 +175,8 @@ function Region({ code }: { code: string }) {
                 </td>
                 <td className="muted" data-label="Источник">{SOURCE_LABELS[inp.source] || inp.source}</td>
                 <td className="muted" data-label="Период" data-empty={formatPeriod(inp) === "-"}>{formatPeriod(inp)}</td>
-                <td className="muted" data-label="Получено" data-empty={!inp.delivered_at}>
-                  {inp.delivered_at ? new Date(inp.delivered_at).toLocaleDateString("ru-RU") : "-"}
+                <td className="muted" data-label="Получено (UTC)" data-empty={inp.missing || !inp.delivered_at}>
+                  {!inp.missing && inp.delivered_at ? new Date(inp.delivered_at).toLocaleDateString("ru-RU", {timeZone:"UTC"}) : "-"}
                 </td>
               </tr>
             ))}

@@ -472,6 +472,60 @@ describe("Region data availability", () => {
     inputs: REGION_MOW_RESPONSE.inputs.map(i => ({ ...i, missing: true, value: null })),
   };
 
+  it.each([
+    ["object in source badges", {sources_used: [{ name: "rosstat" }]}],
+    ["blank source", {sources_missing: [" "]}],
+    ["conflicting sources", {sources_used: ["rosstat"], sources_missing: ["rosstat"]}],
+    ["duplicate sources", {sources_used: ["rosstat", "rosstat"]}],
+    ["object in region", {region:{...empty.region, capital: {label:"city"}}}],
+    ["placeholder score", {score_kind:"mock"}],
+    ["unreadable vintage", {score_vintage: {year:2024}}],
+    ["invalid computation date", {computed_at:"2026-02-31T12:00:00Z"}],
+    ["invalid stale date", {stale_since:"not a timestamp"}],
+    ["inputs omitted", {inputs:undefined}],
+    ["partial list", {inputs: REGION_MOW_RESPONSE.inputs.slice(0, 5)}],
+    ["duplicate input", {inputs: [...REGION_MOW_RESPONSE.inputs.slice(0, 5), REGION_MOW_RESPONSE.inputs[0]]}],
+  ] as const)("keeps %s out of the result and offers an explicit retry", async (_, changes) => {
+    const fetches = stubJson({...empty, esg:REGION_MOW_RESPONSE.esg, ...changes});
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось загрузить данные");
+    expect(screen.queryByText("89.3")).toBeNull();
+    expect(fetches).toHaveBeenCalledTimes(1);
+    stubJson(empty);
+    fireEvent.click(screen.getByRole("button", {name:"Повторить"}));
+    expect(await screen.findByText("RU-YAN")).toBeVisible();
+  });
+
+  it.each([
+    ["unit object", {unit:{name:"%"}}],
+    ["wrong unit", {unit:"RUB"}],
+    ["source changed", {source:"sber_veb_baseline"}],
+    ["missing with a value", {missing:true}],
+    ["invalid delivery", {delivered_at:"2026-02-31T09:00:00Z"}],
+    ["no time zone", {delivered_at:"2026-02-04T09:00:00"}],
+    ["bad beginning", {period_start:"bad"}],
+    ["incomplete period", {period_start:null}],
+    ["reversed period", {period_end:"2023-12-01T00:00:00Z"}],
+  ] as const)("does not render a misleading input with %s", async (_, changes) => {
+    stubJson({...empty, inputs: REGION_MOW_RESPONSE.inputs.map((item, index) => index === 1 ? {...item, ...changes} : item)});
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось загрузить данные");
+    expect(document.body).not.toHaveTextContent(/NaN|Invalid Date|03\.03\.2026/);
+  });
+
+  it("uses UTC on a day boundary, keeps measured zero and does not invent a delivery date for missing inputs", async () => {
+    const inputs = empty.inputs.map((item, index) => index === 1
+      ? {...REGION_MOW_RESPONSE.inputs[1], value:0, delivered_at:"2024-03-01T01:30:00.123456+03:00"}
+      : item);
+    stubJson({...empty, inputs});
+    show();
+    expect(await screen.findByText("0 %")).toBeVisible();
+    expect(screen.getByText("29.02.2024")).toBeVisible();
+    expect(screen.getByText(/Получено.*UTC/)).toBeInTheDocument();
+    expect(screen.getAllByText("нет данных")).toHaveLength(5);
+    expect(screen.queryByText("27.09.2026")).toBeNull();
+  });
+
   it("keeps a known region and the missing indicators visible without a score", async () => {
     stubJson(empty);
     show();
