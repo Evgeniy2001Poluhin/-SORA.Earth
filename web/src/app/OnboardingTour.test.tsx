@@ -111,6 +111,53 @@ describe("OnboardingTour", () => {
     await waitFor(() => expect(floater()?.style.position).toBe("absolute"));
   }, SLOW);
 
+  it("walks through History in both directions when Co-Pilot is unavailable", async () => {
+    navBox = { left: 80, top: 85, width: 82, height: 40 };
+    render(<>
+      <nav>
+        <a data-tour="evaluate">Evaluate</a>
+        <a data-tour="history">History</a>
+        <a data-tour="map">Map</a>
+        <a data-tour="status">Status</a>
+      </nav>
+      <OnboardingTour showHistory />
+    </>);
+    for (const [action, title] of [
+      [/^Next/, "Evaluate projects"],
+      [/^Next/, "Saved evaluations"],
+      [/^Next/, "Geospatial map"],
+      [/^Back/, "Saved evaluations"],
+    ] as const) {
+      fireEvent.click(await screen.findByRole("button", { name: action }, { timeout: 3000 }));
+      await screen.findByRole("alertdialog", { name: title }, { timeout: 3000 });
+      expect(screen.queryByText("AI Co-Pilot")).toBeNull();
+    }
+  }, SLOW);
+
+  it("centres a nav step clipped by its own scroll container", async () => {
+    navBox = { left: 300, top: 85, width: 60, height: 40 };
+    const { container } = renderTour();
+    const nav = container.querySelector("nav")!;
+    nav.className = "shell-nav";
+    vi.spyOn(nav, "getBoundingClientRect").mockReturnValue(
+      { left: 38, right: 310, top: 84, bottom: 128, width: 272, height: 44 } as DOMRect,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Next/ }));
+    await screen.findByRole("alertdialog", { name: "Evaluate projects" });
+    await waitFor(() => expect(floater()?.style.position).toBe("fixed"));
+  }, SLOW);
+
+  it("Escape dismisses the entire tour and reopening starts at step one", async () => {
+    const { rerender } = renderTour();
+    const next = await screen.findByRole("button", { name: /^Next/ });
+    await waitFor(() => expect(next).toHaveFocus());
+    fireEvent.keyDown(next, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(localStorage.getItem(KEY)).toBe("1"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    rerender(<><Nav /><OnboardingTour runSignal={1} /></>);
+    await screen.findByRole("alertdialog", { name: "Welcome to SORA.Earth" });
+  }, SLOW);
+
   it("walks all five steps by Next, and each step shows its own text", async () => {
     // Every target on screen, as in the test above, so no step is re-placed.
     navBox = { left: 88, top: 85, width: 82, height: 40 };

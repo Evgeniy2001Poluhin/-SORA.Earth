@@ -108,7 +108,7 @@ export function Shell() {
         {isMock && <p className="shell-demo" role="note">Demo mode · Some values are simulated. Do not use these results for project decisions.</p>}
         <PilotBanner /><Outlet/>
       </main>
-      <OnboardingTour runSignal={tour} />
+      <OnboardingTour runSignal={tour} showHistory={!nav.some(n => n.to === "/copilot")} />
     </div>
   );
 }
