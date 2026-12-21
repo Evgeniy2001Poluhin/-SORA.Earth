@@ -407,21 +407,23 @@ export class UnconfirmedConclusion extends Error {}
 export const historyApi = {
   async comparison(id: number, signal?: AbortSignal): Promise<SavedComparison | null> {
     if (isMock || !Number.isSafeInteger(id) || id <= 0) return null;
-    const data = await historyJson<SavedComparison | null>("/history/" + id + "/comparison", { signal });
+    const data = await withReadDeadline(signal, "Loading the saved comparison timed out.", request =>
+      historyJson<SavedComparison | null>("/history/" + id + "/comparison", { signal: request }));
     return validComparison(data, id) ? data : null;
   },
   async saveComparisonNote(id: number, note: string | null, previousNote: string | null) {
     // A write can commit even if the acknowledgement is lost. Never replace
     // the editor's draft with an unchecked response or infer deletion from {}.
     try {
-      const data = await historyJson<{ note?: unknown } | null>("/history/" + id + "/comparison-note", {
-        method: "PUT", body: JSON.stringify({ note, previous_note: previousNote }),
-      });
+      const data = await withReadDeadline(undefined, "Conclusion confirmation timed out.", signal =>
+        historyJson<{ note?: unknown } | null>("/history/" + id + "/comparison-note", {
+          method: "PUT", body: JSON.stringify({ note, previous_note: previousNote }), signal,
+        }));
       if (data?.note !== note) throw new UnconfirmedConclusion();
       return { note };
     } catch (error) {
       // An intermediary may fail after the database has committed the note.
-      if (error instanceof IncompleteHistoryError || error instanceof TypeError ||
+      if (error instanceof IncompleteHistoryError || error instanceof ReadTimeoutError || error instanceof TypeError ||
           (error instanceof ApiError && (error.status === 408 || error.status >= 500))) {
         throw new UnconfirmedConclusion();
       }

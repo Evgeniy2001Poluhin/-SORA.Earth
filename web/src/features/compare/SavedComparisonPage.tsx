@@ -1,7 +1,7 @@
 import { onlineManager, useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ApiError } from "@/api/client";
+import { ApiError, ReadTimeoutError } from "@/api/client";
 import { reportApi, UnconfirmedComparison } from "@/api/endpoints/report";
 import { usePdfDownload } from "@/lib/usePdfDownload";
 import { COMPARISON_NOTE_LIMIT, historyApi, UnconfirmedConclusion, type HistoryItem, type SavedComparison } from "@/api/endpoints/history";
@@ -331,7 +331,8 @@ export function SavedComparisonPage() {
         : query.isPaused ? <p role="status">Offline. The saved comparison will load when you reconnect.</p>
         : query.isFetching || query.isPending ? <p role="status">Loading saved comparison…</p>
         : denied || (!query.isError && !query.data) ? <p role="alert">{UNAVAILABLE}</p>
-        : query.isError ? <><p role="alert">Could not load the saved comparison.</p>
+        : query.isError ? <><p role="alert">{query.error instanceof ReadTimeoutError
+          ? query.error.message : "Could not load the saved comparison."}</p>
           <button type="button" className="btn-primary" onClick={() => void query.refetch()}>Retry</button></>
         : query.data && <Comparison key={user.user_id + ":" + epoch + ":" + id + ":" + editorVersion}
           comparison={query.data} reload={() => {

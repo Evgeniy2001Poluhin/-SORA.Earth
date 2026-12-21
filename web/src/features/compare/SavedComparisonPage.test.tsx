@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -429,6 +429,110 @@ describe("saved comparison", () => {
     expect(screen.getByLabelText("Specialist conclusion")).toHaveValue("");
     expect(screen.getByRole("button", { name: /pdf/i })).toBeEnabled();
     expect(callsOf(fetches).map(({ method, url }) => [method, url])).toEqual([["GET", PATH]]);
+  });
+
+  it.each(["headers", "body"])("bounds stalled comparison %s before allowing a manual retry", async stage => {
+    vi.useFakeTimers();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    const inits: RequestInit[] = [];
+    const fetches = routeFetch([["GET", PATH, ({ init }) => {
+      if (inits.push(init) > 1) return jsonResponse({ ...PAIR, note: "Current note" });
+      if (stage === "headers") return headers.promise;
+      const stalled = jsonResponse(PAIR);
+      vi.spyOn(stalled, "json").mockReturnValue(json.promise);
+      return stalled;
+    }]]);
+    const { unmount } = openComparison();
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await advance(9_999);
+      expect(screen.getByText("Loading saved comparison…")).toBeVisible();
+      expect(inits[0].signal?.aborted).toBe(false);
+      await advance(51);
+      expect(inits[0].signal?.aborted).toBe(true);
+      expect(screen.getByRole("alert")).toHaveTextContent("Loading the saved comparison timed out.");
+      expect(screen.queryByLabelText("Specialist conclusion")).toBeNull();
+      expect(screen.queryByRole("button", { name: /PDF/ })).toBeNull();
+      await advance(20_000);
+      expect(inits).toHaveLength(1);
+      act(() => screen.getByRole("button", { name: "Retry" }).click());
+      await advance(100);
+      expect(screen.getByLabelText("Specialist conclusion")).toHaveValue("Current note");
+      const stale = { ...PAIR, note: "Stale note" };
+      headers.resolve(jsonResponse(stale));
+      json.resolve(stale);
+      await advance(100);
+      expect(screen.getByLabelText("Specialist conclusion")).toHaveValue("Current note");
+      expect(screen.getByRole("button", { name: "Download comparison PDF" })).toBeEnabled();
+      expect(callsOf(fetches).map(call => call.method)).toEqual(["GET", "GET"]);
+    } finally {
+      unmount();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["headers", "body"])("keeps the draft on stalled PUT %s and a stalled follow-up read", async stage => {
+    vi.useFakeTimers();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    const review = deferred<Response>();
+    let reads = 0;
+    const fetches = routeFetch([
+      ["GET", PATH, () => {
+        if (++reads === 1) return jsonResponse(PAIR);
+        if (reads === 2) return review.promise;
+        return jsonResponse({ ...PAIR, note: "Server version" });
+      }],
+      ["PUT", NOTE_PATH, () => {
+        if (stage === "headers") return headers.promise;
+        const stalled = jsonResponse({});
+        vi.spyOn(stalled, "json").mockReturnValue(json.promise);
+        return stalled;
+      }],
+    ]);
+    const { unmount } = openComparison();
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const button = (name: string) => screen.getByRole("button", { name });
+    try {
+      await advance(100);
+      const editor = screen.getByLabelText("Specialist conclusion");
+      fireEvent.change(editor, { target: { value: "Draft  A" } });
+      fireEvent.click(button("Save conclusion"));
+      await advance(10_050);
+      expect(editor).toBeEnabled();
+      expect(editor).toHaveValue("Draft  A");
+      expect(screen.getByRole("alert")).toHaveTextContent(/could not confirm/i);
+      fireEvent.change(editor, { target: { value: "Revised  draft" } });
+      fireEvent.click(button("Review saved conclusion"));
+      await advance(10_050);
+      expect(screen.getByRole("alert")).toHaveTextContent(/Could not load the saved conclusion/);
+      expect(button("Save conclusion")).toBeDisabled();
+      expect(button("Download comparison PDF")).toBeDisabled();
+      expect(editor).toHaveValue("Revised  draft");
+      fireEvent.click(button("Review saved conclusion"));
+      await advance(100);
+      expect(screen.getByText("Server version")).toBeVisible();
+      headers.resolve(jsonResponse({ note: "Draft A" }));
+      json.resolve({ note: "Draft A" });
+      review.resolve(jsonResponse({ ...PAIR, note: "Stale note" }));
+      await advance(100);
+      expect(screen.getByText("Server version")).toBeVisible();
+      expect(screen.queryByText(/Conclusion saved/)).toBeNull();
+      fireEvent.click(button("Keep my draft"));
+      expect(editor).toHaveValue("Revised  draft");
+      expect(button("Save conclusion")).toBeEnabled();
+      expect(button("Download comparison PDF")).toBeDisabled();
+      expect(callsOf(fetches).map(call => call.method)).toEqual(["GET", "PUT", "GET", "GET"]);
+    } finally {
+      unmount();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      review.resolve(jsonResponse({}));
+      vi.useRealTimers();
+    }
   });
 
   it("rejects a ranged comparison before rendering and recovers on an explicit read", async () => {
