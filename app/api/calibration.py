@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BeforeValidator
 
+from app.api.evaluate import NO_STORE
 from app.paths import data_dir, models_dir
 from app.schemas import PROJECT_CO2_MAX, UncertaintyOk
 from app.validators import binary_probability, normalize_flat_project
@@ -20,12 +21,25 @@ router = APIRouter(tags=["calibration"])
 MAX_RELIABILITY_ROWS = 200
 
 
+_MEASUREMENTS = ("budget", "co2_reduction", "social_impact", "duration_months")
+
+
 def _flat_project(value: object) -> dict:
-    # Do not let a default Pydantic error echo the submitted project.
+    # Preserve the older partial-input API without inventing an entire project.
     try:
-        return normalize_flat_project(value)
+        fields = normalize_flat_project(value)
     except ValueError as exc:
-        raise HTTPException(422, str(exc)) from None
+        raise HTTPException(422, str(exc), headers=NO_STORE) from None
+    if not any(k in fields for k in _MEASUREMENTS) or "scenarios" in fields or "delta_budget" in fields:
+        raise HTTPException(422, "Expected measurements for one project", headers=NO_STORE)
+    return fields
+
+
+def _diagnostic_headers(response, project):
+    response.headers.update(NO_STORE)
+    missing = [key for key in _MEASUREMENTS if key not in project]
+    if missing:
+        response.headers["X-SORA-Defaulted-Fields"] = ", ".join(missing)
 
 
 FlatProject = Annotated[dict, BeforeValidator(_flat_project)]
@@ -146,12 +160,12 @@ def _serving_forest(current):
     # A None feature_scaler makes make_features use the mutable global.
     # Neither a missing model nor a missing transform is a usable snapshot.
     if getattr(current, "model", None) is None or getattr(current, "scaler", None) is None:
-        raise HTTPException(503, "Forest unavailable")
+        raise HTTPException(503, "Forest unavailable", headers=NO_STORE)
     return current.model, current.scaler
 
 
 @router.post("/predict/uncertainty", response_model=UncertaintyOk)
-def predict_with_uncertainty(project: FlatProject):
+def predict_with_uncertainty(project: FlatProject, response: Response):
     """RF tree-variance uncertainty for one prediction.
 
     Capture one loaded model and its scaler for the prediction, tree votes
@@ -161,6 +175,7 @@ def predict_with_uncertainty(project: FlatProject):
     from app.schemas import ProjectInput as Project
     from app.validators import ProjectInput as PI
 
+    _diagnostic_headers(response, project)
     # Even ValidationError.errors(include_input=False) can carry a rejected
     # value in the text of a custom country or numeric range validator.
     try:
@@ -168,13 +183,13 @@ def predict_with_uncertainty(project: FlatProject):
         legacy = PI(budget=p.budget, co2_reduction=p.co2_reduction,
                     social_impact=p.social_impact, duration_months=p.duration_months)
     except (ValueError, OverflowError):
-        raise HTTPException(422, "Invalid project for tree vote") from None
+        raise HTTPException(422, "Invalid project for tree vote", headers=NO_STORE) from None
 
     current = m.champion
     model, scaler = _serving_forest(current)
     trees = getattr(model, "estimators_", None)
     if trees is None or len(trees) == 0:
-        raise HTTPException(503, "Tree votes unavailable")
+        raise HTTPException(503, "Tree votes unavailable", headers=NO_STORE)
 
     feats = m.make_features(legacy, feature_scaler=scaler)
     base_proba = _model_probability(model, feats)
@@ -223,11 +238,11 @@ def _model_probability(model, features) -> float:
     try:
         return binary_probability(model, features)
     except ValueError:
-        raise HTTPException(503, "Model probability unavailable", headers={"Cache-Control": "private, no-store"}) from None
+        raise HTTPException(503, "Model probability unavailable", headers=NO_STORE) from None
 
 
 @router.post("/calibration/discrepancy")
-def calibration_discrepancy(project: FlatProject):
+def calibration_discrepancy(project: FlatProject, response: Response):
     """Cross-model divergence: rf_v1 vs stacking_v2 vs calibrated_v2.
 
     Compare models for a single flat project. Accept evaluation field names
@@ -236,6 +251,7 @@ def calibration_discrepancy(project: FlatProject):
     from app.schemas import ProjectInput as EvaluationInput
     from app.validators import ProjectInput as PI
 
+    _diagnostic_headers(response, project)
     try:
         carbon = float(project.get("co2_reduction", 50))
         if carbon > PROJECT_CO2_MAX:
@@ -247,16 +263,16 @@ def calibration_discrepancy(project: FlatProject):
             duration_months=float(project.get("duration_months", 12)),
         )
     except (TypeError, ValueError, OverflowError):
-        raise HTTPException(422, "Invalid project measurements") from None
+        raise HTTPException(422, "Invalid project measurements", headers=NO_STORE) from None
     cat = project.get("category", "Solar Energy")
     reg = project.get("region", "Europe")
     if any(v is not None and not isinstance(v, str) for v in (cat, reg)):
-        raise HTTPException(422, "Invalid category or region")
+        raise HTTPException(422, "Invalid category or region", headers=NO_STORE)
     if "country" in project:
         try:
             EvaluationInput.validate_country(reg)
         except ValueError:
-            raise HTTPException(422, "Unsupported country") from None
+            raise HTTPException(422, "Unsupported country", headers=NO_STORE) from None
 
     import app.main as m
 

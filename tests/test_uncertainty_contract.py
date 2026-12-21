@@ -377,3 +377,37 @@ def test_removing_the_declaration_fails_the_ratchet():
             "from the source; this test's mutation and the real ratchet are "
             "not looking at the same thing"
         )
+
+
+@pytest.mark.parametrize("route", ["predict/uncertainty", "calibration/discrepancy"])
+@pytest.mark.parametrize("body", [
+    {}, {"project_name": "PRIVATE-TEST"}, {"category": "Solar Energy", "region": "Germany"},
+    {"budget_us": 8000}, {"projects": [PROJECT]}, {"budget": True},
+    {**PROJECT, "scenarios": [{}]}, {**PROJECT, "delta_budget": 10},
+])
+def test_diagnostics_cannot_replace_the_whole_project_with_defaults(monkeypatch, route, body):
+    from app import main
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("unusable diagnostic input reached model features")
+
+    monkeypatch.setattr(main, "make_features", unexpected)
+    response = client.post(f"/api/v1/{route}", json=body)
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "PRIVATE-TEST" not in response.text
+    assert set(response.json()) == {"detail"}
+
+
+@pytest.mark.parametrize("route", ["predict/uncertainty", "calibration/discrepancy"])
+def test_diagnostics_distinguish_implicit_inputs_from_explicit_zero(route):
+    path = f"/api/v1/{route}"
+    fields = {"budget_usd": 12345, "co2_reduction_tons_per_year": 0, "project_duration_months": 24}
+    partial = client.post(path, json=fields)
+    full = client.post(path, json={**fields, "social_impact_score": 5})
+    for result in (partial, full):
+        assert result.status_code == 200
+        assert result.headers["cache-control"] == "private, no-store"
+    assert partial.headers["x-sora-defaulted-fields"] == "social_impact"
+    assert "x-sora-defaulted-fields" not in full.headers
+    assert partial.json() == full.json()
