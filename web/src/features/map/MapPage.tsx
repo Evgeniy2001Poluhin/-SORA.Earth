@@ -5,7 +5,8 @@ import "leaflet/dist/leaflet.css";
 import {
   TILE_URL, TILE_ATTRIBUTION, TILE_MAX_NATIVE_ZOOM, WORLD_BOUNDS,
 } from "./tiles";
-import { api } from "@/api/client";
+import { ApiError, apiStream, IncompleteResponseError } from "@/api/client";
+import { session } from "@/lib/session";
 import "./map.css";
 import { ResizeMap } from "./ResizeMap";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -15,26 +16,28 @@ import { useUtcNow } from "./useUtcNow";
 import {
   BAND_COLOR, NEUTRAL_COLOR, aggregateScopeOf, byEsgDesc, expiredRefreshingText, expiredSinceFetch,
   expiredUnavailableText, expiryDatesOf, expiryNoticeText, meanScore, scoreOf, withClientExpiry,
-  type MapCountry,
+  isCountryMap, type MapData,
 } from "./countryData";
 
-type MapData = {
-  total_countries: number;
-  bands: Record<string, string>;
-  /** Token -> meaning for each `esg_source`. Absent from older backends. */
-  esg_source_meanings?: Record<string, string>;
-  /** False when the pinned table is not loaded: every country is then incomplete. */
-  table_available?: boolean;
-  table_unavailable_reason?: string | null;
-  /** The snapshot the scores come from (ISO date). */
-  snapshot_date?: string | null;
-  /** The first day any pinned value is too old (ISO date). The countdown is counted from the page's clock. */
-  earliest_expiry?: string | null;
-  days_to_earliest_expiry?: number | null;
-  /** The notice window in days. Absent from older backends: 60. */
-  expiry_notice_days?: number | null;
-  countries: MapCountry[];
-};
+async function readMap(signal: AbortSignal): Promise<MapData> {
+  const { res, epoch } = await apiStream("/map/countries", { cache: "no-store", signal });
+  const incomplete = new IncompleteResponseError("Map data is incomplete or inconsistent.");
+  if (res.status !== 200 || res.headers.has("Content-Range")) {
+    void res.body?.cancel().catch(() => undefined);
+    throw incomplete;
+  }
+  const data = await res.json().catch(error => {
+    session.assertCurrent(epoch);
+    if (error instanceof SyntaxError) throw incomplete;
+    throw error;
+  });
+  session.assertCurrent(epoch);
+  if (!isCountryMap(data)) throw incomplete;
+  if (data.table_available === false && data.countries.some(c => c.esg !== null)) {
+    throw new IncompleteResponseError("No pinned data is loaded. Country scores could not be verified.");
+  }
+  return data;
+}
 
 const MAP_KEY = ["map-countries"];
 
@@ -53,9 +56,10 @@ export default function MapPage() {
   const [selectedCode, selectCode] = useState("");
   const [hover, setHover] = useState<{code: string; x: number; y: number} | null>(null);
   const queryClient = useQueryClient();
-  const { data, isLoading, isPaused, error, dataUpdatedAt } = useQuery({
+  const { data, isLoading, isPaused, isFetching, refetch, error, dataUpdatedAt } = useQuery({
     queryKey: MAP_KEY,
-    queryFn: () => api<MapData>("/map/countries"),
+    queryFn: ({ signal }) => readMap(signal),
+    refetchOnReconnect: q => q.state.status !== "error",
   });
 
   const expiryDates = useMemo(() => expiryDatesOfPayload(data), [data]);
@@ -68,6 +72,7 @@ export default function MapPage() {
     const state = queryClient.getQueryState<MapData>(MAP_KEY);
     // A paused request resumes on reconnect. Do not replace it on each clock tick.
     if (!state || state.fetchStatus !== "idle") return;
+    if (state.error instanceof ApiError && [401, 403, 404].includes(state.error.status)) return;
     if (expiredSinceFetch(expiryDatesOfPayload(state.data), nowMs, state.dataUpdatedAt) === null) return;
     void queryClient.invalidateQueries({ queryKey: MAP_KEY });
   }, [nowMs, queryClient]);
@@ -80,15 +85,16 @@ export default function MapPage() {
   if (isLoading) return <div className="map-page"><p className="muted" role="status">Loading map...</p></div>;
   // The data held predates an expiry and the refresh after it failed: say so, and show no score.
   const expiredOn = expiredSinceFetch(expiryDates, nowMs, dataUpdatedAt);
-  if (error && expiredOn !== null) {
-    return <div className="map-page"><p className="err">{expiredUnavailableText(expiredOn)}</p></div>;
-  }
-  // A failed request is not an incomplete score: say the data is unavailable.
-  if (error) return <div className="map-page"><p className="err">ESG map unavailable: the country scores could not be loaded.</p></div>;
-  // #236: `{}` is truthy, so this passed an empty 200 to
-  // `data.countries.filter` and blanked the map.
-  if (!data || !Array.isArray(data.countries) || !data.bands) {
-    return <p role="alert">Map data is incomplete. Reload the page to try again.</p>;
+  if (error || !data) {
+    const message = expiredOn !== null ? expiredUnavailableText(expiredOn)
+      : error instanceof IncompleteResponseError ? error.message
+      : "ESG map unavailable: the country scores could not be loaded.";
+    const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
+    return <div className="map-page">
+      <p className="map-expiry-notice" role="alert">{message}</p>
+      {!denied && <button className="btn-secondary" type="button" disabled={isFetching}
+        onClick={() => void refetch({ cancelRefetch: false })}>Retry map</button>}
+    </div>;
   }
 
   // A score whose input has expired by this clock is withheld: never drawn, ranked or averaged.

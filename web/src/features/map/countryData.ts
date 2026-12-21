@@ -358,3 +358,53 @@ export function byEsgDesc(countries: MapCountry[]): MapCountry[] {
   const scored = countries.filter((c): c is MapCountry & { esg: number } => scoreOf(c) !== null);
   return scored.sort((a, b) => b.esg - a.esg);
 }
+
+export type MapData = {
+  total_countries: number;
+  scored_countries?: number;
+  bands: Record<string, string>;
+  /** Token -> meaning for each `esg_source`. Absent from older backends. */
+  esg_source_meanings?: Record<string, string>;
+  /** False when the pinned table is not loaded: every country is then incomplete. */
+  table_available?: boolean;
+  table_unavailable_reason?: string | null;
+  /** The snapshot the scores come from (ISO date). */
+  snapshot_date?: string | null;
+  /** The first day any pinned value is too old (ISO date). The countdown is counted from the page's clock. */
+  earliest_expiry?: string | null;
+  days_to_earliest_expiry?: number | null;
+  /** The notice window in days. Absent from older backends: 60. */
+  expiry_notice_days?: number | null;
+  countries: MapCountry[];
+};
+
+const optionalText = (value: unknown) => value == null || typeof value === "string";
+const validDate = (value: string | null | undefined) => value == null || utcDayStartMs(value) !== null;
+
+// Reject a damaged set before selection, expiry checks or aggregation. Silently
+// dropping a bad row would change both the ranking and its denominator.
+export function isCountryMap(data: MapData | null): data is MapData {
+  if (!data || !Array.isArray(data.countries) || data.total_countries !== data.countries.length ||
+      !data.bands || typeof data.bands !== "object" || Array.isArray(data.bands) ||
+      !Object.values(data.bands).every(value => typeof value === "string") ||
+      !validDate(data.earliest_expiry) || !validDate(data.snapshot_date) ||
+      !optionalText(data.table_unavailable_reason) ||
+      (data.table_available !== undefined && typeof data.table_available !== "boolean")) return false;
+
+  const codes = new Set<string>();
+  let scored = 0;
+  for (const c of data.countries) {
+    if (!c || typeof c.code !== "string" || !c.code.trim() || codes.has(c.code) ||
+        typeof c.name !== "string" || !c.name.trim() ||
+        !Number.isFinite(c.lat) || Math.abs(c.lat) > 90 || !Number.isFinite(c.lon) || Math.abs(c.lon) > 180 ||
+        !validDate(c.earliest_expiry) || ![c.band, c.esg_source, c.esg_status].every(optionalText) ||
+        (c.missing_inputs != null && (!Array.isArray(c.missing_inputs) ||
+          !c.missing_inputs.every(k => typeof k === "string" && Object.hasOwn(INPUT_LABELS, k))))) return false;
+    codes.add(c.code);
+    if (c.esg !== null) {
+      if (!Number.isFinite(c.esg) || c.esg_status === "incomplete" || c.missing_inputs?.length) return false;
+      scored++;
+    }
+  }
+  return data.scored_countries === undefined || data.scored_countries === scored;
+}

@@ -179,6 +179,8 @@ describe("MapPage pinned data (C8 part 3)", () => {
     await waitFor(() => expect(container.textContent ?? "").toContain("No pinned data is loaded"), { timeout: 3000 });
 
     expect(container.textContent ?? "").not.toContain("snapshot");
+    expect(topNames(container)).toEqual([]);
+    expect(container.textContent).not.toContain("81.5");
   });
 });
 
@@ -203,6 +205,49 @@ const ZERO_OK = {
   esg_status: "ok", esg_source: "pinned_table", missing_inputs: [],
   renewable_share_pct: null, co2_intensity_t_per_capita: null,
 };
+
+describe("country rankings require one whole response", () => {
+  const valid = { total_countries: 2, bands: {}, countries: [SWEDEN_OK, CHILE_OK] };
+
+  it.each([202, 206, 204, 200])("refuses partial HTTP %i and recovers with a fresh read", async status => {
+    const read = stubJson(valid);
+    read.mockResolvedValueOnce(new Response(status === 204 ? null : JSON.stringify(SCORED_ONE), {
+      status, headers: status === 200 ? { "content-range": "bytes 0-127/900" } : {},
+    }));
+    const { container } = render();
+    await waitFor(() => expect(screen.queryByText("Loading map...")).toBeNull());
+    expect(container.querySelector(".map-stats")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(/incomplete/i);
+    const retry = screen.getByRole("button", { name: "Retry map" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(topNames(container)).toEqual(["Sweden", "Chile"]));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["short country list", { ...valid, total_countries: 3 }],
+    ["duplicate code", { ...valid, countries: [SWEDEN_OK, SWEDEN_OK] }],
+    ["wrong scored count", { ...valid, scored_countries: 1 }],
+    ["incomplete score", { ...SCORED_ONE, countries: [{ ...SWEDEN_OK, esg_status: "incomplete" }] }],
+    ["missing input", { ...SCORED_ONE, countries: [{ ...SWEDEN_OK, missing_inputs: ["hdi"] }] }],
+    ["invalid calendar date", { ...SCORED_ONE, countries: [{ ...SWEDEN_OK, earliest_expiry: "2027-02-29" }] }],
+    ["invalid latitude", { ...SCORED_ONE, countries: [{ ...SWEDEN_OK, lat: 101 }] }],
+  ])("withholds the whole ranking for %s", async (_, body) => {
+    stubJson(body);
+    const { container } = render();
+    await waitFor(() => expect(screen.queryByText("Loading map...")).toBeNull());
+    expect(topNames(container)).toEqual([]);
+    expect(container.querySelector(".map-stats")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(/incomplete/i);
+  });
+
+  it("does not offer to repeat a denied map request", async () => {
+    stubStatus(403);
+    render();
+    expect(await screen.findByText(/ESG map unavailable/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry map" })).toBeNull();
+  });
+});
 
 describe("MapPage scores (C8)", () => {
   beforeEach(() => {
