@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { apiStream, IncompleteResponseError } from "@/api/client";
+import { apiStream, IncompleteResponseError, ReadTimeoutError, withReadDeadline } from "@/api/client";
 import { session } from "@/lib/session";
 import { isEsgScore } from "@/lib/format";
 
@@ -77,7 +77,7 @@ async function readRegions(signal: AbortSignal): Promise<Region[] | null> {
 export function useRussiaMap(open: boolean) {
   const query = useQuery({
     queryKey: ["map-russia"],
-    queryFn: ({ signal }) => readRegions(signal),
+    queryFn: ({ signal }) => withReadDeadline(signal, "Regional ESG data timed out.", readRegions),
     enabled: open,
     retry: false,
     refetchOnReconnect: q => q.state.status !== "error",
@@ -87,6 +87,7 @@ export function useRussiaMap(open: boolean) {
     data: ready ? query.data ?? undefined : undefined,
     demo: ready && query.data === null,
     error: query.isError,
+    timedOut: query.error instanceof ReadTimeoutError,
     loading: query.isFetching,
     offline: query.isPaused,
     retry: () => void query.refetch({ cancelRefetch: false }),

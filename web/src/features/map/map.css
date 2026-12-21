@@ -445,7 +445,8 @@
    size limits. The polygon and selected marker panes use the same viewBox. */
 .ru-dialog .leaflet-pane > svg { max-width: none !important; max-height: none !important; }
 .ru-availability{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;padding:8px 16px;color:var(--text);background:var(--bg-2);font-size:13px;line-height:1.45;border-bottom:1px solid var(--line)}
-.ru-availability button{color:var(--text)!important;border-color:var(--muted)!important}
+.ru-availability button{min-height:44px;font-size:14px!important;font-weight:600;color:var(--text)!important;border-color:var(--planet)!important}
+.ru-availability button:hover{background:var(--bg-3)!important}
 @media(max-width:850px){
   .ru-dialog{padding:8px!important}
   .ru-dialog>div{height:94dvh!important;max-width:100%}

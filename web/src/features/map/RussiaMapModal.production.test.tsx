@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
-import { jsonResponse, renderWithQuery, routeFetch } from "@/test/utils";
+import { deferred, jsonResponse, renderWithQuery, routeFetch } from "@/test/utils";
 import { esgColor } from "./regionScale";
 import RussiaMapModal from "./RussiaMapModal";
 
@@ -230,5 +230,50 @@ it("focuses the compact card immediately and leaves the next search to the user"
     }
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it.each(["headers", "body"])("bounds regional %s and keeps the selected region through recovery", async stage => {
+  vi.useFakeTimers();
+  const headers = deferred<Response>();
+  const json = deferred<unknown>();
+  let signal: AbortSignal | undefined;
+  let attempts = 0;
+  routeFetch([["GET", path, ({ init }) => {
+    if (++attempts > 1) return jsonResponse(reply);
+    signal = init.signal ?? undefined;
+    if (stage === "headers") return headers.promise;
+    const response = jsonResponse({});
+    vi.spyOn(response, "json").mockReturnValue(json.promise);
+    return response;
+  }]]);
+  const view = renderWithQuery(ui(true));
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  try {
+    const card = selectMoscow();
+    await advance(9_999);
+    expect(screen.getByText("Загрузка показателей ESG…")).toBeVisible();
+    expect(signal?.aborted).toBe(false);
+    await advance(51);
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByText(/Время ожидания показателей ESG истекло/)).toBeVisible();
+    expect(card.getByRole("link")).toHaveAttribute("href", "/region/RU-MOW");
+    expect(card.queryByText("82.6")).toBeNull();
+    await advance(30_000);
+    expect(attempts).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "Повторить загрузку ESG" }));
+    await advance(50);
+    expect(card.getByText("82.6")).toBeVisible();
+    headers.resolve(jsonResponse({ ...reply, regions: [] }));
+    json.resolve({ ...reply, regions: [] });
+    await advance(50);
+    expect(attempts).toBe(2);
+    expect(card.getByText("82.6")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Поиск региона или столицы" })).toHaveValue("Москва");
+  } finally {
+    view.unmount();
+    headers.resolve(jsonResponse({}));
+    json.resolve({});
+    vi.useRealTimers();
   }
 });

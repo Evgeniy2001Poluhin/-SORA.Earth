@@ -70,10 +70,11 @@ export default function RussiaMapModal({
     pendingCard.current = null;
   }, [selectedCode]);
 
-  const { data: apiRegions, loading, offline, error, demo, retry } = useRussiaMap(open);
+  const { data: apiRegions, loading, offline, error, timedOut, demo, retry } = useRussiaMap(open);
   const notice = offline ? "Нет связи. Показатели ESG загрузятся после подключения."
     : loading ? "Загрузка показателей ESG…"
     : demo ? "Нет региональных данных ESG. Демонстрационные баллы скрыты."
+    : timedOut ? "Время ожидания показателей ESG истекло. Доступна справочная карта."
     : error ? "Не удалось проверить показатели ESG. Доступна справочная карта."
     : null;
   const enrichedRegions = useMemo(() => enrichRegions(apiRegions), [apiRegions]);
