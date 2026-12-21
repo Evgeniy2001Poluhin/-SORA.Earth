@@ -227,7 +227,8 @@ export const evaluateApi = {
   explain: (b: EvaluateRequest) => isMock ? delay(mockExplain(b))
     : completedCalculation<ExplainResponse>("/predict/explain", b, "Explanation not confirmed"),
   ranking: (b: EvaluateProjectRequest) => isMock ? delay(mockRanking(b))
-    : completedCalculation<EvaluateRankingResponse>("/evaluate/ranking", b, "Country ranking not confirmed"),
+    : withReadDeadline(undefined, "Country ranking timed out.", signal =>
+        completedCalculation<EvaluateRankingResponse>("/evaluate/ranking", b, "Country ranking not confirmed", signal)),
   monteCarlo: (b: EvaluateProjectRequest & { n?: number }) => isMock ? delay(mockMonteCarlo(b))
     : completedCalculation<MonteCarloResponse>("/evaluate/monte-carlo", b, "Simulation result not confirmed"),
   whatIf: (b: WhatIfRequest, signal?: AbortSignal) => isMock ? delay(mockWhatIf(b))

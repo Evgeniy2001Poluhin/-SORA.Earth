@@ -41,6 +41,7 @@ type Props = {
   currentCountry: string;
   supportedCountries?: readonly string[];
   onPickCountry: (c: string) => void;
+  timedOut?: boolean;
   onRetry?: () => void;
 };
 
@@ -63,14 +64,16 @@ export default function CountryRanking(props: Props) {
     return <div className="cr-empty">Run an evaluation first to see country ranking.</div>;
   }
   if (status === "error" || rows.length === 0) {
-    const problem = status === "error" ? "Country ranking is unavailable." : issue;
+    const problem = status !== "error" ? issue
+      : props.timedOut ? "Country ranking timed out. Retry uses the last calculation."
+      : "Country ranking is unavailable.";
     return (
       <div className="cr-empty">
         <p role="alert">
           {problem ?? "No country scores were returned."}
           {!problem && attempted > 0 && ` ${coverage}`}
         </p>
-        {onRetry && <button type="button" className="ev-tab" onClick={onRetry}>Retry country ranking</button>}
+        {onRetry && <button type="button" className="ev-retry" onClick={onRetry}>Retry country ranking</button>}
       </div>
     );
   }

@@ -223,7 +223,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
       void qc.resetQueries({ queryKey: ["history", user.user_id, epoch] });
     },
   });
-  const { data: ranking, status: rankingStatus, mutate: requestRanking, reset: resetRanking } =
+  const { data: ranking, status: rankingStatus, error: rankingError, mutate: requestRanking, reset: resetRanking } =
     useMutation({ ...immediateCalculationOptions, mutationFn: evaluateApi.ranking });
   const mcMut = useMutation({ ...immediateCalculationOptions, mutationFn: evaluateApi.monteCarlo });
   const explainMut = useMutation({ ...immediateCalculationOptions, mutationFn: evaluateApi.explain });
@@ -566,6 +566,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
                   data={ranking}
                   supportedCountries={countryList}
                   status={rankingStatus === "idle" ? "pending" : rankingStatus}
+                  timedOut={rankingError instanceof ReadTimeoutError}
                   onRetry={() => requestRanking(run.inputs)}
                   currentCountry={run.inputs.country}
                   onPickCountry={(c)=>setField("country", c)}

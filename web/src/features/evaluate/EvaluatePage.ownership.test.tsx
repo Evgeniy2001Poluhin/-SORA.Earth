@@ -646,6 +646,66 @@ describe("country ranking failures", () => {
     expect(saves(stub)).toHaveLength(0);
   });
 
+  it.each(["headers", "body"])("bounds ranking %s and retries only the last calculation on demand", async stage => {
+    vi.useFakeTimers();
+    const url = "/api/v1/evaluate/ranking";
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    let signal: AbortSignal | undefined;
+    let attempts = 0;
+    const stub = serve(() => jsonResponse({}), [["POST", url, ({ init }) => {
+      if (++attempts > 1) return jsonResponse({
+        ranking: [{ country: "Germany", total_score: 78 }, { country: "Sweden", error: "No score" }],
+      });
+      signal = init.signal ?? undefined;
+      if (stage === "headers") return headers.promise;
+      const response = jsonResponse({});
+      vi.spyOn(response, "json").mockReturnValue(json.promise);
+      return response;
+    }]]);
+    const view = renderAs(SPECIALIST_A);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    try {
+      click("Calculate");
+      await advance(50);
+      click("Country Ranking");
+      await advance(9_999);
+      expect(screen.getByText("Scoring countries...")).toBeVisible();
+      expect(signal?.aborted).toBe(false);
+      await advance(51);
+      expect(signal?.aborted).toBe(true);
+      expect(screen.getByText(/Country ranking timed out/)).toHaveAttribute("role", "alert");
+      click("Project");
+      click("Wind Farm");
+      click("Country Ranking");
+      await setConnection(false);
+      await setConnection(true);
+      await advance(30_000);
+      expect(attempts).toBe(1);
+      click("Retry country ranking");
+      await advance(50);
+      expect(screen.getByText("1 of 2 countries scored.")).toBeVisible();
+      const late = { ranking: [{ country: "Sweden", total_score: 54 }, { country: "Germany", error: "None" }] };
+      headers.resolve(jsonResponse(late));
+      json.resolve(late);
+      await advance(50);
+      expect(screen.getByRole("button", { name: /Germany.*78\.0/ })).toBeVisible();
+      const ranks = callsOf(stub).filter(c => c.url === url);
+      expect(ranks).toHaveLength(2);
+      expect(ranks[0].body).toMatchObject({ country: "Sweden", budget_usd: 150000 });
+      expect(ranks[1].body).toEqual(ranks[0].body);
+      expect(callsOf(stub).filter(c => c.url === CALC_URL)).toHaveLength(1);
+      expect(saves(stub)).toHaveLength(0);
+    } finally {
+      view.unmount();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      onlineManager.setOnline(true);
+      vi.useRealTimers();
+    }
+  });
+
   it("uses the current completed run and ignores a late ranking from the previous one", async () => {
     const rankingUrl = "/api/v1/evaluate/ranking";
     const previous = deferred<Response>();
