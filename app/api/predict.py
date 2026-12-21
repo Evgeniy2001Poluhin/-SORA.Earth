@@ -1,20 +1,17 @@
-from typing import List
+from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError, WrapValidator
 import csv, hashlib, io, json, os, time
 import numpy as np
 import torch
 from app.prom_metrics import sora_prediction_latency, sora_predictions_total
-
-from typing import Optional
 
 from app.auth import UserInfo, optional_auth, require_auth
 from app.auth import refuse_specialist
 from app.api.evaluate import MetricProject, NO_STORE
 from app.api.explain import verified_explanation
 from app.schemas import NeuralNetworkUnavailable
-from app.schemas import ProjectInput as Project
 from app.validators import ProjectInput as LegacyProjectInput, binary_probability
 from app.mlflow_tracking import log_prediction
 from app.middleware import METRICS
@@ -54,8 +51,16 @@ def _cache_key(prefix: str, payload) -> str:
 
 
 
-class CompareRequest(BaseModel):
-    projects: List[Project]
+class CompareRequest(BaseModel, extra="forbid"):
+    projects: list[MetricProject] = Field(min_length=1)
+
+
+def _comparison_request(value, handler):
+    # A default validation report can echo an entire batch or an extra field.
+    try:
+        return handler(value)
+    except ValidationError:
+        raise HTTPException(422, "Expected a non-empty list of projects", headers=NO_STORE) from None
 
 
 def _to_legacy(p):
@@ -133,8 +138,10 @@ _NEURAL_UNAVAILABLE = NeuralNetworkUnavailable(
 
 
 @router.post("/predict")
-def predict_project(project: Project, response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
-    """Estimate an administrative proxy. The legacy interval is a fixed band of
+def predict_project(project: MetricProject, response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
+    """Supply budget, CO2 reduction, social impact and duration for one project.
+
+    Estimate an administrative proxy. The legacy interval is a fixed band of
     five percentage points on each side, clipped to 0–100. Its coverage and the
     probability of actual project success have not been independently validated.
     """
@@ -218,7 +225,7 @@ def predict_project(project: Project, response: Response, caller: Optional[UserI
         }
     },
 )
-def predict_neural(project: Project, response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
+def predict_neural(project: MetricProject, response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
     import app.main as m
 
     response.headers.update(NO_STORE)
@@ -260,7 +267,7 @@ def predict_neural(project: Project, response: Response, caller: Optional[UserIn
 
 
 @router.post("/predict/stacking")
-def predict_stacking(project: Project, response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
+def predict_stacking(project: MetricProject, response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
     import app.main as m
 
     response.headers.update(NO_STORE)
@@ -307,7 +314,12 @@ def predict_stacking(project: Project, response: Response, caller: Optional[User
 
 
 @router.post("/predict/compare")
-def predict_compare(req: CompareRequest, response: Response):
+def predict_compare(req: Annotated[CompareRequest, WrapValidator(_comparison_request)], response: Response):
+    """Rank projects by an administrative proxy, without validating real outcomes.
+
+    Each row needs budget, CO2 reduction, social impact and duration. One
+    invalid row prevents the entire ranking.
+    """
     import app.main as m
 
     response.headers.update(NO_STORE)

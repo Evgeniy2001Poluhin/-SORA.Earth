@@ -2,8 +2,9 @@
 from typing import Annotated, List
 
 from fastapi import APIRouter, Query, HTTPException, Request, Depends, Response
-from pydantic import BaseModel, Field, ValidationError, WrapValidator, model_validator
+from pydantic import BaseModel, Field, WrapValidator, model_validator
 
+from app.api.evaluate import NO_STORE, _metric_project
 from app.api.infra import admin_auth
 from app.auth import UserInfo, require_auth
 from app.project_access import shared_data_predicate
@@ -50,14 +51,6 @@ class ModelCompareRequest(BaseModel):
     _normalize = model_validator(mode="before")(normalize_flat_project)
 
 
-def _comparison_body(value, handler):
-    # A default validation failure can include the whole project or a field value.
-    try:
-        return handler(value)
-    except ValidationError:
-        raise HTTPException(422, "Invalid project for model comparison") from None
-
-
 @router.post("/monte-carlo", summary="Monte Carlo risk simulation (GONE)")
 async def monte_carlo_simulation(req: MonteCarloRequest, _: None = Depends(monte_carlo_dep)):
     """This endpoint has been removed.
@@ -80,7 +73,7 @@ async def monte_carlo_simulation(req: MonteCarloRequest, _: None = Depends(monte
 
 
 @router.post("/model-compare", summary="Compare all ML models on a project")
-async def model_compare(project: Annotated[ModelCompareRequest, WrapValidator(_comparison_body)], response: Response):
+async def model_compare(project: Annotated[ModelCompareRequest, WrapValidator(_metric_project)], response: Response):
     """Compare estimates of an administrative proxy for one project.
 
     best_model names the highest score in this response, not the most accurate
@@ -93,7 +86,6 @@ async def model_compare(project: Annotated[ModelCompareRequest, WrapValidator(_c
     # runs the same models the prediction routes do, through the shared blend, so
     # a change to a model shows here too.
     import app.main as m
-    from app.api.evaluate import NO_STORE
     from app.api.predict import _base_probabilities, _blend, _snapshot_features, _snapshot_threshold
     from app.validators import ProjectInput as LegacyProjectInput
 
