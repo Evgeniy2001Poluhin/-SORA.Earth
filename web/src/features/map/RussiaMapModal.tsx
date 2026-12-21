@@ -32,7 +32,12 @@ export default function RussiaMapModal({
   const [mode, setMode] = useState<MapMode>("population");
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
 
-  const { data: apiRegions, loading, error } = useRussiaMap();
+  const { data: apiRegions, loading, offline, error, demo, retry } = useRussiaMap(open);
+  const notice = offline ? "Нет связи. Показатели ESG загрузятся после подключения."
+    : loading ? "Загрузка показателей ESG…"
+    : demo ? "Нет региональных данных ESG. Демонстрационные баллы скрыты."
+    : error ? "Не удалось проверить показатели ESG. Доступна справочная карта."
+    : null;
   const enrichedRegions = useMemo(() => enrichRegions(apiRegions), [apiRegions]);
 
   const selected = enrichedRegions.find(r => r.code === selectedCode && activeFD.has(r.district)
@@ -205,6 +210,11 @@ export default function RussiaMapModal({
           })}
         </div>
 
+        {notice && <div className="ru-availability">
+          <span role="status">{notice}</span>
+          {!offline && !loading && <button type="button" onClick={retry} style={btnBase}>Повторить загрузку ESG</button>}
+        </div>}
+
         <div className="ru-canvas" style={{ flex: 1, minHeight: 0, display: "flex" }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <RussiaMap
@@ -243,8 +253,7 @@ export default function RussiaMapModal({
                 <RegionEsgCard {...cardPropsOf(selected)} />
               ) : (
                 <div>
-                  <p role="status">{loading ? "Загрузка показателей…" : error
-                    ? "Не удалось получить показатели карты." : "Оценка ESG пока недоступна."}</p>
+                  {!notice && <p role="status">Оценка ESG пока недоступна.</p>}
                   <Link style={{ color: "var(--planet)" }} to={`/region/${selected.code}`}>Проверить исходные данные →</Link>
                 </div>
               )}
