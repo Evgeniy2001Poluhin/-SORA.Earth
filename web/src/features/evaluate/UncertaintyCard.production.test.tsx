@@ -275,6 +275,24 @@ describe("UncertaintyCard on the production path", () => {
     expect(container.querySelector(".uc-bar")).toBeNull();
   });
 
+  it.each([
+    [0, "0.0%"], [1, "100.0%"],
+    [0.0004, "0.04%"], [0.9996, "99.96%"],
+    [0.00001, "<0.01%"], [0.99999, ">99.99%"],
+    [0.0001, "0.01%"], [0.9999, "99.99%"], [0.2725, "27.25%"],
+  ] as const)("distinguishes a tree mean of %s from an endpoint", async (mean, expected) => {
+    const votes = mean >= 0.5 ? 10 : 0;
+    stubJson({
+      prediction: { mean },
+      tree_distribution: { n_trees: 10, votes_for: votes, min: mean, max: mean, std: 0 },
+      confidence: "high",
+    });
+    renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
+    expect(await screen.findByText("Mean probability across trees")).toBeVisible();
+    expect(screen.getByText(expected, { exact: true })).toBeVisible();
+    expect(screen.getByText(`${votes} of 10 trees vote positive (score ≥ 50%)`)).toBeVisible();
+  });
+
   it("a unanimous 'no' (mean=0, votes_for=0) still renders the card", async () => {
     // When all trees vote against success, mean is exactly 0. The previous
     // guard `!q.data?.prediction?.mean` treated 0 as falsy and the card

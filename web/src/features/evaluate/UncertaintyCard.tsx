@@ -4,6 +4,7 @@ import type { EvaluateResponse, UncertaintyResponse } from "@/api/types";
 import { calculationModelText, compareModelPrediction } from "./calculationModel";
 import { SUCCESS_PROBABILITY_NOTE } from "./successProbabilityNote";
 import { PROJECT_NUMBERS, projectNumberError } from "@/lib/projectNumbers";
+import { modelShare } from "@/lib/format";
 import "./uncertainty.css";
 
 interface Props {
@@ -108,7 +109,7 @@ export function UncertaintyCard({ payload, evaluation, revision }: Props) {
             ? "Model used for this tree vote: " + calculationModelText(q.data?.model_identity)
             : "Model match to this evaluation could not be verified."}</p>
           <div title={SUCCESS_PROBABILITY_NOTE} style={{ fontSize: "28px", fontWeight: "600", color: "var(--text)", marginBottom: "8px" }}>
-            {(mean * 100).toFixed(1)}%
+            {modelShare(mean, 1)}
           </div>
           <div className="muted">Mean probability across trees</div>
           <div style={{ color: "var(--muted)" }}>

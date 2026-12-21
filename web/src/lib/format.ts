@@ -25,10 +25,10 @@ export function recordedScore(value: unknown, minDigits: 0 | 1 = 1): string {
   return isEsgScore(value) ? formatRecordedNumber(value, minDigits) : "Invalid score";
 }
 
-export function modelShare(value: unknown): string {
+export function modelShare(value: unknown, minDigits: 0 | 1 = 0): string {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) return "unknown";
-  // A positive weight means participation. Reserve 0% and 100% for exact endpoints.
+  // Both model weights and mean tree scores reserve 0% and 100% for exact endpoints.
   if (value > 0 && value < 0.0001) return "<0.01%";
   if (value < 1 && value > 0.9999) return ">99.99%";
-  return `${Number((value * 100).toFixed(2))}%`;
+  return formatRecordedNumber(Number((value * 100).toFixed(2)), minDigits) + "%";
 }
