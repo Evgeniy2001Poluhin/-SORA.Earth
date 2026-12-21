@@ -1,4 +1,4 @@
-import { IncompleteResponseError, postCalculation } from "../client";
+import { IncompleteResponseError, postCalculation, withReadDeadline } from "../client";
 import type { DiscrepancyResponse, UncertaintyResponse, ExplainLocalRequest } from "../types";
 import { isMock } from "../mock";
 const delay=<T,>(v:T,ms=300)=>new Promise<T>(r=>setTimeout(()=>r(v),ms));
@@ -17,7 +17,9 @@ const UNC:UncertaintyResponse={
   reliability:"high"};
 export const calibrationApi={
   discrepancy:(b:ExplainLocalRequest & { category: string; region: string })=>isMock?delay(DISC):postCalculation<DiscrepancyResponse>("/calibration/discrepancy", b),
-  uncertainty:(b:ExplainLocalRequest, signal?:AbortSignal)=>isMock?delay(UNC):postCalculation<UncertaintyResponse>("/predict/uncertainty", b, signal),
+  uncertainty:(b:ExplainLocalRequest, signal?:AbortSignal)=>isMock?delay(UNC):withReadDeadline(
+    signal, "Tree vote timed out", request => postCalculation<UncertaintyResponse>("/predict/uncertainty", b, request),
+  ),
 };
 export interface CalibrationDataset{probs:number[];labels:number[];n_bins?:number}
 export interface BrierResult{brier:number;ece:number;n_samples:number;n_bins:number}

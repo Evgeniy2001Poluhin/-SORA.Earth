@@ -1,5 +1,6 @@
 import { onlineManager, skipToken, useQuery } from "@tanstack/react-query";
 import { OfflineCalculationError } from "@/app/queryClient";
+import { ReadTimeoutError } from "@/api/client";
 import { calibrationApi } from "@/api/endpoints/calibration";
 import type { EvaluateResponse, UncertaintyResponse } from "@/api/types";
 import { calculationModelText, compareModelPrediction } from "./calculationModel";
@@ -149,8 +150,9 @@ export function UncertaintyCard({ payload, evaluation, revision }: Props) {
         <>
           <p className="muted" role="alert">{q.error instanceof OfflineCalculationError
             ? "Offline. Tree vote was not requested. Reconnect and retry."
+            : q.error instanceof ReadTimeoutError ? "Tree vote timed out after 10 seconds. Retry when ready."
             : q.isError ? "Tree vote is unavailable." : "No usable tree votes were returned."}</p>
-          <button type="button" className="ev-tab" onClick={() => void q.refetch()}>Retry tree vote</button>
+          <button type="button" className="uc-retry" onClick={() => void q.refetch()}>Retry tree vote</button>
         </>
       )}
     </section>

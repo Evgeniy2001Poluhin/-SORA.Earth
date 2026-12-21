@@ -286,6 +286,51 @@ describe("UncertaintyCard on the production path", () => {
     }
   });
 
+  it.each(["headers", "body"])("bounds stalled %s and ignores a late vote after manual recovery", async stage => {
+    vi.useFakeTimers();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    let pendingSignal: AbortSignal | undefined;
+    let attempts = 0;
+    const fetchStub = routeFetch([["POST", "/api/v1/predict/uncertainty", ({ init }) => {
+      if (++attempts > 1) return jsonResponse(SERVER_UNCERTAINTY);
+      pendingSignal = init.signal ?? undefined;
+      if (stage === "headers") return headers.promise;
+      const response = jsonResponse({});
+      vi.spyOn(response, "json").mockReturnValue(json.promise);
+      return response;
+    }]]);
+    const queryClient = createAppQueryClient();
+    const { unmount } = renderWithQuery(<UncertaintyCard payload={PAYLOAD} />, { queryClient });
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await advance(9_999);
+      expect(screen.getByRole("status")).toHaveTextContent("Loading tree vote");
+      expect(pendingSignal?.aborted).toBe(false);
+      await advance(51);
+      expect(pendingSignal?.aborted).toBe(true);
+      expect(screen.getByRole("alert")).toHaveTextContent("Tree vote timed out");
+      await advance(30_000);
+      expect(attempts).toBe(1);
+      act(() => screen.getByRole("button", { name: "Retry tree vote" }).click());
+      await advance(50);
+      expect(screen.getByText("60.0%")).toBeInTheDocument();
+      const lateVote = { ...SERVER_UNCERTAINTY, prediction: { mean: 0.55 } };
+      headers.resolve(jsonResponse(lateVote));
+      json.resolve(lateVote);
+      await advance(10_050);
+      expect(screen.getByText("60.0%")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+      const requests = callsOf(fetchStub);
+      expect(requests).toHaveLength(2);
+      expect(requests[1].body).toEqual(requests[0].body);
+    } finally {
+      unmount();
+      queryClient.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it("labels a failed request and retries the same model inputs", async () => {
     let calls = 0;
     const fetchStub = routeFetch([

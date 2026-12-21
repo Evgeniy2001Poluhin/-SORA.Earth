@@ -3,6 +3,31 @@ import { anySignal, session } from "@/lib/session";
 /** A reply that cannot be used as a complete result. Retry only on request. */
 export class IncompleteResponseError extends Error {}
 
+export class ReadTimeoutError extends Error {}
+
+/** Bound both fetch and the complete read. Settle even if a transport ignores abort. */
+export async function withReadDeadline<T>(
+  parent: AbortSignal | undefined,
+  message: string,
+  read: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const signal = anySignal(parent, controller.signal);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new ReadTimeoutError(message);
+      reject(error);
+      controller.abort(error);
+    }, 10_000);
+  });
+  try {
+    return await Promise.race([read(signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const BASE = "/api/v1";
 let token: string | null = null;
 let apiKey: string | null = null;

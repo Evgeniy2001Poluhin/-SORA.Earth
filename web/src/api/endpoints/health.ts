@@ -1,5 +1,5 @@
-import { apiStream, IncompleteResponseError } from "../client";
-import { anySignal, session } from "@/lib/session";
+import { apiStream, IncompleteResponseError, withReadDeadline } from "../client";
+import { session } from "@/lib/session";
 import type { ServiceHealth } from "../types";
 import { isMock } from "../mock";
 const delay = <T,>(v:T,ms=200)=>new Promise<T>(r=>setTimeout(()=>r(v),ms));
@@ -18,21 +18,7 @@ export async function readProbe<T>(res: Response): Promise<T> {
 // End the entire read, including a stalled response body. React Query
 // otherwise deduplicates all future polls behind the unresolved promise.
 export async function boundedProbe<T>(parent: AbortSignal | undefined, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  const signal = anySignal(parent, controller.signal);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const error = new Error("Status check timed out");
-      reject(error);
-      controller.abort(error);
-    }, 10_000);
-  });
-  try {
-    return await Promise.race([read(signal), deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withReadDeadline(parent, "Status check timed out", read);
 }
 
 export const healthApi = {
