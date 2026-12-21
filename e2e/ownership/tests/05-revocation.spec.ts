@@ -37,7 +37,10 @@ test('revocation: a blocked specialist\'s next save ends the session and writes 
   const notice = page.locator('.session-notice');
   await expect(notice).toHaveText('Your session has expired. Sign in again. Sign in');
   await expect(notice).toHaveAttribute('role', 'alert');
-  await expect(notice.getByRole('link', { name: 'Sign in', exact: true })).toHaveAttribute('href', '/login?next=%2Fevaluate');
+  const recovery = notice.getByRole('link', { name: 'Sign in', exact: true });
+  await expect(recovery).toHaveAttribute('href', '/login?next=%2Fevaluate');
+  await expect(recovery).toBeInViewport({ ratio: 1 });
+  await expect(recovery).toBeFocused();
   expect((await sessionToken(page)) === null, 'revocation must clear the session').toBe(true);
   await expect(page.locator('.shell-user')).toHaveCount(0);
   await expect(saveButton(page)).toHaveCount(0);

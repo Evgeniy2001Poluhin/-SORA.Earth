@@ -1,4 +1,4 @@
-import { Fragment, useEffect, type PropsWithChildren } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, type PropsWithChildren } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/store/auth";
 import { signInTarget } from "./access";
@@ -20,16 +20,34 @@ export function SessionBoundary({ children }: PropsWithChildren) {
   const notice = useAuth((s) => s.notice);
   const consumeRedirect = useAuth((s) => s.consumeRedirect);
   const navigate = useNavigate();
-  const { pathname, search } = useLocation();
+  const { pathname, search, key } = useLocation();
+  const redirectFrom = useRef<{ epoch: number; key: string } | null>(null);
+  const expiredNotice = useRef<HTMLDivElement>(null);
 
+  // The app scrolls inside #root. On expiry a previous page can leave the
+  // recovery link above the viewport even when window.scrollY is zero.
+  // Run once on session transition, not when navigating the public pages.
+  useLayoutEffect(() => {
+    const panel = expiredNotice.current;
+    if (phase !== "ready" || notice !== "expired" || !panel) return;
+    panel.scrollIntoView?.({ block: "start", behavior: "instant" });
+    panel.querySelector("a")?.focus({ preventScroll: true });
+  }, [epoch, phase, notice]);
+
+  // Don't mount the previous route with a new user's credentials. Router
+  // replacement can be deferred, even when both accounts land on /history.
+  // Wait for the new entry key before allowing any page queries to start.
   useEffect(() => {
-    if (phase === "ready" && redirect) {
-      consumeRedirect();
+    if (phase !== "ready" || !redirect) return;
+    if (redirectFrom.current?.epoch !== epoch) {
+      redirectFrom.current = { epoch, key };
       navigate(redirect, { replace: true });
+    } else if (redirectFrom.current.key !== key) {
+      consumeRedirect();
     }
-  }, [phase, redirect, consumeRedirect, navigate]);
+  }, [phase, redirect, epoch, key, consumeRedirect, navigate]);
 
-  if (phase === "hydrating" || phase === "transitioning") {
+  if (phase === "hydrating" || phase === "transitioning" || (phase === "ready" && redirect)) {
     return (
       <div className="session-wait" role="status" style={waitStyle}>
         {phase === "hydrating" ? "Checking your session…" : "Switching session…"}
@@ -42,10 +60,10 @@ export function SessionBoundary({ children }: PropsWithChildren) {
   return (
     <Fragment key={epoch}>
       {notice === "expired" && (
-        <div className="session-notice" role="alert" style={noticeStyle}>
+        <div ref={expiredNotice} className="session-notice" role="alert" style={noticeStyle}>
           Your session has expired. Sign in again.{" "}
           {login && (
-            <Link to={login.to} replace={login.replace}>Sign in</Link>
+            <Link to={login.to} replace={login.replace} style={recoveryStyle}>Sign in</Link>
           )}
         </div>
       )}
@@ -73,7 +91,14 @@ const waitStyle = {
   color: "var(--muted)", fontSize: 13, fontFamily: "var(--f-mono)",
 } as const;
 
+const recoveryStyle = {
+  display: "inline-flex", alignItems: "center", minHeight: 44, padding: "0 16px",
+  border: "1px solid currentColor", borderRadius: 8, color: "var(--planet)",
+  fontWeight: 600, whiteSpace: "nowrap",
+} as const;
+
 const noticeStyle = {
-  padding: "10px 16px", background: "var(--bg-2)", color: "var(--text)",
+  display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: "6px 16px",
+  padding: "8px 16px", background: "var(--bg-2)", color: "var(--text)",
   borderBottom: "1px solid var(--line)", fontSize: 13,
 } as const;

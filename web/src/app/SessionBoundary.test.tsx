@@ -116,7 +116,7 @@ describe("A then B: nothing of A's is ever on B's screen", () => {
     ["after a sign-out", true],
     ["on a direct account switch", false],
   ])("history %s", async (_label, viaLogout) => {
-    serve();
+    const stub = serve();
     seedSession(SPECIALIST_A, "tok-a");
     const { queryClient } = renderApp("/history", <App />);
     expect(await screen.findByText("Alpha-Region")).toBeInTheDocument();
@@ -132,6 +132,7 @@ describe("A then B: nothing of A's is ever on B's screen", () => {
     await waitFor(() => expect(screen.getByText("My evaluations")).toBeInTheDocument());
     expect(screen.queryByText("Alpha-Region")).not.toBeInTheDocument();
 
+    expect(callsOf(stub).filter(c => HISTORY.test(c.url) && c.headers.Authorization === "Bearer tok-b")).toHaveLength(1);
     historyB.resolve(jsonResponse(page("Beta-Region", "Beta project")));
     expect(await screen.findByText("Beta-Region")).toBeInTheDocument();
     expect(watch.seen()).toBe(false);
@@ -140,6 +141,21 @@ describe("A then B: nothing of A's is ever on B's screen", () => {
     const keys = queryClient.getQueryCache().getAll().map((q) => JSON.stringify(q.queryKey));
     expect(keys.some((k) => k.includes(SPECIALIST_A.user_id))).toBe(false);
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+  });
+
+  it("does not read the previous page with the incoming account before redirecting", async () => {
+    const stub = routeFetch([
+      ["POST", LOGIN, () => jsonResponse(tokenFor("tok-b"))],
+      ["GET", ME, () => jsonResponse(ADMIN)],
+      ["GET", HISTORY, () => jsonResponse(page("Alpha-Region", "Alpha project"))],
+    ], () => jsonResponse({}));
+    seedSession(SPECIALIST_A, "tok-a");
+    renderApp("/history", <App />);
+    await screen.findByText("Alpha-Region");
+    await signIn("root", "/evaluate");
+    await screen.findByDisplayValue("Solar Farm");
+    expect(callsOf(stub).filter(c => HISTORY.test(c.url)).map(c => c.headers.Authorization))
+      .toEqual(["Bearer tok-a"]);
   });
 
   it("does not keep A's form input for B", async () => {
@@ -318,4 +334,23 @@ describe("before the stored session is checked", () => {
     const historyCall = callsOf(stub).find((c) => HISTORY.test(c.url));
     expect(historyCall?.headers["Authorization"]).toBe("Bearer tok-a");
   });
+});
+
+it("puts recovery in reach on a 401 and never restarts the rejected request", async () => {
+  let reads = 0;
+  routeFetch([["GET", HISTORY, () => {
+    reads++;
+    return jsonResponse({detail: "PRIVATE_DIAGNOSTIC"}, 401);
+  }]], () => jsonResponse({}));
+  seedSession(SPECIALIST_A, "tok-a");
+  renderApp("/history", <App />);
+  const notice = await screen.findByText(/Your session has expired/);
+  const login = within(notice).getByRole("link", { name: "Sign in" });
+  expect(login).toHaveAttribute("href", "/login?next=%2Fhistory");
+  expect(login).toHaveFocus();
+  expect(screen.queryByText(/PRIVATE_DIAGNOSTIC/)).toBeNull();
+  expect(screen.queryByText("My evaluations")).toBeNull();
+  await userEvent.keyboard("{Enter}");
+  await screen.findByLabelText(/password/i, { selector: "input" });
+  expect(reads).toBe(1);
 });
