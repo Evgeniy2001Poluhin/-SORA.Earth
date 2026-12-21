@@ -128,6 +128,7 @@ describe("MapPage pinned data (C8 part 3)", () => {
   });
 
   it("shows the snapshot date and the earliest expiry", async () => {
+    atUtc("2026-10-19T12:00:00Z");
     stubJson({ ...SCORED_ONE, ...PINNED, days_to_earliest_expiry: 74, expiry_notice: false });
 
     const { container } = render();
@@ -157,6 +158,41 @@ describe("MapPage pinned data (C8 part 3)", () => {
 
     expect(container.querySelector('[role="alert"]')?.textContent ?? "")
       .toContain("The pinned data expires on 2027-01-01, in 30 days.");
+  });
+
+  it("counts countries once even if two inputs expire together and omits already incomplete rows", async () => {
+    atUtc("2026-12-21T11:00:00Z");
+    const measured = { year: "2021", value: 45, source: "Fixture", expires_at: "2027-01-01" };
+    stubJson({
+      ...PINNED, bands: {}, total_countries: 3, countries: [
+        { ...SWEDEN_OK, earliest_expiry: "2027-01-01", inputs: {
+          renewable_share: measured, hdi: { ...measured, value: 0.81, year: "2023" },
+        } },
+        { ...CHILE_OK, earliest_expiry: "2027-06-01" },
+        { ...ICELAND_INCOMPLETE, earliest_expiry: "2027-01-01" },
+      ],
+    });
+    render();
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("1 of 2 current scores");
+    expect(notice).toHaveTextContent("00:00 UTC");
+    expect(notice).toHaveTextContent("renewables share");
+    expect(notice).toHaveTextContent("human development index");
+  });
+
+  it("explains an empty ranking from the first second of the expiry date", async () => {
+    atUtc("2027-01-01T00:00:00Z");
+    stubJson({ ...PINNED, bands: {}, total_countries: 1, countries: [{
+      ...ICELAND_INCOMPLETE, missing_inputs: ["hdi"],
+      input_reasons: { hdi: { code: "too_old", expires_at: PINNED.earliest_expiry } },
+    }] });
+    const { container } = render();
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("expired on 2027-01-01");
+    expect(notice).toHaveTextContent("human development index");
+    expect(container.querySelector(".top-list")).toHaveTextContent("No countries can be ranked");
+    expect(container.querySelector(".map-stats")).toBeNull();
+    expect(container).not.toHaveTextContent(/expires 2027-01-01|before that date/);
   });
 
   it("says the data has expired once the date has passed", async () => {

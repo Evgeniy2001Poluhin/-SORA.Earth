@@ -249,16 +249,39 @@ export function expiredSinceFetch(dates: readonly string[], nowMs: number, fetch
  *  the date is further off than `noticeDays` (default 60), or there is no date. `days` is negative
  *  once the expiry has passed. */
 export function expiryNoticeText(earliest: string | null | undefined, nowMs: number,
-  noticeDays?: number | null): string | null {
+  noticeDays?: number | null, impact?: string): string | null {
   const days = utcDaysUntil(earliest, nowMs);
   if (days === null || days > (noticeDays ?? DEFAULT_EXPIRY_NOTICE_DAYS)) return null;
-  if (days < 0) {
-    return `The pinned data expired on ${earliest}. Every country that needs an expired input is incomplete. `
-      + "A newer snapshot must be pinned before scores return.";
+  if (days <= 0) {
+    return `The pinned data expired on ${earliest} at 00:00 UTC. Countries that need expired inputs remain incomplete until the data is updated.`;
   }
-  const when = days === 0 ? "today" : days === 1 ? "in 1 day" : `in ${days} days`;
+  const when = days === 1 ? "in 1 day" : `in ${days} days`;
+  if (impact) return `The pinned data expires on ${earliest}, ${when}. ${impact}`;
   return `The pinned data expires on ${earliest}, ${when}. Scores that need an expired input go incomplete then. `
     + "A newer snapshot must be pinned before that date.";
+}
+
+/** Count a score once even when several of its required observations expire together.
+ *  Older replies may lack dates. Only claim the coverage loss we can establish. */
+export function expiryImpact(countries: MapCountry[], date: string | null | undefined, nowMs: number) {
+  const days = utcDaysUntil(date, nowMs);
+  if (!date || days === null) return null;
+  const scored = countries.filter(c => scoreOf(c) !== null);
+  const due = scored.filter(c => c.earliest_expiry === date);
+  const inputs = INPUT_ORDER.filter(key =>
+    due.some(c => c.inputs?.[key]?.expires_at === date) ||
+    (days <= 0 && countries.some(c => {
+      const reason = c.input_reasons?.[key];
+      return reason?.code === "too_old" && reason.expires_at === date;
+    })),
+  ).map(key => INPUT_LABELS[key]);
+  let impact = "";
+  if (days > 0 && due.length) {
+    const prefix = scored.some(c => !c.earliest_expiry) ? "at least " : "";
+    const count = scored.length === 1 ? "the only current score" : `${due.length} of ${scored.length} current scores`;
+    impact = `Without an update, ${prefix}${count} will be hidden at 00:00 UTC.`;
+  }
+  return { impact, inputs };
 }
 
 /** Shown while a refresh is in flight after an expiry the held data predates. */

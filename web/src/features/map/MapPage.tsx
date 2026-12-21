@@ -15,7 +15,7 @@ import CountryTooltipBody from "./CountryTooltipBody";
 import { useUtcNow } from "./useUtcNow";
 import {
   BAND_COLOR, NEUTRAL_COLOR, aggregateScopeOf, byEsgDesc, expiredRefreshingText, expiredSinceFetch,
-  expiredUnavailableText, expiryDatesOf, expiryNoticeText, meanScore, scoreOf, withClientExpiry,
+  expiredUnavailableText, expiryDatesOf, expiryImpact, expiryNoticeText, meanScore, scoreOf, withClientExpiry,
   isCountryMap, type MapData,
 } from "./countryData";
 
@@ -106,21 +106,22 @@ export default function MapPage() {
   const preview = hover && countries.find(c => c.code === hover.code);
   const leaders = scope.included.filter(c => c.band === "leader").length;
   const average = meanScore(scope.included);
+  const impact = expiryImpact(countries, data.earliest_expiry, nowMs);
   const expiryNotice = expiredOn !== null
     ? expiredRefreshingText(expiredOn)
     : data.table_available === false
       ? null
-      : expiryNoticeText(data.earliest_expiry, nowMs, data.expiry_notice_days);
+      : expiryNoticeText(data.earliest_expiry, nowMs, data.expiry_notice_days, impact?.impact);
 
   return (
     <div className="map-page">
       <header className="map-header">
         <div>
           <h1>Global ESG Map</h1>
-          <p className="muted">
-            N = {scope.included.length} of {scope.total} countries have a score. Select a marker to inspect the data or evaluate a project.
-          </p>
-          <p className="map-scope">Leaders, top and average: {scope.label}</p>
+          <details className="map-coverage">
+            <summary>N = {scope.included.length} of {scope.total} countries have a score</summary>
+            <p className="map-scope">Leaders, top and average: {scope.label}</p>
+          </details>
           {data.table_available === false ? (
             <p className="map-scope map-expiry-notice" role="alert">
               No pinned data is loaded ({data.table_unavailable_reason ?? "unknown reason"}).
@@ -128,8 +129,8 @@ export default function MapPage() {
             </p>
           ) : (
             <p className="map-scope">
-              Pinned data: snapshot {data.snapshot_date ?? "unknown"}; the earliest input expires{" "}
-              {data.earliest_expiry ?? "unknown"}.
+              Pinned data: snapshot {data.snapshot_date ?? "unknown"}
+              {!expiryNotice && ` · the earliest input expires ${data.earliest_expiry ?? "unknown"}`}
             </p>
           )}
           {isPaused ? (
@@ -138,21 +139,21 @@ export default function MapPage() {
               The map will refresh when you reconnect.
             </p>
           ) : expiryNotice !== null && (
-            <p className="map-scope map-expiry-notice" role="alert">{expiryNotice}</p>
+            <div className="map-scope map-expiry-notice" role="alert">
+              {expiryNotice}
+              {expiredOn === null && impact && impact.inputs.length > 0 && (
+                <span className="map-expiry-inputs">Affected inputs · {impact.inputs.join(" · ")}</span>
+              )}
+            </div>
           )}
         </div>
-        <div className="map-stats">
-          <div className="stat"><b>{leaders}</b><em>leaders</em></div>
-          {/* Separate from the payload guard above and more reachable: an
-              empty list is a legitimate answer, and `countries[0].name`
-              took the page down on it. */}
-          {ranked.length > 0 && (
-            <>
-              <div className="stat"><b>{ranked[0].name}</b><em>top: {ranked[0].esg}</em></div>
-              <div className="stat"><b>{average ?? "—"}</b><em>avg ESG</em></div>
-            </>
-          )}
-        </div>
+        {ranked.length > 0 && (
+          <div className="map-stats">
+            <div className="stat"><b>{leaders}</b><em>leaders</em></div>
+            <div className="stat"><b>{ranked[0].name}</b><em>top: {ranked[0].esg}</em></div>
+            <div className="stat"><b>{average ?? "—"}</b><em>avg ESG</em></div>
+          </div>
+        )}
         <div className="map-tools">
           <label>Country
             <select value={selected?.code ?? ""} onChange={event => selectCode(event.target.value)}>
@@ -266,7 +267,10 @@ export default function MapPage() {
       </div>
 
       <section className="top-list">
-        <h3>Top 10 by ESG</h3>
+        <h3>{ranked.length ? "Top 10 by ESG" : "Country ranking"}</h3>
+        {!ranked.length && <p className="map-scope">
+          No countries can be ranked. {countries.length ? "Select a country to check which inputs are missing." : "No countries were returned."}
+        </p>}
         <p className="map-scope">{scope.label}</p>
         <ol>
           {ranked.slice(0, 10).map((c, i) => (

@@ -79,8 +79,10 @@ describe("expiryNoticeText", () => {
     expect(expiryNoticeText("2027-01-01", clockDaysBeforeExpiry(1), 60)).toContain("expires on 2027-01-01, in 1 day.");
   });
 
-  it("says today on the day itself", () => {
-    expect(expiryNoticeText("2027-01-01", clockDaysBeforeExpiry(0), 60)).toContain("expires on 2027-01-01, today.");
+  it("treats the first day as expired from 00:00 UTC", () => {
+    const text = expiryNoticeText("2027-01-01", clockDaysBeforeExpiry(0), 60);
+    expect(text).toContain("expired on 2027-01-01 at 00:00 UTC");
+    expect(text).not.toContain("before that date");
   });
 
   it("says the data has expired once the date has passed, and what that means", () => {

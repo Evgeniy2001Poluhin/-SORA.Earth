@@ -350,6 +350,10 @@
 .map-tools select{max-width:60vw}
 .map-tools button,.country-actions button{cursor:pointer;font-size:14px}
 .map-tools button:hover,.country-actions button:hover{border-color:var(--planet)}
+.map-coverage{color:var(--text);font-size:14px;margin:6px 0}
+.map-coverage summary{cursor:pointer;width:fit-content;padding:4px 0}
+.map-coverage summary::marker{color:var(--planet)}
+.map-expiry-inputs{display:block;color:var(--text);margin-top:5px}
 .map-expiry-notice{margin:12px 0;padding:10px 14px;border:1px solid var(--line-2);border-left:3px solid var(--sun);color:var(--sun);border-radius:6px;opacity:1;font-size:13px;line-height:1.55}
 .world-workspace{display:flex;align-items:stretch;gap:12px;--map-h:clamp(370px,65vh,610px)}
 .world-stage{position:relative;isolation:isolate;flex:1;min-width:0;height:var(--map-h)}
