@@ -221,7 +221,7 @@ function HistoryView({ entry }: { entry: string }) {
                 </small>
               </div>
               <div className="tn" data-label="ESG score">{recordedScore(it.total_score)}</div>
-              <div className="tn hist-estimate" data-label="Model probability · unvalidated">{recordedProbability(it.success_probability, 0)}</div>
+              <div className="tn hist-estimate" data-label="Success probability · unvalidated">{recordedProbability(it.success_probability, 0)}</div>
               <div data-label="Risk" className={"hist-risk r-" + (it.risk_level || "").toLowerCase()}>{it.risk_level ?? "—"}</div>
               <div className="tn" data-label="Budget (USD)">{it.budget != null ? fmtMoney(it.budget) : "—"}</div>
               <div className="tn" data-label="Months">{it.duration_months ?? "—"}</div>

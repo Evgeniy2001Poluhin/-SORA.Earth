@@ -375,11 +375,18 @@ describe("the success probability column", () => {
     stubJson({ items: [{ ...row(1, 49.06), success_probability: 27.5 }], total: 1, limit: 20, offset: 0 });
     const { container } = renderPage();
     await waitFor(() => expect(container.querySelector(".hist-item")).not.toBeNull());
-    // Whole cells, not the row's text: cells concatenate ("49.1" + "28%" reads
-    // "49.128%"), so a substring check would also pass on "128%".
-    const cells = Array.from(container.querySelector(".hist-item")!.children).map((c) => c.textContent);
-    expect(cells).toContain("28%");
-    expect(cells).not.toContain("2750%");
+    const cell = container.querySelector(".hist-estimate");
+    expect(cell?.textContent).toBe("27.5%");
+    expect(cell).toHaveAttribute("data-label", "Success probability · unvalidated");
+  });
+
+  it("keeps estimates near the boundaries distinct from zero and certainty", async () => {
+    const items = [0, 0.25, 99.95, 100].map((success_probability, i) => ({ ...row(i+1, 49.06), success_probability }));
+    stubJson({ items, total: items.length, limit: 20, offset: 0 });
+    const { container } = renderPage();
+    await waitFor(() => expect(container.querySelectorAll(".hist-estimate")).toHaveLength(4));
+    const cells = Array.from(container.querySelectorAll(".hist-estimate"), c => c.textContent);
+    expect(cells).toEqual(["0%", "0.25%", "99.95%", "100%"]);
   });
 });
 

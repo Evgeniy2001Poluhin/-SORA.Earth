@@ -641,6 +641,14 @@ describe("a print preview when some assessment fields are unavailable", () => {
     expect(html).toContain('<div class="score">61.5</div>');
   });
 
+  it.each([0.01, 0.25, 99.99])("preserves fractional percentages (%s) on screen and paper", async value => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined, { ...SCORED, success_probability: value },
+    );
+    expect(document.querySelector(".ev-prob .big")?.textContent).toBe(value + "%");
+    expect(html).toContain(value + "% success probability");
+  });
+
   it.each([0, 100])("preserves a valid boundary percentage (%s) in print", async value => {
     const html = await printedReportWith(
       () => jsonResponse(HEALTHY), undefined, { ...SCORED, success_probability: value },

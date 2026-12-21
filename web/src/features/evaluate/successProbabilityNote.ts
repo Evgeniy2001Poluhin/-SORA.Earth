@@ -12,9 +12,12 @@ export function isProbabilityPercent(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
-export function recordedProbability(value: unknown, digits: 0 | 1 | 2, missing = "—"): string {
+export function recordedProbability(value: unknown, minDigits: 0 | 1 | 2, missing = "—"): string {
   if (value == null) return missing;
-  return isProbabilityPercent(value) ? value.toFixed(digits) + "%" : "Invalid probability";
+  if (!isProbabilityPercent(value)) return "Invalid probability";
+  // Allow padding for tables, but never turn e.g. 99.99% into 100%.
+  const padded = value.toFixed(minDigits);
+  return (Number(padded) === value ? padded : String(value)) + "%";
 }
 
 export const FORMULA_PROBABILITY_LABEL = "Formula-based success probability · unvalidated";

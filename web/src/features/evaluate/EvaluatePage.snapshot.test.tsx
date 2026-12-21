@@ -268,6 +268,12 @@ describe("the record as stored", () => {
     expect(within(card()).getByText("0.0")).toBeVisible();
   });
 
+  it.each([0.01, 99.99])("keeps the recorded percentage (%s) in the saved card", async value => {
+    routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, success_probability: value })]], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    expect(await within(card()).findByText(value + "%", { exact: true })).toBeVisible();
+  });
+
   it.each([-1, 101, "70"])("marks an invalid percentage (%s) without hiding the score", async value => {
     routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, success_probability: value })]], () => jsonResponse({}));
     renderAt("/evaluate?snapshot=7");

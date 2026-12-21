@@ -80,6 +80,14 @@ beforeEach(() => {
 });
 
 describe("saved comparison", () => {
+  it("does not round historical estimates to the boundaries", async () => {
+    serve({ original: { ...ORIGINAL, success_probability: 0.004 }, variant: { ...VARIANT, success_probability: 99.996 } });
+    openComparison();
+    expect(await screen.findByText("Evaluation #7")).toBeVisible();
+    expect(screen.getByText("0.004%")).toBeVisible();
+    expect(screen.getByText("99.996%")).toBeVisible();
+  });
+
   it("flags an invalid percentage independently for each saved record", async () => {
     serve({ original: { ...ORIGINAL, success_probability: -0.01 }, variant: { ...VARIANT, success_probability: 100 } });
     openComparison();

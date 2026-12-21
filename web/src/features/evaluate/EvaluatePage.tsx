@@ -364,7 +364,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
     const rows = recommendations.map(r=>`<li>${escapeHtml(r)}</li>`).join("");
     const estimate = formula ? "formula estimate" : identity ? "model estimate" : "estimate, source unverified";
     const printedProbability = probability === undefined ? probabilityUnavailable
-      : `${probability.toFixed(1)}% success probability (unvalidated ${estimate})`;
+      : `${recordedProbability(probability, 1)} success probability (unvalidated ${estimate})`;
     w.document.write(`<!doctype html><html lang="en"><head><title>${escapeHtml(record)} · ${escapeHtml(inputs.project_name)}</title>
       <style>body{font:14px/1.5 -apple-system,sans-serif;padding:32px;color:#111;max-width:760px;margin:auto;overflow-wrap:anywhere}
       .record{margin:16px 0;padding:12px 16px;border-left:3px solid #0a8a5e;break-inside:avoid}
@@ -580,7 +580,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
                     <div className="ev-score-sub">/ 100 · ESG SCORE</div>
                   </div>
                   <div className="ev-prob" title={probability === undefined ? probabilityUnavailable : probabilityNote}>
-                    <div className="big tabular">{probability === undefined ? "—" : fmtNum(probability,1) + "%"}</div>
+                    <div className="big tabular">{recordedProbability(probability, 0)}</div>
                     <div className="lbl">{probabilityLabel}</div>
                     <div className="ev-prob-note muted">{probability === undefined ? probabilityUnavailable : probabilityNote}</div>
                   </div>
