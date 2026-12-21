@@ -24,7 +24,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 import { WhatIf } from "./WhatIf";
 import { evaluateApi } from "@/api/endpoints/evaluate";
 import { isMock } from "@/api/mock";
-import { jsonResponse, renderWithQuery, routeFetch, stubChartLayout } from "@/test/utils";
+import { deferred, jsonResponse, renderWithQuery, routeFetch, stubChartLayout } from "@/test/utils";
 import { callsOf, scoreLikeNumbersIn, stubJson, stubStatus, stubTransportError } from "@/test/http";
 
 const FORM = {
@@ -271,6 +271,54 @@ describe("WhatIf on the production path", () => {
     expect(await screen.findByText("CO2 +20 t/yr")).toBeVisible();
     expect(callsOf(fetch)).toHaveLength(1);
     expect(callsOf(fetch)[0].body).toMatchObject({ budget: 150000 });
+  });
+
+  it.each(["headers", "body", "unmount"])("stops a stalled sensitivity request at %s", async stage => {
+    vi.useFakeTimers();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    let pendingSignal: AbortSignal | undefined;
+    let attempts = 0;
+    const fetch = routeFetch([["POST", "/api/v1/what-if", ({ init }) => {
+      if (++attempts > 1) return jsonResponse(SERVER_WHATIF);
+      pendingSignal = init.signal ?? undefined;
+      if (stage !== "body") return headers.promise;
+      const response = jsonResponse({});
+      vi.spyOn(response, "json").mockReturnValue(json.promise);
+      return response;
+    }]]);
+    const { unmount } = renderWithQuery(<WhatIf form={FORM} lastRun={FORM} />);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await advance(500);
+      expect(pendingSignal?.aborted).toBe(false);
+      if (stage === "unmount") {
+        unmount();
+        expect(pendingSignal?.aborted).toBe(true);
+        return;
+      }
+      await advance(10_000);
+      expect(pendingSignal?.aborted).toBe(true);
+      expect(screen.getByRole("alert")).toHaveTextContent("Sensitivity timed out");
+      await advance(30_000);
+      expect(attempts).toBe(1);
+      act(() => screen.getByRole("button", { name: "Retry sensitivity" }).click());
+      await advance(50);
+      expect(screen.getByText("CO2 +20 t/yr")).toBeInTheDocument();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      await advance(10_050);
+      expect(screen.getByText("CO2 +20 t/yr")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+      const requests = callsOf(fetch);
+      expect(requests).toHaveLength(2);
+      expect(requests[1].body).toEqual(requests[0].body);
+    } finally {
+      unmount();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      vi.useRealTimers();
+    }
   });
 
   it("identifies a failed sensitivity request and retries the same submitted inputs", async () => {

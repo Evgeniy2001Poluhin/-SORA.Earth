@@ -1,4 +1,4 @@
-import { apiStream, IncompleteResponseError } from "../client";
+import { apiStream, IncompleteResponseError, withReadDeadline } from "../client";
 import { session } from "@/lib/session";
 import type { EvaluateRequest, EvaluateResponse, ExplainResponse, CountriesMap, ShapFeature, EvaluateProjectRequest,
   MonteCarloResponse, EvaluateRankingResponse, SavedEvaluation, EvaluateRankingEntry, WhatIfResponse, WhatIfVariation, WhatIfRequest } from "../types";
@@ -224,6 +224,7 @@ export const evaluateApi = {
     : completedCalculation<EvaluateRankingResponse>("/evaluate/ranking", b, "Country ranking not confirmed"),
   monteCarlo: (b: EvaluateProjectRequest & { n?: number }) => isMock ? delay(mockMonteCarlo(b))
     : completedCalculation<MonteCarloResponse>("/evaluate/monte-carlo", b, "Simulation result not confirmed"),
-  whatIf: (b: WhatIfRequest) => isMock ? delay(mockWhatIf(b))
-    : completedCalculation<WhatIfResponse>("/what-if", b, "Sensitivity result not confirmed"),
+  whatIf: (b: WhatIfRequest, signal?: AbortSignal) => isMock ? delay(mockWhatIf(b))
+    : withReadDeadline(signal, "Sensitivity timed out", request =>
+        completedCalculation<WhatIfResponse>("/what-if", b, "Sensitivity result not confirmed", request)),
 };

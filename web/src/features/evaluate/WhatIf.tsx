@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceDot, ResponsiveContainer } from "recharts";
 import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
-import type { EvaluateRequest, EvaluateProjectRequest } from "@/api/types";
+import type { EvaluateRequest, EvaluateProjectRequest, WhatIfRequest } from "@/api/types";
 import { immediateCalculationOptions } from "@/app/queryClient";
-import { ApiError } from "@/api/client";
+import { ApiError, ReadTimeoutError } from "@/api/client";
 import { isEsgScore } from "@/lib/format";
 import { projectNumberError, type ProjectNumber } from "@/lib/projectNumbers";
 import { isSessionEnded, session } from "@/lib/session";
@@ -62,7 +62,12 @@ const TORNADO_ROWS = [
 ] as const;
 
 export function WhatIf({ form, lastRun }: Props) {
-  const wi = useMutation({ ...immediateCalculationOptions, mutationFn: evaluateApi.whatIf });
+  const tornadoAbort = useRef<AbortController | null>(null);
+  const wi = useMutation({
+    ...immediateCalculationOptions,
+    mutationFn: ({ inputs, signal }: { inputs: WhatIfRequest; signal: AbortSignal }) =>
+      evaluateApi.whatIf(inputs, signal),
+  });
   const base = lastRun || form;
   const [paramKey, setParamKey] = useState<SweepKey>("budget_usd");
   const [sweepData, setSweepData] = useState<SweepPoint[]>([]);
@@ -94,12 +99,21 @@ export function WhatIf({ form, lastRun }: Props) {
       duration_months: duration,
     };
   }, [budget, co2, social, duration, country, category]);
-  const { mutate: requestTornado, reset: resetTornado } = wi;
+  const { mutate: startTornado, reset: resetTornado } = wi;
+  const requestTornado = useCallback((inputs: WhatIfRequest) => {
+    tornadoAbort.current?.abort();
+    const controller = new AbortController();
+    tornadoAbort.current = controller;
+    startTornado({ inputs, signal: controller.signal });
+  }, [startTornado]);
   useEffect(() => {
     resetTornado();
     if (!tornadoRequest) return;
     const id = setTimeout(() => requestTornado(tornadoRequest), 400);
-    return () => clearTimeout(id);
+    return () => {
+      clearTimeout(id);
+      tornadoAbort.current?.abort();
+    };
   }, [tornadoRequest, requestTornado, resetTornado]);
 
   // Sweep: 12 points across the param range. The same 12 values are the X-axis
@@ -192,7 +206,7 @@ export function WhatIf({ form, lastRun }: Props) {
         // An omitted scenario has no measured effect to display, even as zero.
         if (!Object.hasOwn(variations, row.key)) continue;
         const variation = variations[row.key];
-        const before = wi.variables?.[row.key];
+        const before = wi.variables?.inputs[row.key];
         const after = variation?.new_value;
         const score = variation?.new_score;
         const delta = variation?.score_change;
@@ -217,7 +231,9 @@ export function WhatIf({ form, lastRun }: Props) {
   // it at an x the form never had.
   const baseX = base?.[paramKey];
   const projectInRange = isNum(baseX) && baseX >= param.min && baseX <= param.max && isEsgScore(baseScore);
-  const sensitivityProblem = wi.isError ? "Sensitivity calculation failed."
+  const sensitivityProblem = wi.error instanceof ReadTimeoutError
+    ? "Sensitivity timed out after 10 seconds. Retry when ready."
+    : wi.isError ? "Sensitivity calculation failed."
     : wi.isSuccess && !isEsgScore(sensitivityBase) ? "Sensitivity did not return a valid ESG baseline."
     : baselineMismatch ? "Sensitivity returned a different ESG baseline. Retry or calculate the project again."
     : invalidEffects ? "Some score changes could not be verified and are hidden."
@@ -240,7 +256,7 @@ export function WhatIf({ form, lastRun }: Props) {
       {tornadoRequest && sensitivityProblem && (
         <>
           <p className="muted" role="alert">{sensitivityProblem}</p>
-          <button type="button" className="ev-tab" onClick={() => requestTornado(tornadoRequest)}>Retry sensitivity</button>
+          <button type="button" className="wi-retry" onClick={() => requestTornado(tornadoRequest)}>Retry sensitivity</button>
         </>
       )}
       <div className="wi-tornado">

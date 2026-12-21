@@ -3,17 +3,3 @@
 .uncertainty-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .uc-badge { padding: 4px 10px; border: 1px solid; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; }
 .uc-explanation { max-width: 64ch; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); line-height: 1.55; color: var(--text); }
-.uc-retry {
-  margin-top: 12px;
-  min-height: 44px;
-  padding: 8px 16px;
-  color: var(--text);
-  background: transparent;
-  border: 1px solid var(--planet, #2fe0a6);
-  border-radius: 10px;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-.uc-retry:hover { border-color: currentColor; }
-.uc-retry:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }

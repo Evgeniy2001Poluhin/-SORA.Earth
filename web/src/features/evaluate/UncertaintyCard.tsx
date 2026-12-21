@@ -152,7 +152,7 @@ export function UncertaintyCard({ payload, evaluation, revision }: Props) {
             ? "Offline. Tree vote was not requested. Reconnect and retry."
             : q.error instanceof ReadTimeoutError ? "Tree vote timed out after 10 seconds. Retry when ready."
             : q.isError ? "Tree vote is unavailable." : "No usable tree votes were returned."}</p>
-          <button type="button" className="uc-retry" onClick={() => void q.refetch()}>Retry tree vote</button>
+          <button type="button" className="wi-retry" onClick={() => void q.refetch()}>Retry tree vote</button>
         </>
       )}
     </section>

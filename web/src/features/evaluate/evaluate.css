@@ -308,3 +308,18 @@
 .ev-score-row .ev-pdf{grid-column:1/-1;margin:0;justify-self:start;min-height:36px}
 .ev-method,.ev-result [aria-label="Calculation model"]{font-size:14px;line-height:1.6;color:var(--muted);margin:18px 0}
 .ev-method{border-left:2px solid var(--planet);padding-left:12px}
+
+.wi-retry {
+  margin-top: 12px;
+  min-height: 44px;
+  padding: 8px 16px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--planet, #2fe0a6);
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wi-retry:hover { border-color: currentColor; }
+.wi-retry:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
