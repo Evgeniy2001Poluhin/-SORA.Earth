@@ -274,6 +274,72 @@ async function historyJson<T>(path: string, init: RequestInit): Promise<T> {
 
 const CSV_HEADER = "ID,Name,Budget,CO2 Reduction,Social Impact,Duration (months),ESG Score,Environment,Social,Economic,Success Probability,Risk Level,Region,Date,Saved at (UTC)";
 
+// Check the writer's logical records, not physical lines. Names can contain
+// commas, doubled quotes and newlines. Keep only IDs and one decoded chunk.
+async function verifyCsv(file: Blob, epoch: number, signal?: AbortSignal) {
+  const columns = CSV_HEADER.split(",").length;
+  const ids = new Set<number>();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const chunkSize = 64 * 1024;
+  let column = 0;
+  let id = "";
+  let state: "start" | "plain" | "quoted" | "closed" | "cr" = "start";
+  for (let offset = 0; offset < file.size; offset += chunkSize) {
+    const end = offset + chunkSize;
+    const bytes = await file.slice(offset, end).arrayBuffer();
+    session.assertCurrent(epoch);
+    signal?.throwIfAborted();
+    let chunk: string;
+    try {
+      chunk = decoder.decode(bytes, { stream: end < file.size });
+    } catch {
+      throw new IncompleteHistoryError();
+    }
+    if (offset === 0) {
+      // TextDecoder removes the optional BOM. The fixed header fits in one chunk.
+      const newline = chunk.indexOf("\n");
+      const header = chunk.slice(0, newline);
+      if (newline < 0 || (header !== CSV_HEADER && header !== CSV_HEADER + "\r")) throw new IncompleteHistoryError();
+      chunk = chunk.slice(newline + 1);
+    }
+    for (const ch of chunk) {
+      if (state === "quoted") {
+        if (ch === '"') state = "closed";
+        continue;
+      }
+      if (state === "cr" && ch !== "\n") throw new IncompleteHistoryError();
+      if (ch === "\r") {
+        state = "cr";
+      } else if (ch === "\n") {
+        if (column !== columns - 1) throw new IncompleteHistoryError();
+        column = 0;
+        state = "start";
+      } else if (ch === ",") {
+        if (column === 0) {
+          const key = Number(id);
+          if (!Number.isSafeInteger(key) || key < 1 || ids.has(key)) throw new IncompleteHistoryError();
+          ids.add(key);
+          id = "";
+        }
+        if (++column >= columns) throw new IncompleteHistoryError();
+        state = "start";
+      } else if (ch === '"') {
+        // A second quote after a closing quote is an escaped quote.
+        if (column === 0 || state === "plain") throw new IncompleteHistoryError();
+        state = "quoted";
+      } else {
+        if (state === "closed") throw new IncompleteHistoryError();
+        if (column === 0) {
+          if (ch < "0" || ch > "9" || id.length >= 16) throw new IncompleteHistoryError();
+          id += ch;
+        }
+        state = "plain";
+      }
+    }
+  }
+  if (state !== "start" || column !== 0 || !file.size) throw new IncompleteHistoryError();
+}
+
 async function readHistoryCsv(signal?: AbortSignal): Promise<Blob> {
   const { res, epoch } = await apiStream("/export/csv", { ...PRIVATE, signal });
   const expectedBytes = res.headers.get("X-Sora-CSV-Bytes");
@@ -286,14 +352,8 @@ async function readHistoryCsv(signal?: AbortSignal): Promise<Blob> {
   // A transfer can end exactly at a row boundary. Compare the decoded bytes
   // with the server's UTF-8 size, since Content-Length may count gzip bytes.
   if (expectedBytes !== String(file.size)) throw new IncompleteHistoryError();
-  // csv.writer ends even an empty history with a newline. Allow a UTF-8 BOM.
-  const [start, end] = await Promise.all([
-    file.slice(0, CSV_HEADER.length + 5).text(), file.slice(-1).text(),
-  ]);
+  await verifyCsv(file, epoch, signal);
   session.assertCurrent(epoch);
-  if (!(start.startsWith(CSV_HEADER + "\r\n") || start.startsWith(CSV_HEADER + "\n")) || end !== "\n") {
-    throw new IncompleteHistoryError();
-  }
   return file;
 }
 

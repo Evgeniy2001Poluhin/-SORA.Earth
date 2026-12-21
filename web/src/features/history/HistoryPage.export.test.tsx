@@ -76,6 +76,21 @@ describe("Export CSV", () => {
     expect((stub.mock.calls.find(([u]) => String(u) === EXPORT)![1] as RequestInit).cache).toBe("no-store");
   });
 
+  it("preserves embedded quotes, line breaks, a split UTF-8 character and nullable cells", async () => {
+    const prefix = HEADER + '\r\n1,"';
+    const name = "a".repeat(65535 - prefix.length) + 'Я, ""A""\nB\r\nC';
+    const body = prefix + name + '"' + ",".repeat(13) + "\r\n" + CSV.slice(HEADER.length + 2).replace("1,Wind", "2,Wind");
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    routeFetch([
+      ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],
+      ["GET", EXPORT, () => csv(body)],
+    ]);
+    renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
+    await userEvent.click(screen.getByRole("button", { name: /Export CSV/ }));
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(await (vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob).text()).toBe(body);
+  });
+
   it("uses uncompressed UTF-8 bytes for a download with quoted fields", async () => {
     const body = CSV.replace("Wind", '"Парк, корпус 2"');
     const response = csv(body);
@@ -111,6 +126,20 @@ describe("Export CSV", () => {
     ["extra row", () => csv(CSV, 200, "text/csv", false, String(HEADER.length + 2))],
     ["character count", () => csv(CSV.replace("Wind", "Ветер"), 200, "text/csv", false, String(CSV.length + 1))],
     ["truncated", () => csv(CSV.slice(0, -4))],
+    ["short row with matching byte count", () => csv(HEADER + "\r\n1,broken\r\n")],
+    ["unquoted extra column", () => csv(CSV.replace("Wind", "Wind, East"))],
+    ["duplicate evaluation", () => csv(CSV + CSV.slice(HEADER.length + 2))],
+    ["missing id", () => csv(CSV.replace("1,Wind", ",Wind"))],
+    ["invalid id", () => csv(CSV.replace("1,Wind", "0,Wind"))],
+    ["repeated header", () => csv(CSV + HEADER + "\r\n")],
+    ["open quote", () => csv(CSV.replace("Wind", '"Wind'))],
+    ["unescaped quote", () => csv(CSV.replace("Wind", 'Win"d'))],
+    ["garbage after quote", () => csv(CSV.replace("Wind", '"Wind"x'))],
+    ["invalid UTF-8", () => {
+      const bad = new TextEncoder().encode(CSV);
+      bad[CSV.indexOf("Wind")] = 0xff;
+      return new Response(bad, { headers: csv().headers });
+    }],
   ] as const)("blocks an invalid export (%s) and accepts a fresh empty report", async (_, invalid) => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     const response = vi.fn().mockImplementationOnce(invalid).mockImplementation(() => csv("\uFEFF" + HEADER + "\n"));
