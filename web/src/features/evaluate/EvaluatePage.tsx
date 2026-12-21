@@ -109,7 +109,7 @@ export function EvaluatePage() {
 }
 
 function EvaluationWorkspace({ requested }: { requested: string[] }) {
-  const { data: countries, isError: countryError, refetch: reloadCountries } = useQuery(evaluationCountriesQuery);
+  const { data: countries, isError: countryError, isPaused: countriesPaused, refetch: reloadCountries } = useQuery(evaluationCountriesQuery);
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
   const phase = useAuth((s) => s.phase);
@@ -117,10 +117,14 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
   const canSave = saveAccess(user);
   // Use only canonical names from the calculation API. An unknown, repeated
   // or still-loading map selection must never silently submit the sample country.
-  const [draft, setForm] = useState<EvaluateRequest | null>(null);
   const fromMap = requested.length > 0;
-  const picked = requested.length === 1 && countries && Object.hasOwn(countries, requested[0]) ? requested[0] : "";
-  const form = draft ?? (fromMap ? { ...PRESETS[0].body, country: picked } : PRESETS[0].body);
+  // Undefined keeps the map binding live while other fields change. A manual
+  // country, a preset or a saved record (including "") takes precedence.
+  const [draft, setForm] = useState<Omit<EvaluateRequest, "country"> & {country: string | undefined}>(() =>
+    fromMap ? { ...PRESETS[0].body, country: undefined } : PRESETS[0].body);
+  const picked = requested.length === 1 && !countryError && countries && Object.hasOwn(countries, requested[0])
+    ? requested[0] : "";
+  const form: EvaluateRequest = { ...draft, country: draft.country ?? picked };
   const [activePreset, setActivePreset] = useState(fromMap ? "" : "solar");
   const [inputSource, setInputSource] = useState<{
     linkedId: number | null; macro: boolean; account: string | null; epoch: number;
@@ -262,10 +266,10 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
   // answer, so both read "unknown" rather than a healthy default (#236). The
   // query is shared with the header pill (useServiceHealth.ts).
   const service = useServiceSnapshot();
-  const countryList = useMemo(()=> countries ? Object.keys(countries).sort() : [], [countries]);
+  const countryList = useMemo(() => countries && !countryError ? Object.keys(countries).sort() : [], [countries, countryError]);
   const setField = <K extends keyof EvaluateRequest>(k: K, v: EvaluateRequest[K]) => {
     if (form[k] === v) return;
-    setForm(current => ({ ...(current ?? form), [k]: v }));
+    setForm(current => ({ ...current, [k]: v }));
     setActivePreset("");
   };
   const applyPreset = (id:string) => { const p=PRESETS.find(x=>x.id===id); if(!p) return; setForm(p.body); setActivePreset(id); setInputSource(null); };
@@ -458,10 +462,10 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
             )}
             {countryError && <p role="alert" className="ev-draft-changes">Could not load countries.{" "}
               <button type="button" className="ev-tab" onClick={() => void reloadCountries()}>Retry countries</button></p>}
-            {fromMap && !countryError && !draft && <p className="ev-draft-changes" role="note">
-              {picked ? "Country selected on the map. The remaining fields are example values. Check them before calculating."
+            {draft.country === undefined && !countryError && <p className="ev-draft-changes" role="note">
+              {picked ? "Country selected on the map. Other fields start with example values. Check them before calculating."
                 : countries ? "The map selection does not match a single supported country. Choose one below."
-                : "Waiting for the list of supported countries."}
+                : countriesPaused ? "Reconnect to check the selected country." : "Waiting for the list of supported countries."}
             </p>}
             <div className="ev-presets" role="group" aria-label="Project examples">
               {PRESETS.map(p => <button key={p.id} aria-pressed={activePreset === p.id} className={activePreset===p.id?"active":""} onClick={()=>applyPreset(p.id)}>{p.label}</button>)}
@@ -544,7 +548,13 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
                   ) : <p className="muted">Tree vote is unavailable because the probability source is unverified.</p>}
                 </>
               ) : activeTab === "ranking" ? (
-                <CountryRanking
+                rankingStatus === "success" && !countryList.length ? (
+                  <p className="cr-empty" role="status">
+                    {countryError ? "Verify the country list before using the ranking. Select Retry countries in Project parameters."
+                      : countriesPaused ? "Reconnect to verify which countries the ranking covers."
+                      : "Checking the countries in this ranking…"}
+                  </p>
+                ) : <CountryRanking
                   data={ranking}
                   supportedCountries={countryList}
                   status={rankingStatus === "idle" ? "pending" : rankingStatus}

@@ -40,12 +40,17 @@ const SAVED = (id: number) => ({ ...SCORED, saved: true, evaluation_id: id });
 const SAVE_URL = "/api/v1/evaluate?save=true";
 const CALC_URL = "/api/v1/evaluate";
 
+// Unrelated scenarios need a valid catalogue, not a second, accidental error alert.
+// Explicit catalogue failures in the map tests below take priority.
+const countryRoute = ["GET", "/api/v1/countries", () => jsonResponse({ Sweden:"Europe", Germany:"Europe" })] satisfies Parameters<typeof routeFetch>[0][number];
+
 function serve(save: () => Response | Promise<Response>, extra: Parameters<typeof routeFetch>[0] = []) {
   return routeFetch(
     [
       ["POST", SAVE_URL, save],
       ["POST", CALC_URL, () => jsonResponse({ ...SCORED, saved: false, evaluation_id: null })],
       ...extra,
+      countryRoute,
     ],
     () => jsonResponse({}),
   );
@@ -485,10 +490,33 @@ describe("country ranking failures", () => {
     expect(saves(stub)).toHaveLength(1);
   });
 
+  it("withholds unverified rows until a complete catalogue is restored without re-running the ranking", async () => {
+    let checked = 0;
+    const url = "/api/v1/evaluate/ranking";
+    const stub = serve(() => jsonResponse(SAVED(7), 201), [
+      ["GET", "/api/v1/countries", () => jsonResponse({Sweden:"Europe"}, ++checked === 1 ? 206 : 200)],
+      ["POST", url, () => jsonResponse({count: 1, ranking: [{ country:"Sweden", total_score: 72 }]})],
+    ]);
+    renderAs(SPECIALIST_A);
+    const user = userEvent.setup();
+    const retry = await screen.findByRole("button", {name:"Retry countries"});
+    await user.click(saveButton());
+    await screen.findByText(/Saved as evaluation #7/);
+    await user.click(screen.getByRole("button", {name:"Country Ranking"}));
+    await screen.findByText(/Verify the country list before using the ranking/);
+    expect(screen.queryByRole("button", {name:/Sweden.*72\.0/})).toBeNull();
+    await user.click(retry);
+    await screen.findByRole("button", {name:/Sweden.*72\.0/});
+    expect(checked).toBe(2);
+    expect(callsOf(stub).filter(c => c.url === url)).toHaveLength(1);
+    expect(saves(stub)).toHaveLength(1);
+  });
+
   it("recovers after malformed partial and duplicate rankings using the saved run", async () => {
     const rankingUrl = "/api/v1/evaluate/ranking";
     let attempts = 0;
     const stub = serve(() => jsonResponse(SAVED(42), 201), [
+      ["GET", "/api/v1/countries", () => jsonResponse({ Sweden:"Europe", France:"Europe" })],
       ["POST", rankingUrl, () => {
         attempts += 1;
         if (attempts === 1) return jsonResponse({ count: 27, ranking: [
@@ -574,11 +602,14 @@ describe("country ranking failures", () => {
     const rankingUrl = "/api/v1/evaluate/ranking";
     let attempts = 0;
     const stub = serve(() => jsonResponse({}), [
+      ["GET", "/api/v1/countries", () => jsonResponse({ Sweden:"Europe", France:"Europe" })],
       ["POST", rankingUrl, () => {
         attempts += 1;
         if (attempts === 1) return jsonResponse({}, 503);
         if (attempts === 2) return jsonResponse({ ranking: [{ country: "France", error: "No score" }, null] });
-        return jsonResponse({ ranking: [{ country: "Sweden", total_score: 0, risk_level: "Low" }] });
+        const france = { country: "France", error: "No score" };
+        if (attempts === 3) return jsonResponse({ ranking: [france, { country: "Sweden", error: "No score" }] });
+        return jsonResponse({ ranking: [france, { country: "Sweden", total_score: 0, risk_level: "Low" }] });
       }],
     ]);
     renderAs(SPECIALIST_A);
@@ -594,6 +625,8 @@ describe("country ranking failures", () => {
     await user.click(screen.getByRole("button", { name: "Country Ranking" }));
     expect(attempts).toBe(1);
     await user.click(screen.getByRole("button", { name: "Retry country ranking" }));
+    expect(await screen.findByText(/does not match the list of supported countries/)).toHaveAttribute("role", "alert");
+    await user.click(screen.getByRole("button", { name: "Retry country ranking" }));
     expect(await screen.findByText("No country scores were returned. 0 of 2 countries scored.")).toHaveAttribute("role", "alert");
     expect(screen.queryByRole("button", { name: /France/ })).not.toBeInTheDocument();
 
@@ -603,10 +636,11 @@ describe("country ranking failures", () => {
 
     const calls = callsOf(stub);
     const rankings = calls.filter(call => call.url === rankingUrl);
-    expect(rankings).toHaveLength(3);
+    expect(rankings).toHaveLength(4);
     expect(rankings[0].body).toMatchObject({ project_name: "Solar Farm", budget_usd: 150000, country: "Sweden" });
     expect(rankings[1].body).toEqual(rankings[0].body);
     expect(rankings[2].body).toEqual(rankings[0].body);
+    expect(rankings[3].body).toEqual(rankings[0].body);
     expect(calls.filter(call => call.url === CALC_URL)).toHaveLength(1);
     expect(saves(stub)).toHaveLength(0);
   });
@@ -617,7 +651,7 @@ describe("country ranking failures", () => {
     let attempts = 0;
     const stub = serve(() => jsonResponse({}), [
       ["POST", rankingUrl, () => ++attempts === 1 ? previous.promise :
-        jsonResponse({ ranking: [{ country: "Germany", total_score: 78, risk_level: "Low" }] })],
+        jsonResponse({ ranking: [{ country: "Germany", total_score: 78, risk_level: "Low" }, { country:"Sweden", error:"No score" }] })],
     ]);
     renderAs(SPECIALIST_A);
     const user = userEvent.setup();
@@ -631,7 +665,7 @@ describe("country ranking failures", () => {
     expect(await screen.findByRole("button", { name: /Germany.*78\.0/ })).toBeInTheDocument();
 
     await act(async () => { previous.resolve(jsonResponse({
-      ranking: [{ country: "Sweden", total_score: 54, risk_level: "Medium" }],
+      ranking: [{ country: "Sweden", total_score: 54, risk_level: "Medium" }, { country:"Germany", error:"No score" }],
     })); });
     expect(screen.queryByRole("button", { name: /Sweden.*54\.0/ })).not.toBeInTheDocument();
 
@@ -749,6 +783,7 @@ describe("the model used for the SHAP explanation", () => {
     { identity: "seed:first", probability: 78, message: "The SHAP prediction differs from this evaluation." },
   ])("holds back the chart when the model or prediction differs", async ({ identity, probability, message }) => {
     routeFetch([
+      countryRoute,
       ["POST", CALC_URL, () => jsonResponse({ ...SCORED, model_identity: "seed:first" })],
       ["POST", "/api/v1/predict/explain", () => jsonResponse({
         probability, model_identity: identity, base_value: probability / 100,
@@ -1257,6 +1292,7 @@ describe("saved PDF download", () => {
       recommendation:"Stored recommendation",lat:50,lon:10};
     let requests = 0;
     const stub=routeFetch([
+      countryRoute,
       ["GET","/api/v1/history/42",()=>jsonResponse(item)],
       ["GET","/api/v1/history/42/report.pdf",()=> new Response("%PDF-1.4\npersisted\nstartxref\n9\n%%EOF\n", {
         status: ++requests === 1 ? status : 200,
@@ -1280,5 +1316,63 @@ describe("saved PDF download", () => {
     expect(callsOf(stub).filter(c=>c.method==="POST"&&c.url.includes("/evaluate"))).toHaveLength(0);
     expect(callsOf(stub).filter(c=>c.method==="GET"&&c.url.endsWith("/history/42/report.pdf"))).toHaveLength(2);
     click.mockRestore();
+  });
+});
+
+describe("editing a project while the map country is being checked", () => {
+  function fromMap(answer: () => Response | Promise<Response>) {
+    const stub = serve(() => jsonResponse(SAVED(7), 201), [["GET", "/api/v1/countries", answer]]);
+    seedSession(SPECIALIST_A, "local-test");
+    renderWithQuery(<MemoryRouter initialEntries={["/evaluate?country=Germany"]}><EvaluatePage /></MemoryRouter>);
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Local edit" } });
+    expect(saveButton()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Calculate" })).toBeDisabled();
+    return stub;
+  }
+
+  it.each([false, true])("uses a late selection without losing edits (retry=%s)", async retry => {
+    const pending = deferred<Response>();
+    let tries = 0;
+    const stub = fromMap(() => {
+      tries++;
+      return retry && tries === 1 ? jsonResponse({Germany:"Europe"}, 206) : pending.promise;
+    });
+    if (retry) {
+      await userEvent.click(await screen.findByRole("button", { name: "Retry countries" }));
+      expect(saveButton()).toBeDisabled();
+    }
+    pending.resolve(jsonResponse({Germany:"Europe", Sweden:"Europe"}));
+    await screen.findByRole("button", {name:/^Country Germany/});
+    expect(screen.getByLabelText("Project name")).toHaveValue("Local edit");
+    expect(callsOf(stub).filter(c => c.method === "POST")).toHaveLength(0);
+    await userEvent.click(saveButton());
+    await screen.findByText(/Saved as evaluation #7/);
+    expect(saves(stub)).toHaveLength(1);
+    expect(saves(stub)[0].body).toMatchObject({project_name:"Local edit", country:"Germany", region:"Germany"});
+    expect(tries).toBe(retry ? 2 : 1);
+  });
+
+  it("explains an unsupported country even after edits and accepts an explicit alternative", async () => {
+    const pending = deferred<Response>();
+    const stub = fromMap(() => pending.promise);
+    pending.resolve(jsonResponse({Sweden:"Europe"}));
+    await screen.findByText(/does not match a single supported country/);
+    expect(saveButton()).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", {name:/^Country Select country/}));
+    await userEvent.click(screen.getByText("Sweden"));
+    expect(saveButton()).toBeEnabled();
+    expect(screen.queryByText(/does not match a single supported country/)).toBeNull();
+    expect(callsOf(stub).filter(c => c.method === "POST")).toHaveLength(0);
+  });
+
+  it("never overwrites a preset chosen before the catalogue response", async () => {
+    const pending = deferred<Response>();
+    fromMap(() => pending.promise);
+    await userEvent.click(screen.getByRole("button", { name:"Solar Energy" }));
+    await act(async () => { pending.resolve(jsonResponse({Germany:"Europe", Sweden:"Europe"})); });
+    await userEvent.click(screen.getByRole("button", {name:/^Country Sweden/}));
+    await screen.findByText("Germany");
+    expect(screen.getByRole("button", {name:/^Country Sweden/})).toBeVisible();
+    expect(screen.getByLabelText("Project name")).toHaveValue("Solar Farm");
   });
 });
