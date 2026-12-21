@@ -268,9 +268,10 @@ img,svg,canvas{display:block;max-width:100%}
   border-color:rgba(123,94,42,.24) !important;
 }
 
-/* Smooth theme switch */
+/* Switch foreground and surface together. Animating inherited color at
+   each level leaves dark text on a dark background in WebKit. */
 html, body, .card, [class*="-card"], [class*="-panel"], table, tr, td, th, input, select, button, a{
-  transition:background-color .35s var(--ease), color .25s var(--ease), border-color .25s var(--ease), box-shadow .25s var(--ease) !important;
+  transition:border-color .25s var(--ease), box-shadow .25s var(--ease) !important;
 }
 
 /* Buttons depth */

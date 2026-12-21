@@ -20,4 +20,3 @@
   --table-head:#C8B894; --table-row:#EFE6D2; --table-row-alt:#E2D6BC;
   --table-border:rgba(60,40,20,.10);
 }
-:root, :root *{transition:background-color .22s, color .18s, border-color .18s;}
