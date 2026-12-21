@@ -1,4 +1,6 @@
-import { ApiError } from "@/api/client";
+import { ApiError, IncompleteResponseError } from "@/api/client";
+import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
+import { PROJECT_NUMBERS, projectNumberError } from "@/lib/projectNumbers";
 import { useAuth } from "@/store/auth";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { MarkdownAnswer } from "./MarkdownAnswer";
@@ -18,7 +20,6 @@ interface FormValues {
   co2_reduction: number;
   social_impact: number;
   duration_months: number;
-  co2_per_dollar: number;
 }
 
 type PresetKey = "HIGH" | "MODERATE" | "LOW";
@@ -26,10 +27,20 @@ type PresetKey = "HIGH" | "MODERATE" | "LOW";
 // social_impact is on the API scale, 0-10 (app/scales.py). These are the same
 // projects the 0-100 model-scale values described: 85 -> 8.5, 60 -> 6, 30 -> 3.
 const PRESETS: Record<PresetKey, FormValues> = {
-  HIGH:     { probability: 0.87, budget: 2000000, co2_reduction: 8000, social_impact: 8.5, duration_months: 18, co2_per_dollar: 4.0 },
-  MODERATE: { probability: 0.55, budget: 1500000, co2_reduction: 3000, social_impact: 6, duration_months: 24, co2_per_dollar: 2.0 },
-  LOW:      { probability: 0.22, budget: 5000000, co2_reduction: 800,  social_impact: 3, duration_months: 36, co2_per_dollar: 0.4 },
+  HIGH:     { probability: 0.87, budget: 2000000, co2_reduction: 8000, social_impact: 8.5, duration_months: 18 },
+  MODERATE: { probability: 0.55, budget: 1500000, co2_reduction: 3000, social_impact: 6, duration_months: 24 },
+  LOW:      { probability: 0.22, budget: 5000000, co2_reduction: 800,  social_impact: 3, duration_months: 36 },
 };
+
+const inputs = [
+  ["budget", "Budget (USD)", "budget_usd"],
+  ["co2_reduction", "CO2 reduction (t/yr)", "co2_reduction_tons_per_year"],
+  ["social_impact", "Social impact (0–10)", "social_impact_score"],
+  ["duration_months", "Duration (months)", "project_duration_months"],
+] as const;
+
+// Same units as make_features. Never trust an independently entered ratio.
+const intensity = (tons: number, budget: number) => tons / budget * 1000;
 
 const PRESET_KEYS: PresetKey[] = ["HIGH", "MODERATE", "LOW"];
 
@@ -104,13 +115,15 @@ function requestFor(v: FormValues, shap_values: CopilotShapValue[]): CopilotRequ
       co2_reduction: Number(v.co2_reduction),
       social_impact: Number(v.social_impact),
       duration_months: Number(v.duration_months),
-      co2_per_dollar: Number(v.co2_per_dollar),
+      co2_per_dollar: intensity(v.co2_reduction, v.budget),
     },
     shap_values,
   };
 }
 
 function failureText(e: unknown): string {
+  if (e instanceof OfflineCalculationError) return "You are offline. Reconnect and request an explanation again.";
+  if (e instanceof IncompleteResponseError || e instanceof SyntaxError) return "The response was incomplete or inconsistent. Check the inputs and request a new explanation.";
   if (e instanceof ExplainUnavailableError) return e.message;
   if (e instanceof ApiError && e.status === 401) return "Sign in again to continue.";
   if (e instanceof ApiError && e.status === 403) return "This action is unavailable for your role.";
@@ -120,7 +133,7 @@ function failureText(e: unknown): string {
 
 export function CopilotPage() {
   const signedIn = useAuth(s => Boolean(s.user));
-  const { register, handleSubmit, reset, control } = useForm<FormValues>({ defaultValues: PRESETS.HIGH });
+  const { register, handleSubmit, reset, control, formState: {errors} } = useForm<FormValues>({ defaultValues: PRESETS.HIGH });
   const [result, setResult] = useState<ShownResult | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   // What had arrived when the user pressed Stop; null unless a stream was stopped.
@@ -130,11 +143,23 @@ export function CopilotPage() {
   // watch() returns a new function result on every render, which the React
   // Compiler cannot memoize.
   const probability = useWatch({ control, name: "probability" });
+  const [co2, budget] = useWatch({control, name:["co2_reduction", "budget"]});
+  const validRatio = !projectNumberError("co2_reduction_tons_per_year", co2) && !projectNumberError("budget_usd", budget);
   const [streamMode, setStreamMode] = useState(false);
   const [streamingText, setStreamingText] = useState("");
   const [streaming, setStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  const [deletingChat, setDeletingChat] = useState(false);
+  const [loadingChat, setLoadingChat] = useState(false);
+  const [edited, setEdited] = useState(false);
+  const clearAnswer = useCallback(() => {
+    setFailure(null);
+    setResult(null);
+    setStoppedText(null);
+    setStreamingText("");
+    setEdited(false);
+  }, []);
   const [sidebarTick, setSidebarTick] = useState(0);
   // Leaving the page -- or a session change unmounting it -- stops the stream,
   // and nothing that arrives afterwards is acted on.
@@ -148,53 +173,55 @@ export function CopilotPage() {
   }, []);
 
   const loadSession = useCallback(async (id: string) => {
+    clearAnswer();
+    setCurrentSessionId(null);
+    setLoadingChat(true);
     try {
       const s = await copilotApi.getSession(id);
-      setCurrentSessionId(s.id);
-      const lastAssistant = [...s.messages].reverse().find((m) => m.role === "assistant");
-      if (lastAssistant) {
-        setStreamingText(lastAssistant.content);
-        // A saved chat keeps its messages and nothing else: no probability and no
-        // model version were stored with them, so neither is shown (F018, F019).
-        setStoppedText(null);
-        setResult({
-          verdict: { label: "Restored", level: "info" },
-          probability: null,
-          confidence: "restored",
-          key_drivers: { positive: [], negative: [] },
-          risks: [],
-          recommendation: lastAssistant.content,
-          model_version: null,
-          explanation_mode: "restored",
-        });
-      }
-      toast.success("Loaded chat");
+      if (!mounted.current) return;
+      const lastAssistant = s?.messages?.at(-1);
+      if (s.id !== id || lastAssistant?.role !== "assistant" || typeof lastAssistant.content !== "string" ||
+          !lastAssistant.content.trim()) throw new Error();
+      setCurrentSessionId(id);
+      // Historical chats do not include the full form or a verified estimate.
+      setResult({
+        verdict: { label: "Restored", level: "info" },
+        probability: null,
+        confidence: "restored",
+        key_drivers: { positive: [], negative: [] },
+        risks: [],
+        recommendation: lastAssistant.content,
+        model_version: null,
+        explanation_mode: "restored",
+      });
     } catch (e: unknown) {
       if (isSessionEnded(e) || !mounted.current) return;
-      toast.error("Load failed: " + failureText(e));
+      setFailure("Could not read the last answer in this chat. Select a different chat or start a new one.");
+    } finally {
+      if (mounted.current) setLoadingChat(false);
     }
-  }, []);
+  }, [clearAnswer]);
 
   const newChat = useCallback(() => {
     setCurrentSessionId(null);
-    setResult(null);
-    setStoppedText(null);
-    setStreamingText("");
+    clearAnswer();
     setActivePreset("HIGH");
     reset(PRESETS.HIGH);
-  }, [reset]);
+  }, [reset, clearAnswer]);
 
   const mut = useMutation({
+    ...immediateCalculationOptions,
     mutationFn: async (v: FormValues) => {
       const epoch = session.epoch();
       const { effects, forestPercent } = await shapFor(v);
       session.assertCurrent(epoch);
       if (!mounted.current) throw new SessionChangedError();
+      immediateCalculationOptions.onMutate();
       const body = requestFor(v, effects);
       if (currentSessionId) body.session_id = currentSessionId;
       return { ...fromExplain(await copilotApi.explain(body)), forestPercent };
     },
-    onMutate: () => { setFailure(null); setStoppedText(null); },
+
     onSuccess: (r) => { if (!mounted.current) return; setResult(r); if (r.session_id) setCurrentSessionId(r.session_id); setSidebarTick(t=>t+1); toast.success("Explanation generated"); },
     onError: (e: unknown) => {
       if (isSessionEnded(e) || !mounted.current) return;
@@ -205,32 +232,31 @@ export function CopilotPage() {
     },
   });
 
-  const submit = (v: FormValues) => { setActivePreset(null); mut.mutate(v); };
-  const applyPreset = (k: PresetKey) => { setActivePreset(k); reset(PRESETS[k]); mut.mutate(PRESETS[k]); };
+  const busy = mut.isPending || streaming || loadingChat || deletingChat;
 
   const runStream = async (v: FormValues) => {
     // One controller per stream: Stop aborts it, and the request carries its signal.
     const controller = new AbortController();
     abortRef.current = controller;
     setStreaming(true);
-    setStreamingText("");
-    setStoppedText(null);
-    setResult(null);
-    setFailure(null);
-    setActivePreset(null);
     let acc = "";
     let finished = false;
     const epoch = session.epoch();
     try {
+      immediateCalculationOptions.onMutate();
       const { effects, forestPercent } = await shapFor(v, controller.signal);
+      immediateCalculationOptions.onMutate();
       session.assertCurrent(epoch);
       controller.signal.throwIfAborted();
       const body = requestFor(v, effects);
       if (currentSessionId) body.session_id = currentSessionId;
       for await (const ev of copilotApi.explainStream(body, { signal: controller.signal })) {
         if (!mounted.current) return;
+        controller.signal.throwIfAborted();
         if (ev.type === "meta") {
           if (ev.session_id) { setCurrentSessionId(ev.session_id); setSidebarTick(t=>t+1); }
+        } else if (ev.type === "section" && acc.trim()) {
+          acc = acc.trimEnd() + "\n\n";
         } else if (ev.type === "token") {
           acc += ev.value;
           setStreamingText(acc);
@@ -257,6 +283,8 @@ export function CopilotPage() {
         // The stream closed after Stop, before done: keep what arrived, marked as incomplete.
         setStoppedText(acc.trim());
         toast("Stream stopped");
+      } else if (!finished) {
+        throw new Error("Incomplete stream");
       } else {
         toast.success("Stream complete");
       }
@@ -276,12 +304,28 @@ export function CopilotPage() {
     }
   };
 
+  function submit(v: FormValues, preset: PresetKey | null = null) {
+    if (busy) return;
+    clearAnswer();
+    setActivePreset(preset);
+    if (streamMode) void runStream(v);
+    else mut.mutate(v);
+  }
+
   const heuristic = result?.compliance ? heuristicScreen(result.compliance) : null;
 
   return (
     <div className="copilot-layout">
       {signedIn && <SessionsSidebar
+        disabled={busy}
+        onDeleting={setDeletingChat}
         currentId={currentSessionId}
+        onDeleted={id => {
+          if (currentSessionId === id) {
+            clearAnswer();
+            setCurrentSessionId(null);
+          }
+        }}
         onSelect={loadSession}
         onNew={newChat}
         refreshToken={sidebarTick}
@@ -291,60 +335,65 @@ export function CopilotPage() {
       <div className="copilot-hero">
         <div className="eyebrow">AI Co-Pilot · Explainability Layer</div>
         <h1>Why this <em>prediction</em>?</h1>
-        <p>Explore which inputs influenced this experimental estimate. Check the explanation against the project data before using it. The model has not been validated for funding decisions.</p>
+        <p>Compare a scenario assumption with the experimental model estimate. Review what influenced the estimate and which evidence to check.</p>
+        <p className="copilot-disclosure"><strong>Shared chat history.</strong> Other authorised users can read saved inputs and replies. Use only public or synthetic examples here.</p>
       </div>
 
       <div className="copilot-grid">
-        <form className="copilot-form" onSubmit={handleSubmit(submit)}>
-          <h3>Project Inputs</h3>
-
-          <div className="preset-row">
-            {PRESET_KEYS.map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={"preset-btn" + (activePreset === k ? " active" : "")}
-                onClick={() => applyPreset(k)}
-              >
-                {k}
-              </button>
-            ))}
-          </div>
-
-          <div className="row">
-            <label>Probability ({fmt2(probability)})</label>
-            <input type="range" min={0} max={1} step={0.01} {...register("probability", { valueAsNumber: true })} />
-          </div>
-          <div className="row"><label>Budget (USD)</label><input type="number" {...register("budget", { valueAsNumber: true })} /></div>
-          <div className="row"><label>CO2 reduction (t/yr)</label><input type="number" {...register("co2_reduction", { valueAsNumber: true })} /></div>
-          <div className="row"><label>Social impact (0–10)</label><input type="number" min={0} max={10} step={0.5} {...register("social_impact", { valueAsNumber: true })} /></div>
-          <div className="row"><label>Duration (months)</label><input type="number" {...register("duration_months", { valueAsNumber: true })} /></div>
-          <div className="row"><label>CO2 per dollar</label><input type="number" step="0.1" {...register("co2_per_dollar", { valueAsNumber: true })} /></div>
-
-          <div className="row" style={{display:"flex",alignItems:"center",gap:"10px",margin:"8px 0"}}>
-            <label style={{display:"flex",alignItems:"center",gap:"6px",cursor:"pointer",fontSize:"13px"}}>
-              <input type="checkbox" checked={streamMode} onChange={(e)=>setStreamMode(e.target.checked)} />
-              <span>⃡ Stream mode (token-by-token)</span>
-            </label>
-            
-          </div>
-          {!streamMode ? (
-            <button className="btn-primary" type="submit" disabled={mut.isPending || streaming}>
-              {mut.isPending ? "Generating..." : "Generate AI Explanation"}
-            </button>
-          ) : (
-            <>
-              <button className="btn-primary" type="button" disabled={streaming}
-                onClick={() => handleSubmit(runStream)()}>
-                {streaming ? "Streaming..." : "⡡ Stream AI Explanation"}
-              </button>
-              {streaming && (
-                <button className="copilot-stop-btn" type="button" onClick={() => { abortRef.current?.abort(); }}>
-                  Stop
+        <form className="copilot-form" noValidate onSubmit={handleSubmit(v => submit(v))}>
+          <fieldset disabled={busy}>
+            <legend>Project inputs</legend>
+            <div className="preset-row">
+              {PRESET_KEYS.map(k => (
+                <button key={k} type="button" aria-pressed={activePreset === k}
+                  className={"preset-btn" + (activePreset === k ? " active" : "")}
+                  onClick={() => { reset(PRESETS[k]); submit(PRESETS[k], k); }}>
+                  {k}
                 </button>
-              )}
-            </>
-          )}
+              ))}
+            </div>
+            <div onChange={() => {
+              const changed = Boolean(result || stoppedText !== null || edited);
+              clearAnswer();
+              setEdited(changed);
+              setActivePreset(null);
+            }}>
+              <div className="row">
+                <label htmlFor="cp-assumption">Probability ({fmt2(probability)})</label>
+                <input id="cp-assumption" type="range" min={0} max={1} step={0.01} aria-describedby="cp-note"
+                  {...register("probability", { valueAsNumber: true })} />
+                <p id="cp-note">Your assumption for this scenario. Moving the slider does not change the model estimate.</p>
+              </div>
+              {inputs.map(([name, label, key]) => {
+                const social = name === "social_impact";
+                const error = errors[name]?.message;
+                return <div key={name} className="row">
+                  <label htmlFor={"cp-" + name}>{label}</label>
+                  <input id={"cp-" + name} type="number" required aria-invalid={Boolean(error)}
+                    aria-describedby={error ? "error-" + name : undefined}
+                    {...(social ? {min:0, max:10, step:0.5} : PROJECT_NUMBERS[key])}
+                    {...register(name, {
+                      valueAsNumber: true,
+                      validate: value => social
+                        ? (value >= 0 && value <= 10 && Number.isInteger(value * 2)) || "Enter a value from 0 to 10 in steps of 0.5."
+                        : projectNumberError(key, value) ?? true,
+                    })} />
+                  {error && <span className="cp-error" id={"error-" + name} role="alert">{error}</span>}
+                </div>;
+              })}
+              <div className="cp-ratio"><span>Annual CO₂ reduction per USD 1,000</span>
+                <strong>{validRatio ? intensity(co2, budget).toLocaleString("en-US", {maximumSignificantDigits:5}) + " t" : "—"}</strong>
+              </div>
+            </div>
+            <label className="cp-stream">
+              <input type="checkbox" checked={streamMode} onChange={(e)=>setStreamMode(e.target.checked)} />
+              <span>Stream mode</span>
+            </label>
+            <button className="btn-primary" type="submit">
+              {streaming ? "Streaming..." : mut.isPending ? "Generating..." : streamMode ? "Stream AI Explanation" : "Generate AI Explanation"}
+            </button>
+          </fieldset>
+          {streaming && <button className="copilot-stop-btn" type="button" onClick={() => abortRef.current?.abort()}>Stop</button>}
         </form>
 
         <div className="copilot-result">
@@ -355,7 +404,7 @@ export function CopilotPage() {
           )}
           {streaming && (
             <div className="streaming-block" style={{padding:"20px",lineHeight:"1.6",fontSize:"14px"}}>
-              <div className="section-title">⡡ Streaming...</div>
+              <div className="section-title">Streaming · incomplete</div>
               <div style={{whiteSpace:"normal"}}><MarkdownAnswer content={streamingText} /><span className="cursor-blink">▊</span></div>
             </div>
           )}
@@ -368,8 +417,8 @@ export function CopilotPage() {
           {!result && !streaming && !failure && stoppedText === null && (
             <div className="copilot-empty">
               <div className="copilot-empty-orb" />
-              <p>No explanation yet</p>
-              <p className="hint">Pick a preset or fill the form to get started</p>
+              <p role="status">{loadingChat ? "Loading chat…" : mut.isPending ? "Calculating…" : edited ? "Inputs changed" : "No explanation yet"}</p>
+              {!busy && <p className="hint">{edited ? "Generate a new explanation for these inputs." : "Choose an example or enter your project inputs."}</p>}
             </div>
           )}
           {result && (
@@ -378,19 +427,20 @@ export function CopilotPage() {
                 <span className={"verdict-badge verdict-" + result.verdict.level}>
                   {result.verdict.label}
                 </span>
-                <span className="confidence-chip">Mode · {result.confidence}</span>
+                <span className="confidence-chip">Mode · {result.confidence === "unassessed" ? "Template" : result.confidence}</span>
               </div>
 
-              <div className="prob-display">
-                {typeof result.probability === "number" && Number.isFinite(result.probability) ? (
-                  <>
-                    <span className="prob-value">{(result.probability * 100).toFixed(0)}</span>
-                    <span className="prob-value-suffix">/ 100</span>
-                  </>
-                ) : (
-                  <span className="prob-value">unknown</span>
-                )}
-                <div className="prob-value-label">Success probability (your assumption)</div>
+              {result.explanation_mode === "restored" && <p className="hint">Saved answer. The form still shows the current inputs. Verify any historical conclusions separately.</p>}
+              <div className="cp-estimates">
+                <div className="prob-display">
+                  <div className="prob-value-label">Success probability (your assumption)</div>
+                  {result.probability === null ? <span className="prob-value">unknown</span>
+                    : <div><span className="prob-value">{(result.probability * 100).toFixed(0)}</span><span className="cp-percentage">%</span></div>}
+                </div>
+                {result.forestPercent !== undefined && <div className="prob-display">
+                  <div className="prob-value-label">Experimental model estimate</div>
+                  <div className="cp-model">{result.forestPercent.toFixed(2)}<span className="cp-percentage">%</span></div>
+                </div>}
               </div>
 
               {result.forestPercent !== undefined && (
@@ -401,6 +451,8 @@ export function CopilotPage() {
                 </p>
               )}
 
+              {(result.key_drivers.positive.length > 0 || result.key_drivers.negative.length > 0) &&
+                <p className="hint">A contribution of +0.01 adds one percentage point to the model estimate. This association does not establish a causal effect.</p>}
               {result.key_drivers.positive.length > 0 && (
                 <>
                   <div className="section-title">Positive Drivers</div>
@@ -429,7 +481,7 @@ export function CopilotPage() {
 
               {result.risks.length > 0 && (
                 <>
-                  <div className="section-title risk">Risks</div>
+                  <div className="section-title risk">Checks before use</div>
                   {result.risks.map((r, i) => (
                     <div key={i} className="risk-item">{r}</div>
                   ))}
@@ -441,9 +493,10 @@ export function CopilotPage() {
               </div>
               {result.sources && result.sources.length > 0 && (
                 <>
-                  <div className="section-title" style={{marginTop: 22}}>Sources Retrieved Knowledge</div>
+                  <div className="section-title" style={{marginTop: 22}}>Related references</div>
+                  <p className="hint">Matched by text similarity. These sources do not verify the outcome.</p>
                   {result.sources.map((s, i) => (
-                    <div key={i} className="source-card">
+                    <div key={i} className="source-card" id={s.id.startsWith("doc_") ? s.id : undefined}>
                       <div className="source-head">
                         <span className="source-title">{s.title}</span>
                         <span className="source-meta">

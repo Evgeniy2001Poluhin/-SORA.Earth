@@ -143,7 +143,8 @@ function backend(routes: Routes = {}) {
     const url = String(input);
     if (url.endsWith("/predict/explain")) return (routes.explain ?? explainLikeBackend)(init);
     if (url.endsWith("/copilot/explain/stream")) return (routes.stream ?? (() => sse(STREAM_EVENTS)))(init);
-    if (url.endsWith("/copilot/explain")) return (routes.copilot ?? (() => json(ANSWER)))(init);
+    if (url.endsWith("/copilot/explain")) return routes.copilot?.(init) ??
+      json({...ANSWER, probability: JSON.parse(String(init?.body)).probability});
     if (url.endsWith("/copilot/sessions")) return (routes.sessions ?? (() => json({ sessions: [] })))(init);
     if (/\/copilot\/sessions\/[^/]+$/.test(url)) return (routes.session ?? (() => json({ detail: "not found" }, 404)))(init);
     throw new Error("unexpected request in test: " + url);
@@ -182,6 +183,77 @@ describe("CopilotPage (production path)", () => {
     vi.restoreAllMocks();
     try { localStorage.clear(); } catch { /* not fatal */ }
   });
+
+  it.each([
+    ["budget", ""], ["budget", "999"], ["budget", "100000000001"],
+    ["co2_reduction", ""], ["co2_reduction", "-1"], ["co2_reduction", "10001"],
+    ["social_impact", ""], ["social_impact", "-1"], ["social_impact", "11"],
+    ["duration_months", ""], ["duration_months", "0"], ["duration_months", "2.5"], ["duration_months", "121"],
+  ])("rejects %s = %s before the first POST", async (key, value) => {
+    const stub = backend();
+    const {container} = renderPage();
+    const input = container.querySelector<HTMLInputElement>('input[name="' + key + '"]')!;
+    fireEvent.change(input, {target:{value}});
+    await generate();
+    await waitFor(() => expect(input).toHaveAttribute("aria-invalid", "true"));
+    expect(input).toHaveAccessibleDescription(/enter/i);
+    expect(callsTo(stub, "/predict/explain")).toHaveLength(0);
+  });
+
+  it.each([["HIGH",4],["MODERATE",2],["LOW",0.16]])("uses tonnes per 1,000 USD for %s", async (name, value) => {
+    const stub = backend();
+    renderPage();
+    await userEvent.click(screen.getByRole("button",{name:String(name)}));
+    await screen.findByText(RECOMMENDATION);
+    expect(callsTo(stub, "/copilot/explain")[0].body).toMatchObject({features:{co2_per_dollar:value}});
+    expect(screen.getByText(/per USD 1,000/i)).toBeVisible();
+  });
+
+  it("withdraws a stale answer immediately, then accepts a zero and a decimal budget", async () => {
+    const stub = backend();
+    const {container} = renderPage();
+    await generate();
+    await screen.findByText(RECOMMENDATION);
+    fireEvent.change(container.querySelector('input[name="budget"]')!, {target:{value:"1010.5"}});
+    expect(screen.queryByText(RECOMMENDATION)).toBeNull();
+    expect(screen.queryByText(/SHAP explains/)).toBeNull();
+    fireEvent.change(container.querySelector('input[name="co2_reduction"]')!, {target:{value:"0"}});
+    await generate();
+    await screen.findByText(RECOMMENDATION);
+    expect(callsTo(stub, "/copilot/explain")[1].body).toMatchObject({features:{budget:1010.5,co2_reduction:0,co2_per_dollar:0}});
+  });
+
+  it("locks inputs, presets and session selection during the calculation", async () => {
+    const pending = deferred<Response>();
+    const stub = backend({explain: () => pending.promise});
+    const {container} = renderPage();
+    await generate();
+    await waitFor(() => expect(callsTo(stub, "/predict/explain")).toHaveLength(1));
+    expect(screen.getByRole("button",{name:"LOW"})).toBeDisabled();
+    expect(container.querySelector('input[name="budget"]')).toBeDisabled();
+    expect(screen.getByRole("button",{name:"New chat"})).toBeDisabled();
+    await act(async () => {pending.resolve(json(EXPLAIN_ANSWER));});
+    await screen.findByText(RECOMMENDATION);
+    expect(screen.getByRole("button",{name:"LOW"})).toBeEnabled();
+  });
+
+  it.each(["unfinished", "bad JSON", "no text", "wrong assumption", "partial", "wrong type"])(
+    "does not present a broken stream as complete (%s)", async kind => {
+      const events = STREAM_EVENTS.map(e => ({...e}));
+      if (kind === "unfinished") events.pop();
+      if (kind === "no text") events.splice(1,1);
+      if (kind === "wrong assumption") events[0].probability = 0.22;
+      const body = events.map(e => "data: " + JSON.stringify(e) + "\n\n");
+      if (kind === "bad JSON") body.splice(1,0,"data: {broken\n\n");
+      backend({stream:() => new Response(body.join(""), {status:kind === "partial" ? 206 : 200,
+        headers:{"Content-Type":kind === "wrong type" ? "text/html" : "text/event-stream"}})});
+      renderPage();
+      await streamOnce();
+      await waitFor(() => expect(screen.queryByRole("button",{name:"Stop"})).toBeNull());
+      expect(screen.queryByText("Recommended for funding.")).toBeNull();
+      expect(screen.getByRole("alert")).toBeVisible();
+    },
+  );
 
   // F016: the normal request carries the attributions the explain endpoint returned.
   it("sends the attributions /predict/explain returned, never the old constants (F016)", async () => {
@@ -291,7 +363,7 @@ describe("CopilotPage (production path)", () => {
     const { container } = renderPage();
 
     await waitFor(() => expect(container.querySelector(".sessions-row")).not.toBeNull());
-    await userEvent.click(container.querySelector(".sessions-row") as HTMLElement);
+    await userEvent.click(screen.getByRole("button", {name:/Solar farm/}));
     await screen.findByText(RECOMMENDATION);
 
     expect(container.querySelector(".prob-value")?.textContent).toBe("unknown");

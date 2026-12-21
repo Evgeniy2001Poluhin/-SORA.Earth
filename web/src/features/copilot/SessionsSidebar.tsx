@@ -7,6 +7,9 @@ interface Props {
   currentId: string | null;
   onSelect: (id: string) => void;
   onNew: () => void;
+  disabled?: boolean;
+  onDeleting?: (pending: boolean) => void;
+  onDeleted?: (id: string) => void;
   tick?: number;
   refreshToken?: number;
 }
@@ -22,7 +25,7 @@ class SessionsUnreadableError extends Error {
   }
 }
 
-export function SessionsSidebar({ currentId, onSelect, onNew, tick = 0, refreshToken = 0 }: Props) {
+export function SessionsSidebar({ currentId, onSelect, onNew, disabled, onDeleted, onDeleting, tick = 0, refreshToken = 0 }: Props) {
   const qc = useQueryClient();
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem(LS_KEY) === "1"; } catch { return false; }
@@ -41,20 +44,38 @@ export function SessionsSidebar({ currentId, onSelect, onNew, tick = 0, refreshT
     queryKey: ["copilot-sessions", tick, refreshToken],
     queryFn: async () => {
       const body = await copilotApi.listSessions();
-      if (!body || !Array.isArray(body.sessions)) throw new SessionsUnreadableError();
+      if (!body || !Array.isArray(body.sessions) ||
+          body.sessions.some(s => !s || typeof s.id !== "string" || !s.id.trim() ||
+            (s.title != null && typeof s.title !== "string")) ||
+          new Set(body.sessions.map(s => s.id)).size !== body.sessions.length) {
+        throw new SessionsUnreadableError();
+      }
       return body.sessions;
     },
   });
   const sessions = query.data ?? [];
   const loading = query.isPending;
 
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+  const locked = Boolean(disabled || deleting);
   const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     if (!confirm("Delete this chat?")) return;
+    setDeleting(true);
+    onDeleting?.(true);
+    setDeleteFailed(false);
     try {
-      await copilotApi.deleteSession(id);
-      qc.invalidateQueries({ queryKey: ["copilot-sessions"] });
-    } catch { /* not fatal */ }
+      const result = await copilotApi.deleteSession(id);
+      if (result?.deleted !== true || result.id !== id) throw new Error();
+      onDeleted?.(id);
+      await qc.invalidateQueries({ queryKey: ["copilot-sessions"] });
+    } catch {
+      setDeleteFailed(true);
+    } finally {
+      setDeleting(false);
+      onDeleting?.(false);
+    }
   };
 
   // Date.now() during render is impure; hold the clock in state and advance it
@@ -65,7 +86,9 @@ export function SessionsSidebar({ currentId, onSelect, onNew, tick = 0, refreshT
     return () => clearInterval(id);
   }, []);
 
-  const fmtTime = (ms: number) => {
+  const fmtTime = (raw: number | string) => {
+    const ms = typeof raw === "number" ? raw : Date.parse(raw);
+    if (!Number.isFinite(ms) || ms < 0 || ms > now + 60000) return "Time unknown";
     const diff = now - ms;
     const m = Math.floor(diff / 60000);
     if (m < 1) return "just now";
@@ -90,12 +113,17 @@ export function SessionsSidebar({ currentId, onSelect, onNew, tick = 0, refreshT
       <div className="sessions-header">
         <span className="sessions-title">Chats</span>
         <div className="sessions-actions">
-          <button className="sessions-new" onClick={onNew} title="New chat" aria-label="New chat">+</button>
+          <button className="sessions-new" disabled={locked} onClick={onNew} title="New chat" aria-label="New chat">+</button>
           <button className="sessions-toggle" onClick={toggle} title="Hide chats" aria-label="Hide chats">
             <span className="sessions-toggle-icon">‹</span>
           </button>
         </div>
       </div>
+      {deleteFailed && <div role="alert" className="cp-error">Deletion unconfirmed. Refresh the list before trying again.</div>}
+      {(query.isError || deleteFailed) && <button type="button" className="sessions-refresh"
+        disabled={locked || query.isFetching} onClick={() => {
+          void query.refetch().then(reply => { if (!reply.isError) setDeleteFailed(false); });
+        }}>Refresh chats</button>}
       <div className="sessions-list">
         {loading && sessions.length === 0 ? (
           <div className="sessions-empty">Loading…</div>
@@ -117,14 +145,14 @@ export function SessionsSidebar({ currentId, onSelect, onNew, tick = 0, refreshT
             <div
               key={s.id}
               className={"sessions-row" + (s.id === currentId ? " is-active" : "")}
-              onClick={() => onSelect(s.id)}
             >
-              <div className="sessions-row-main">
-                <div className="sessions-row-title">{s.title || "Untitled"}</div>
-                <div className="sessions-row-meta">{fmtTime(s.updated_at)}</div>
-              </div>
+              <button type="button" className="sessions-row-main" disabled={locked}
+                aria-pressed={s.id === currentId} onClick={() => onSelect(s.id)}>
+                <span className="sessions-row-title">{s.title || "Untitled"}</span>
+                <span className="sessions-row-meta">{fmtTime(s.updated_at)}</span>
+              </button>
               <button
-                className="sessions-del"
+                className="sessions-del" disabled={locked}
                 onClick={(e) => handleDelete(e, s.id)}
                 title="Delete"
                 aria-label="Delete chat"
