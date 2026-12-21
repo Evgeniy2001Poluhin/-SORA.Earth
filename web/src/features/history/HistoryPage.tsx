@@ -32,14 +32,16 @@ function HistoryView({ entry }: { entry: string }) {
   // selection. No filter values in URLs, history.state or persistent storage.
   const returnKey = useMemo(() => ["history-return", epoch, user?.user_id, entry],
     [epoch, user?.user_id, entry]);
-  const [params, setParams] = useState<HistoryParams>(() =>
-    client.getQueryData<HistoryParams>(returnKey) ?? { limit: PAGE, offset: 0 });
+  const [returned] = useState(() => client.getQueryData<{ params: HistoryParams; id: number }>(returnKey));
+  const [params, setParams] = useState<HistoryParams>(returned?.params ?? { limit: PAGE, offset: 0 });
+  const returnedRow = useRef<HTMLButtonElement>(null);
+  const focusPending = useRef(!!returned);
   useEffect(() => {
     client.removeQueries({ queryKey: returnKey, exact: true });
   }, [client, returnKey]);
 
   function openSnapshot(id: number) {
-    client.setQueryData(returnKey, params);
+    client.setQueryData(returnKey, { params, id });
     nav("/evaluate?snapshot=" + id);
   }
 
@@ -71,6 +73,17 @@ function HistoryView({ entry }: { entry: string }) {
     : query.error ? "History is unavailable. Try again later." : null;
   const data = err || query.isPaused ? { items: [], total: undefined } : { items: items ?? [], total: query.data?.total };
   const loading = query.isPending || query.isPaused;
+  // A reloaded page can shift while the snapshot is open. Wait for the
+  // requested page and never move focus from a control the user already chose.
+  useEffect(() => {
+    if (!focusPending.current) return;
+    if (!err && !query.isPaused && params === returned?.params && document.activeElement === document.body) {
+      if (loading || query.isFetching) return;
+      returnedRow.current?.focus();
+    }
+    focusPending.current = false;
+  }, [err, loading, params, query.isFetching, query.isPaused, returned]);
+
   const status = query.error instanceof ApiError ? query.error.status : null;
 
   const page = Math.floor((params.offset || 0) / PAGE) + 1;
@@ -195,6 +208,7 @@ function HistoryView({ entry }: { entry: string }) {
           data.items.map((it) => (
             <button
               key={it.id}
+              ref={it.id === returned?.id ? returnedRow : undefined}
               className="hist-row hist-item"
               onClick={() => openSnapshot(it.id)}
             >

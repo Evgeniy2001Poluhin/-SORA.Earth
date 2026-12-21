@@ -58,6 +58,9 @@
 .hist-date-note { margin:0 0 16px; color:var(--muted); font-size:12px; line-height:1.5; }
 
 .hist-page .ev-meta{display:flex;align-items:baseline;color:var(--muted);flex-wrap:wrap;font:inherit;font-size:13px;letter-spacing:normal;text-transform:none;line-height:1.55;gap:4px 10px}
+/* Leave room around a restored row and below the sticky desktop header. */
+.hist-item{scroll-margin-block:16px}
+@media(min-width:901px){.hist-item{scroll-margin-block-start:9rem}}
 .hist-item:focus-visible{outline:2px solid var(--planet);outline-offset:-3px}
 .hist-item>div{min-width:0;overflow-wrap:anywhere}
 
