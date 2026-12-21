@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { schedulerApi, type SchedulerStatus } from "@/api/endpoints/scheduler";
 import { useAuth } from "@/store/auth";
+import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
+import { count, duration, validRun } from "./measurements";
 
 /**
  * The status only when the scheduler actually answered; null otherwise.
@@ -30,8 +32,12 @@ export function SchedulerPanel() {
 
   const admin = user?.role === "admin";
   const operation = useMutation({
+    ...immediateCalculationOptions,
     mutationFn: (job: "retrain" | "refresh") => job === "retrain" ? schedulerApi.trigger() : schedulerApi.refreshExternal(),
-    onMutate: () => setMsg(""),
+    onMutate: () => {
+      setMsg("");
+      immediateCalculationOptions.onMutate();
+    },
     onSuccess: (answer, job) => {
       const label = job === "retrain" ? "Retraining" : "ESG refresh";
       const outcome = (answer as {status?: unknown} | null)?.status;
@@ -45,8 +51,15 @@ export function SchedulerPanel() {
       void qc.invalidateQueries({queryKey:["sched-status"]});
       void qc.invalidateQueries({queryKey:["sched-hist"]});
       void qc.invalidateQueries({queryKey:["admin-retrain-log"]});
+      if (job === "retrain") {
+        for (const key of ["model-status", "model-metrics", "feature-importance", "mlops-health"]) {
+          void qc.invalidateQueries({queryKey:[key]});
+        }
+      }
     },
-    onError: () => setMsg("Could not confirm the action. Check the run log before retrying."),
+    onError: (error) => setMsg(error instanceof OfflineCalculationError
+      ? "You are offline. Nothing was sent. Reconnect and confirm again."
+      : "Could not confirm the action. Check the run log before retrying."),
   });
   if (!enabled) return (<div className="kpi"><div className="kpi-lbl">Scheduler</div><div className="kpi-val" style={{ fontSize: 13 }}>Sign in required</div></div>);
 
@@ -54,13 +67,15 @@ export function SchedulerPanel() {
   // answer shows as unknown rather than as a healthy or empty success.
   const live = answeredStatus(status.isError, status.data);
   const historyFailed = history.isError || (history.isSuccess && (!Array.isArray(history.data)
-    || history.data.some(item => !item || typeof item.status !== "string" || !Number.isFinite(Date.parse(item.started_at))
-      || (item.duration_sec != null && !Number.isFinite(item.duration_sec)))));
+    || history.data.some(item => !validRun(item) || typeof item.started_at !== "string"
+      || !Number.isFinite(Date.parse(item.started_at)) || count(item.id) === null
+      || (item.duration_sec != null && duration(item.duration_sec) === "—"))));
   const items = historyFailed ? [] : (history.data ?? []).slice(0, 10);
   const statusText = live ? (live.running ? "RUNNING" : "IDLE") : status.isPending ? "LOADING" : "UNKNOWN";
-  const jobsText = live && Array.isArray(live.jobs) ? String(live.jobs.length) : "\u2014";
-  const enabledText = live?.enabled == null ? "\u2014" : live.enabled ? "YES" : "NO";
-  const runsText = live?.retrain_history_count ?? "\u2014";
+  const jobsText = live && Array.isArray(live.jobs) &&
+    (!("jobs_count" in live) || live.jobs_count === live.jobs.length) ? String(live.jobs.length) : "—";
+  const enabledText = typeof live?.enabled === "boolean" ? (live.enabled ? "YES" : "NO") : "—";
+  const runsText = count(live?.retrain_history_count) ?? "—";
   const historyNote = historyFailed
     ? "Run history unavailable"
     : history.isPending
@@ -89,17 +104,17 @@ export function SchedulerPanel() {
       {admin && (operation.isPending || msg) && <p role="status" style={{marginBottom:16}}>
         {operation.isPending ? "Waiting for the scheduler…" : msg}
       </p>}
-      <div className="mlops-table">
+      <div className="mlops-table mlops-scheduler" role="region" aria-label="Scheduler history" tabIndex={0}>
         <div className="mlops-row mlops-head"><div>Started</div><div>Job</div><div>Trigger</div><div className="tabular">Dur</div><div>Version</div><div>Status</div></div>
-        {historyNote && (<div className="mlops-row"><div style={{ color: historyFailed ? "var(--danger, #EF4444)" : "var(--muted)" }}>{historyNote}</div></div>)}
+        {historyNote && (<div className="mlops-row mlops-message"><div style={{ color: historyFailed ? "var(--danger, #EF4444)" : "var(--muted)" }}>{historyNote}</div></div>)}
         {!history.isError && items.map((r) => (
           <div key={r.id} className="mlops-row">
-            <div style={{ fontSize: 11, color: "var(--muted)" }}>{new Date(r.started_at).toLocaleString()}</div>
-            <div className="mono" style={{ fontSize: 11 }}>{r.job_name}</div>
-            <div style={{ color: "var(--muted)", fontSize: 12 }}>{r.trigger_source}</div>
-            <div className="tabular">{r.duration_sec != null ? r.duration_sec.toFixed(1) + "s" : "-"}</div>
-            <div className="mono" style={{ fontSize: 11 }}>{r.model_version ?? "-"}</div>
-            <div><span className="pill" style={{ color: r.status === "success" ? "var(--planet)" : "var(--danger, #EF4444)", background: r.status === "success" ? "rgba(47,224,166,0.12)" : "rgba(239,68,68,0.12)" }}>{r.status}</span></div>
+            <div data-label="Started" style={{ fontSize: 11, color: "var(--muted)" }}>{new Date(r.started_at).toLocaleString()}</div>
+            <div data-label="Job" className="mono">{r.job_name || "—"}</div>
+            <div data-label="Trigger">{r.trigger_source || "—"}</div>
+            <div className="tabular" data-label="Time">{duration(r.duration_sec)}</div>
+            <div data-label="Version" className="mono">{r.model_version || "—"}</div>
+            <div data-label="Status"><span className="pill" data-state={r.status}>{r.status}</span></div>
           </div>
         ))}
       </div>

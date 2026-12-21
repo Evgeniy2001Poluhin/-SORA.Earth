@@ -269,13 +269,18 @@ export interface RetrainHistoryEntry {
   metrics?: RetrainMetrics;
 }
 
-export interface ModelStatus {
+export interface ModelSnapshot {
+  model_version: string;
+  fell_back: boolean;
+}
+
+export interface ModelStatus extends ModelSnapshot {
   current_threshold: number;
   meta: ModelMeta;
   retrain_history: RetrainHistoryEntry[];
 }
 
-export interface ModelMetrics {
+export interface ModelMetrics extends ModelSnapshot {
   metrics: RetrainMetrics;
   meta: ModelMeta;
   models_available: string[];
@@ -289,19 +294,19 @@ export interface UserInfo { user_id: string; username: string; role: "admin" | "
 
 export interface RetrainLogItem {
   id: number;
-  started_at: string;
-  finished_at: string;
-  duration_sec: number;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_sec: number | null;
   status: "success" | "failed" | string;
-  trigger_source: string;
-  job_name: string;
+  trigger_source: string | null;
+  job_name: string | null;
   model_version: string | null;
   data_version: string | null;
   message: string | null;
   error_message: string | null;
   metrics_json: string | null;
 }
-export interface RetrainLogResponse { items: RetrainLogItem[]; }
+export interface RetrainLogResponse { items: RetrainLogItem[]; total: number; }
 
 export interface FeatureImportanceEntry { name: string; importance: number; }
-export interface FeatureImportanceResponse { features: FeatureImportanceEntry[]; }
+export interface FeatureImportanceResponse extends ModelSnapshot { features: FeatureImportanceEntry[]; }

@@ -67,6 +67,7 @@ const HEALTH = {
 };
 
 const STATUS = {
+  model_version: "seed:test", fell_back: false,
   current_threshold: 0.37,
   meta: META,
   retrain_history: [],
@@ -74,6 +75,7 @@ const STATUS = {
 };
 
 const METRICS = {
+  model_version: "seed:test", fell_back: false,
   metrics: {
     accuracy: 0.8641,
     f1_score: 0.9016,

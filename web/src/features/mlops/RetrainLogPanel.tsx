@@ -3,12 +3,31 @@ import { Link } from "react-router-dom";
 import { adminApi } from "@/api/endpoints/admin";
 import { useAuth } from "@/store/auth";
 
+import { count, validRun } from "./measurements";
+import { RunTable } from "./RunTable";
+
+function parseMetrics(raw: string | null) {
+  if (typeof raw !== "string") return null;
+  try {
+    const value = JSON.parse(raw);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export function RetrainLogPanel() {
   const user = useAuth((s) => s.user);
   const enabled = user?.role === "admin";
   const q = useQuery({
-    queryKey: ["admin-retrain-log"],
-    queryFn: adminApi.retrainLog,
+    queryKey: ["admin-retrain-log", user?.user_id], retry: false,
+    gcTime: 0,
+    queryFn: () => {
+      // Refetching all queries can include inactive entries from a previous user.
+      const current = useAuth.getState().user;
+      if (current?.role !== "admin" || current.user_id !== user?.user_id) throw new Error("Session changed");
+      return adminApi.retrainLog();
+    },
     enabled,
     refetchInterval: 30000,
   });
@@ -16,55 +35,28 @@ export function RetrainLogPanel() {
   if (user && !enabled) return null;
   if (!enabled) {
     return (
-      <div className="kpi locked-tile" style={{ pointerEvents: "auto", opacity: 1 }}>
-        <div className="locked-badge">Sign-in required</div>
+      <div className="kpi">
         <div className="kpi-lbl">Admin retrain log</div>
-        <div className="kpi-val" style={{ fontSize: 13 }}>
-          <Link to="/login" style={{ color: "var(--planet)" }}>Sign in</Link>
-        </div>
+        <Link to="/login?next=%2Fmlops" className="mlops-login">Sign in</Link> as an administrator to view the log.
       </div>
     );
   }
   if (q.isLoading) return <div className="card-body"><p style={{ color: "var(--muted)" }}>Loading retrain log...</p></div>;
-  if (q.isError) return <div className="card-body"><p style={{ color: "var(--danger, #EF4444)" }}>Failed to load retrain log</p></div>;
-
-  const items = (q.data && q.data.items ? q.data.items : []).slice(0, 15);
-  const total = q.data && q.data.items ? q.data.items.length : 0;
-
+  const items = q.data?.items;
+  const total = count(q.data?.total);
+  if (q.isError || !Array.isArray(items) || !items.every(validRun) || total == null || total < items.length ||
+      (total > 0 && !items.length)) {
+    return <div className="mlops-note" role="alert">
+      <strong>Retrain log unavailable</strong>
+      <button type="button" className="preset-btn" disabled={q.isFetching} onClick={() => void q.refetch()}>Retry log</button>
+    </div>;
+  }
+  const rows = items.slice(0, 15).map(item => ({ ...item, metrics: parseMetrics(item.metrics_json) }));
   return (
     <div>
-      <div className="eyebrow" style={{ marginBottom: 12 }}>Retrain log: {total} entries</div>
-      <div className="mlops-table">
-        <div className="mlops-row mlops-head">
-          <div>Version</div>
-          <div>Trigger</div>
-          <div className="tabular">Dur</div>
-          <div className="tabular">Acc</div>
-          <div className="tabular">F1</div>
-          <div className="tabular">AUC</div>
-          <div>Status</div>
-        </div>
-        {items.map((r) => {
-          let mx: { accuracy?: number; f1_score?: number; roc_auc?: number } = {};
-          try { mx = r.metrics_json ? JSON.parse(r.metrics_json) : {}; } catch { mx = {}; }
-          const ok = r.status === "success";
-          const bgOk = "rgba(47,224,166,0.12)";
-          const bgBad = "rgba(239,68,68,0.12)";
-          return (
-            <div key={r.id} className="mlops-row">
-              <div className="mono" style={{ fontSize: 11 }}>{r.model_version || "-"}</div>
-              <div style={{ color: "var(--muted)", fontSize: 12 }}>{r.trigger_source}</div>
-              <div className="tabular">{r.duration_sec.toFixed(1)}s</div>
-              <div className="tabular">{mx.accuracy !== undefined ? mx.accuracy.toFixed(3) : "-"}</div>
-              <div className="tabular">{mx.f1_score !== undefined ? mx.f1_score.toFixed(3) : "-"}</div>
-              <div className="tabular">{mx.roc_auc !== undefined ? mx.roc_auc.toFixed(3) : "-"}</div>
-              <div>
-                <span className="pill" style={{ color: ok ? "var(--planet)" : "var(--danger, #EF4444)", background: ok ? bgOk : bgBad }}>{r.status}</span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <div className="eyebrow">Administrator log</div>
+      <p className="mlops-caption">Showing {rows.length} of {total} log entries</p>
+      <RunTable rows={rows} label="Administrator log" />
     </div>
   );
 }
