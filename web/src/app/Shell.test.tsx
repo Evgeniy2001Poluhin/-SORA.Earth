@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
 import { ADMIN, SPECIALIST_A, renderWithQuery, seedSession } from "@/test/utils";
 
 // ModelBadge is a separate concern; the tour is too. The header pill now reads
@@ -9,6 +10,11 @@ vi.mock("../components/ModelBadge", () => ({ ModelBadge: () => null }));
 vi.mock("./OnboardingTour", () => ({ default: () => null }));
 
 import { Shell } from "./Shell";
+
+function Here() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="location">{pathname + search}</output>;
+}
 
 describe("Shell nav", () => {
   it("renders on a route with no matching link, without throwing", () => {
@@ -57,5 +63,32 @@ describe("Shell menu by role", () => {
     renderShell();
     expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
+  });
+
+  it.each(["/login?next=%2Fforecast%3Fmetric%3Dscore", "/LOGIN/?next=%2Fforecast%3Fmetric%3Dscore"])(
+    "does not offer another account switch on login route %s", (entry) => {
+      seedSession(SPECIALIST_A, "tok-a");
+      renderWithQuery(<MemoryRouter initialEntries={[entry]}><Shell /></MemoryRouter>);
+      expect(screen.queryByRole("button", { name: "Switch account" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["/forecast?metric=score", "/login?next=%2Fforecast%3Fmetric%3Dscore"],
+    ["/compare/saved/72", "/login?next=%2Fhistory"],
+    ["/evaluate?snapshot=72", "/login?next=%2Fhistory"],
+    ["/evaluate?country=Germany", "/login?next=%2Fevaluate%3Fcountry%3DGermany"],
+  ])("switches accounts from %s without forwarding private references", async (entry, expected) => {
+    seedSession(SPECIALIST_A, "tok-a");
+    renderWithQuery(<MemoryRouter initialEntries={[entry]}><Shell /><Here /></MemoryRouter>);
+    await userEvent.click(screen.getByRole("button", { name: "Switch account" }));
+    expect(screen.getByTestId("location").textContent).toBe(expected);
+    expect(screen.queryByRole("button", { name: "Switch account" })).not.toBeInTheDocument();
+  });
+
+  it.each(["/login?next=%2Fforecast", "/LOGIN/"])("does not repeat sign-in on %s", (entry) => {
+    renderWithQuery(<MemoryRouter initialEntries={[entry]}><Shell /></MemoryRouter>);
+    expect(screen.queryByRole("link", { name: "Sign in" })).not.toBeInTheDocument();
   });
 });

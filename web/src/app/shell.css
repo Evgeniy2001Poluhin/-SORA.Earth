@@ -1,7 +1,18 @@
 .shell{position:relative;z-index:1;min-height:100%}
-.shell-top{position:sticky;top:0;z-index:40;display:grid;grid-template-columns:auto minmax(0, 1fr) auto;
-  align-items:center;gap:24px;padding:14px 28px;
+.shell-top{position:sticky;top:0;z-index:40;display:grid;grid-template-columns:auto minmax(0, 1fr);
+  align-items:center;gap:10px 20px;padding:12px clamp(14px,2.4vw,36px);
   background:rgba(4,5,6,.72);backdrop-filter:saturate(140%) blur(18px);border-bottom:1px solid var(--line)}
+.shell-right,.shell-tools,.shell-account,.shell-signals{display:flex;align-items:center;min-width:0;gap:8px}
+.shell-right{justify-content:flex-end;column-gap:18px;flex-wrap:wrap;row-gap:8px}
+.shell-account{font-size:12px}
+.shell-user{min-width:0;max-width:23ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shell-top .theme-toggle,.shell-signin{min-height:36px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+.shell-tools button{width:36px}
+.shell-account button,.shell-signin{font:500 13px/1.2 var(--f-sans)}
+.shell-signin{padding-inline:10px;border:1px solid var(--line-2);border-radius:8px}
+.shell-signals .status-pill{white-space:nowrap}
+.shell-signals .model-badge{min-width:0;overflow:hidden;white-space:nowrap}
+.shell-signals .model-badge > span{overflow:hidden;text-overflow:ellipsis}
 .shell-brand{display:flex;align-items:center;gap:10px;color:var(--text)}
 /* The nav shrinks into the middle column and scrolls inside its own box when
    the viewport is too narrow for its 14 links (about 1,190px). padding-block
@@ -9,7 +20,7 @@
    negative margin keeps the header height unchanged. */
 .shell-nav{display:flex;gap:6px;justify-self:center;position:relative;
   min-width:0;max-width:100%;overflow-x:auto;padding-block:4px;margin-block:-4px}
-.shell-nav a{padding:8px 14px;border-radius:10px;color:var(--muted);font-size:13.5px;font-weight:500;
+.shell-nav a{padding:9px 11px;border-radius:10px;color:var(--muted);font-size:13.5px;font-weight:500;
   transition:color .15s var(--ease),background .15s var(--ease)}
 .shell-nav a:hover{color:var(--text);background:rgba(255,255,255,.04)}
 .shell-nav a.active{color:var(--text);background:rgba(47,224,166,.08);box-shadow:inset 0 0 0 1px rgba(47,224,166,.24)}
@@ -62,15 +73,6 @@ html, body, #root { max-width: 100%; overflow-x: hidden; }
     padding: 12px 16px;
   }
   .shell-brand { grid-column: 1; grid-row: 1; }
-  .shell-right {
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: end;
-    min-width: 0;
-    max-width: 100%;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
   .shell-nav {
     grid-column: 1 / -1;
     grid-row: 2;
@@ -151,16 +153,35 @@ html, body, #root { max-width: 100%; overflow-x: hidden; }
   .webhooks-page .wh-form{grid-template-columns:minmax(0,1fr)}
   .webhooks-page .wh-form input{font-size:16px}
 }
-.shell-sections{display:flex;align-items:center;justify-content:center;min-width:0;gap:4px}
+.shell-sections{grid-row:2;grid-column:1/-1;display:flex;align-items:center;justify-content:center;min-width:0;gap:4px}
 .shell-sections .shell-nav{grid-column:auto;grid-row:auto;scrollbar-width:none}
 .shell-sections .shell-nav::-webkit-scrollbar{display:none}
 .shell-step{border:1px solid var(--line-2);background:var(--bg-2);color:var(--text);border-radius:10px;font:22px/1 var(--f-sans);flex:0 0 32px;height:36px;cursor:pointer}
 .shell-step:disabled{opacity:.35;cursor:default}
 .shell-sections:has(.shell-step:first-child:disabled):has(.shell-step:last-child:disabled) .shell-step{visibility:hidden}
-@media(max-width:1250px){
-  .shell-top{grid-template-columns:auto minmax(0,1fr);gap:12px;padding:12px 16px}
-  .shell-right{grid-row:1;grid-column:2;min-width:0;flex-wrap:wrap;justify-content:flex-end}
-  .shell-sections{grid-row:2;grid-column:1/-1}
+@media(max-width:900px){
+  .shell-top{position:static;gap:8px 10px}
+  .shell-brand{grid-column:1;grid-row:1}
+  .shell-right{display:contents}
+  .shell-tools{grid-row:1;grid-column:2;justify-self:end}
+  .shell-signals,.shell-account,.shell-signin{grid-column:1/-1}
+  .shell-signals{justify-content:space-between}
+  .shell-account{justify-content:flex-end}
+  .shell-user{margin-right:auto;max-width:none;overflow-wrap:anywhere;white-space:normal;line-height:1.35}
+  .shell-signin{justify-self:end}
+  .shell-sections{grid-row:auto}
+}
+@media(min-width:570px) and (max-width:900px){
+  .shell-top{grid-template-columns:auto minmax(0,1fr) auto}
+  .shell-tools{grid-column:3}
+  .shell-signals{grid-column:2;grid-row:1;justify-content:flex-end}
+}
+@media(max-width:569px){
+  .shell-top{padding:10px 14px}
+  .shell-user{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+  .shell-account button{font-size:12px;padding:6px 8px}
+  .shell-signals .status-pill{font-size:10px;padding:6px 8px;letter-spacing:.07em}
+  .shell-signals .model-badge{font-size:10px;gap:4px;padding-inline:5px}
 }
 .shell-demo{border:1px solid var(--line-2);border-left:3px solid var(--sun);color:var(--text);border-radius:8px;font-size:14px;padding:12px 16px;margin:0 0 18px;background:var(--bg-2)}
 @media(max-width:480px){.shell-main{padding:24px 16px 54px}}

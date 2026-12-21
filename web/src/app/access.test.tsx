@@ -57,6 +57,10 @@ describe("the rule", () => {
     expect(landingPath(ANALYST, "//evil.example/")).toBe("/");
     expect(landingPath(ANALYST, "https://evil.example/")).toBe("/");
     expect(landingPath(ANALYST, "/login")).toBe("/");
+    for (const path of ["/Login/", "/x/../login", "/x/..//LOGIN/?next=%2Fhistory"]) {
+      expect(safeReturnTo(path)).toBeNull();
+      expect(landingPath(ANALYST, path)).toBe("/");
+    }
     expect(safeReturnTo("/\\evil.example")).toBeNull();
   });
 });

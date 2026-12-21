@@ -65,8 +65,28 @@ export function historyTitle(user: UserInfo | null): string {
 /** A same-origin path to come back to, or null. Never another origin, never /login. */
 export function safeReturnTo(raw: string | null | undefined): string | null {
   if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return null;
-  if (firstSegment(raw) === "/login") return null;
+  // Match the router's case-insensitive paths after the browser resolves
+  // dot segments. Never feed login back to itself as another return target.
+  try {
+    const path = decodeURIComponent(new URL(raw, "https://sora.invalid").pathname);
+    if (path.startsWith("//") || path.includes("\\") || firstSegment(path).toLowerCase() === "/login") return null;
+  } catch {
+    return null;
+  }
   return raw;
+}
+
+/** A new account starts from its own history, not another user's record id. */
+export function signInTarget(pathname: string, search: string) {
+  const here = safeReturnTo(pathname + search);
+  if (!here) return null;
+  const path = decodeURIComponent(new URL(here, "https://sora.invalid").pathname).toLowerCase().replace(/\/+$/, "");
+  const privateEntry = path.startsWith("/compare/saved/")
+    || (path === "/evaluate" && new URLSearchParams(search).has("snapshot"));
+  return {
+    to: "/login?next=" + encodeURIComponent(privateEntry ? "/history" : here),
+    replace: privateEntry,
+  };
 }
 
 /** Where a user lands after signing in. */

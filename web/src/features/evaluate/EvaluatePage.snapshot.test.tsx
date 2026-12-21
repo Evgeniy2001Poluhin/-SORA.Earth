@@ -155,6 +155,29 @@ describe("a failed load is said as a failure", () => {
   });
 });
 
+it("signing out closes a snapshot and never re-requests the saved id as a guest", async () => {
+  const stub = routeFetch([
+    ["GET", "/api/v1/history/7", () => jsonResponse(ROW)],
+  ], () => jsonResponse({}));
+  renderApp("/evaluate?snapshot=7", <App />);
+  expect(await screen.findByText("Peat restoration")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", {name: "Sign out"}));
+  const links = await screen.findAllByRole("link", {name: "Sign in"});
+  expect(links.every(link => !decodeURIComponent(link.getAttribute("href")!).includes("snapshot"))).toBe(true);
+  expect(within(card()).getByRole("alert")).toHaveTextContent("Sign in to open this evaluation.");
+  expect(screen.queryByText("Peat restoration")).toBeNull();
+  expect(callsOf(stub).filter(c => c.url.endsWith("/history/7"))).toHaveLength(1);
+});
+
+it("never loads a saved snapshot from a guest's history entry", async () => {
+  await act(async () => { await useAuth.getState().logout(); });
+  const stub = routeFetch([], () => jsonResponse(ROW));
+  renderAt("/evaluate?snapshot=7");
+  expect(await within(card()).findByRole("link", {name: "Sign in"})).toHaveAttribute("href", "/login?next=%2Fhistory");
+  expect(callsOf(stub).some(c => c.url.endsWith("/history/7"))).toBe(false);
+  expect(within(card()).queryByRole("button", {name: /PDF|inputs|variant/i})).toBeNull();
+});
+
 describe("the record as stored", () => {
   it("separates an invalid ESG score from missing and boundary values in a saved assessment", async () => {
     routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, type PropsWithChildren } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/store/auth";
+import { signInTarget } from "./access";
 
 /**
  * Everything user-facing mounts inside this, keyed by the session epoch.
@@ -37,14 +38,14 @@ export function SessionBoundary({ children }: PropsWithChildren) {
   }
   if (phase === "unverified") return <Unverified />;
 
-  const here = pathname + search;
+  const login = signInTarget(pathname, search);
   return (
     <Fragment key={epoch}>
       {notice === "expired" && (
         <div className="session-notice" role="alert" style={noticeStyle}>
           Your session has expired. Sign in again.{" "}
-          {pathname !== "/login" && (
-            <Link to={"/login?next=" + encodeURIComponent(here)}>Sign in</Link>
+          {login && (
+            <Link to={login.to} replace={login.replace}>Sign in</Link>
           )}
         </div>
       )}

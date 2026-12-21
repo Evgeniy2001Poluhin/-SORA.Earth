@@ -7,7 +7,7 @@ import { useTheme } from "./theme-context";
 import { ModelBadge } from "../components/ModelBadge";
 import { HealthPill } from "../features/evaluate/HealthPill";
 import { useServiceSnapshot } from "../features/evaluate/useServiceHealth";
-import { navFor } from "./access";
+import { navFor, signInTarget } from "./access";
 import { useAuth } from "@/store/auth";
 import "./shell.css";
 
@@ -25,6 +25,7 @@ export function Shell() {
   const navigate = useNavigate();
   // The menu and the route guard read the same rule (./access.ts).
   const nav = navFor(user);
+  const login = signInTarget(pathname, search);
 
   // Bring the active link inside the nav's own scroll box, on load and on each
   // route change. scrollLeft is set directly: scrollIntoView would also scroll
@@ -80,23 +81,26 @@ export function Shell() {
           </nav>
           <button type="button" className="shell-step" disabled={!edges.right} onClick={() => move(1)} aria-label="More sections">›</button>
         </div>
-        <div className="shell-right" style={{display:"flex",alignItems:"center",gap:10}}>
-          <button onClick={toggle} className="theme-toggle" aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`} title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>
+        <div className="shell-right">
+          <div className="shell-tools">
+            <button type="button" onClick={toggle} className="theme-toggle" aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`} title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>
             {theme === "dark" ? "☀️" : "🌙"}
           </button>
-          <button onClick={()=>setTour(t=>t+1)} className="theme-toggle" title="Take the tour" aria-label="Take the tour">?</button>
-          <ModelBadge />
-          <HealthPill status={status} />
+            <button type="button" onClick={()=>setTour(t=>t+1)} className="theme-toggle" title="Take the tour" aria-label="Take the tour">?</button>
+          </div>
+          <div className="shell-signals">
+            <ModelBadge />
+            <HealthPill status={status} />
+          </div>
           {user ? (
-            <div className="shell-account" style={{display:"flex",alignItems:"center",gap:8,fontSize:12}}>
-              <span className="shell-user" title={"Signed in as " + user.username}>{user.username} · {user.role}</span>
-              <button type="button" className="theme-toggle" style={{width:"auto",padding:"0 10px"}}
-                onClick={() => navigate("/login?next=" + encodeURIComponent(pathname + search))}>Switch account</button>
-              <button type="button" className="theme-toggle" style={{width:"auto",padding:"0 10px"}}
-                onClick={() => void logout()}>Sign out</button>
+            <div className="shell-account">
+              <span className="shell-user" title={"Signed in as " + user.username + " · " + user.role}>{user.username} · {user.role}</span>
+              {login && <button type="button" className="theme-toggle"
+                onClick={() => navigate(login.to, {replace: login.replace})}>Switch account</button>}
+              <button type="button" className="theme-toggle" onClick={() => void logout()}>Sign out</button>
             </div>
           ) : (
-            pathname !== "/login" && <Link to={"/login?next=" + encodeURIComponent(pathname + search)} className="shell-signin" style={{fontSize:12,color:"var(--planet)"}}>Sign in</Link>
+            login && <Link to={login.to} replace={login.replace} className="shell-signin" style={{fontSize:12,color:"var(--planet)"}}>Sign in</Link>
           )}
         </div>
       </header>

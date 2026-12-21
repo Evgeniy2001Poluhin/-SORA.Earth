@@ -163,7 +163,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
       if (item?.id !== snapshotId) throw new EvaluationIdMismatchError("Could not verify the saved evaluation ID.");
       return item;
     },
-    enabled: phase === "ready" && snapshotId != null,
+    enabled: phase === "ready" && user !== null && snapshotId != null,
     gcTime: 0,
     retry: false,
   });
@@ -675,6 +675,11 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
   const ambiguous = repeatedNames(it?.calculation_provenance?.inputs).size > 0;
   let body: React.ReactNode;
   if (invalid) body = <p role="alert" className="ev-snapshot-error">Evaluation not found or not available.</p>;
+  else if (!actor) body = (
+    <p role="alert" className="ev-snapshot-error">
+      <Link to="/login?next=%2Fhistory" replace>Sign in</Link> to open this evaluation.
+    </p>
+  );
   else if (query.error) body = (
     <>
       <p role="alert" className="ev-snapshot-error">{snapshotFailure(query.error)}</p>
