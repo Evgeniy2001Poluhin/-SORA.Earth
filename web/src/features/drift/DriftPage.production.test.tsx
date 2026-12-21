@@ -825,6 +825,12 @@ describe("DriftPage when the server says nothing was measured", () => {
     await waitFor(() => expect(kpi(container, "Baseline")).toBe("not fitted"));
   });
 
+  it("labels a single reference sample and feature in the singular", async () => {
+    serve(MEASURED, { exists: true, n_samples: 1, feature_count: 1 });
+    const { container } = renderWithQuery(<DriftPage />);
+    await waitFor(() => expect(kpi(container, "Baseline")).toBe("1 sample / 1 feature"));
+  });
+
   it("shows the fitted baseline when there is one", async () => {
     serve(MEASURED, { exists: true, n_samples: 500, feature_count: 4 });
     const { container } = renderWithQuery(<DriftPage />);

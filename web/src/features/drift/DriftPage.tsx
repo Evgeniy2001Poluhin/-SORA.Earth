@@ -253,7 +253,7 @@ export function DriftPage() {
             {!known || baseline.data === undefined
               ? "—"
               : baseline.data.exists
-                ? (baseline.data.n_samples + " samples / " + baseline.data.feature_count + " features")
+                ? `${baseline.data.n_samples} sample${baseline.data.n_samples === 1 ? "" : "s"} / ${baseline.data.feature_count} feature${baseline.data.feature_count === 1 ? "" : "s"}`
                 : "not fitted"}
           </div>
         </div>

@@ -31,6 +31,15 @@ const fitted = { ...base, observed_samples: 40,
   eligible_for_training: true, observations_remaining: 0, lstm_in_ensemble: true,
   models_active: ["Lstm", "Prophet"], weights: { lstm: .2, prophet: .8 } };
 
+it.each([
+  [0.001, "0.1%", "99.9%"],
+  [0.00001, "<0.01%", ">99.99%"],
+])("does not round a participating model to zero at weight %s", async (weight, small, large) => {
+  const { container } = await renderAnswer({ ...fitted, weights: { lstm: weight, prophet: 1 - weight } });
+  expect(container.textContent).toContain("✓ Active");
+  expect(container.textContent).toContain(`LSTM ${small}, Prophet ${large}`);
+});
+
 it("shows actual positive membership", async () => {
   const { container } = await renderAnswer(fitted);
   expect(container.textContent).toContain("✓ Active");
