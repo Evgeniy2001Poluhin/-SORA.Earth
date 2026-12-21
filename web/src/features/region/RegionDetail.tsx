@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, useLocation, Link } from "react-router-dom";
 import "./region-detail.css";
 import { ScoreKindNote, StaleNote } from "@/features/map/ProvenanceNotes";
 import { detailSourcesText } from "@/features/map/regionProvenance";
@@ -56,6 +56,11 @@ export default function RegionDetail() {
 }
 
 function Region({ code }: { code: string }) {
+  const { state } = useLocation();
+  const back = <Link to="/map" className="rd-back" replace
+    state={{ regionCode: code, regionMode: state?.regionMode === "population" ? "population" : "esg" }}>
+    ← К карте
+  </Link>;
   const [data, setData] = useState<RegionDetailData | null>(null);
   const [err, setErr] = useState<"absent" | "unavailable" | null>(null);
   const [attempt, retry] = useState(0);
@@ -81,7 +86,7 @@ function Region({ code }: { code: string }) {
   }, [code, attempt]);
 
   if (err) return <div className="rd-page">
-    <Link to="/map" className="rd-back">← К карте</Link>
+    {back}
     <p role="alert">{err === "absent" ? "Регион не найден · " + code : "Не удалось загрузить данные региона."}</p>
     {err === "unavailable" && <button className="theme-toggle" onClick={() => { setErr(null); retry(n => n+1); }}>Повторить</button>}
   </div>;
@@ -97,7 +102,7 @@ function Region({ code }: { code: string }) {
 
   return (
     <div className="rd-page">
-      <Link to="/map" className="rd-back">← К карте</Link>
+      {back}
       <h1 className="rd-title">
         {data.region.name}
         <span className="code">{data.region.code}</span>

@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MapContainer, TileLayer, CircleMarker, AttributionControl } from "react-leaflet";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { RUSSIA_REGIONS } from "@/data/russia_regions";
+import type { MapMode } from "./RussiaMap";
 import "leaflet/dist/leaflet.css";
 import {
   TILE_URL, TILE_ATTRIBUTION, TILE_MAX_NATIVE_ZOOM, WORLD_BOUNDS,
@@ -51,8 +53,22 @@ function expiryDatesOfPayload(payload: MapData | undefined): string[] {
 }
 
 export default function MapPage() {
-  const [ruOpen, setRuOpen] = useState(false);
-  const closeRussia = useCallback(() => setRuOpen(false), []);
+  const { state, pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
+  const restored = RUSSIA_REGIONS.find(r => r.code === state?.regionCode);
+  const [ruOpen, setRuOpen] = useState(Boolean(restored));
+  // Restore only the public selection. Scores come from the normal query lifecycle.
+  // Replace, so exploring several markers doesn't fill the browser history.
+  const remember = useCallback((code: string | null, mode?: MapMode) => {
+    navigate({ pathname, search, hash }, {
+      replace: true, preventScrollReset: true,
+      state: code ? { regionCode: code, regionMode: mode } : null,
+    });
+  }, [navigate, pathname, search, hash]);
+  const closeRussia = useCallback(() => {
+    setRuOpen(false);
+    remember(null);
+  }, [remember]);
   // Keep the code, never a copy of the country. Open cards must expire too.
   const [selectedCode, selectCode] = useState("");
   const picker = useRef<HTMLSelectElement>(null);
@@ -318,7 +334,8 @@ export default function MapPage() {
           ))}
         </ol>
       </section>
-      <RussiaMapModal open={ruOpen} onClose={closeRussia} />
+      {ruOpen && <RussiaMapModal open onClose={closeRussia} onSelection={remember}
+        initialCode={restored?.code} initialMode={restored && state?.regionMode === "esg" ? "esg" : "population"} />}
     </div>
   );
 }

@@ -23,15 +23,25 @@ const btnBase = {
 export default function RussiaMapModal({
   open,
   onClose,
+  initialCode,
+  initialMode = "population",
+  onSelection,
 }: {
   open: boolean;
   onClose: () => void;
+  initialCode?: string;
+  initialMode?: MapMode;
+  onSelection?: (code: string | null, mode: MapMode) => void;
 }) {
   const [activeFD, setActiveFD] = useState<Set<FD>>(new Set(ALL_FD));
   const modal = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
-  const [mode, setMode] = useState<MapMode>("population");
-  const [selectedCode, setSelectedCode] = useState<string | null>(null);
+  const [mode, setMode] = useState<MapMode>(initialMode);
+  const [selectedCode, setSelectedCode] = useState<string | null>(initialCode ?? null);
+  function select(code: string | null) {
+    setSelectedCode(code);
+    onSelection?.(code, mode);
+  }
 
   const { data: apiRegions, loading, offline, error, demo, retry } = useRussiaMap(open);
   const notice = offline ? "Нет связи. Показатели ESG загрузятся после подключения."
@@ -142,7 +152,7 @@ export default function RussiaMapModal({
               placeholder="Поиск региона или столицы"
               value={search}
               onKeyDown={event => {
-                if (event.key === "Enter" && matches.length === 1) setSelectedCode(matches[0].code);
+                if (event.key === "Enter" && matches.length === 1) select(matches[0].code);
               }}
               onChange={e => setSearch(e.target.value)}
               style={{
@@ -160,7 +170,10 @@ export default function RussiaMapModal({
                 <button
                   key={m}
                   aria-pressed={mode === m}
-                  onClick={() => setMode(m)}
+                  onClick={() => {
+                    setMode(m);
+                    if (selected) onSelection?.(selected.code, m);
+                  }}
                   style={{
                     ...btnBase,
                     border: "none",
@@ -241,7 +254,7 @@ export default function RussiaMapModal({
             <RussiaMap
               height="100%"
               mode={mode}
-              onSelect={(r) => setSelectedCode(r.code)}
+              onSelect={(r) => select(r.code)}
               visible={matches}
               selectedCode={selected?.code}
             />
@@ -259,7 +272,7 @@ export default function RussiaMapModal({
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                 <div style={{ fontSize: 15, fontWeight: 600 }}>{selected.name}</div>
-                <button aria-label="Закрыть карточку региона" onClick={() => setSelectedCode(null)} style={btnBase}>x</button>
+                <button aria-label="Закрыть карточку региона" onClick={() => select(null)} style={btnBase}>x</button>
               </div>
               <div style={{ opacity: 0.7, marginBottom: 12 }}>Столица: {selected.capital}</div>
               <Row k="Код" v={selected.code} />
@@ -269,11 +282,11 @@ export default function RussiaMapModal({
               <Row k="Широта" v={selected.lat.toFixed(4)} />
               <Row k="Долгота" v={selected.lon.toFixed(4)} />
               {selected.esgScore != null ? (
-                <RegionEsgCard {...cardPropsOf(selected)} />
+                <RegionEsgCard {...cardPropsOf(selected)} regionMode={mode} />
               ) : (
                 <div>
                   {!notice && <p role="status">Оценка ESG пока недоступна.</p>}
-                  <Link style={{ color: "var(--planet)" }} to={`/region/${selected.code}`}>Проверить исходные данные →</Link>
+                  <Link style={{ color: "var(--planet)" }} to={`/region/${selected.code}`} state={{ regionMode: mode }}>Проверить исходные данные →</Link>
                 </div>
               )}
             </aside>

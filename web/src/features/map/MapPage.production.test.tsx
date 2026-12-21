@@ -9,7 +9,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitFor, screen, fireEvent, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Routes, Route, useNavigate } from "react-router-dom";
+import RegionDetail from "../region/RegionDetail";
 
 vi.mock("@/api/mock", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/mock")>();
@@ -443,4 +444,72 @@ it.each([
   expect(tries).toBe(2);
   fireEvent.change(screen.getByRole("combobox"), {target: {value:"CL"}});
   expect(screen.queryByRole("link", { name:/Evaluate project/ })).toBeNull();
+});
+
+describe("returning from regional sources", () => {
+  function Back() {
+    const navigate = useNavigate();
+    return <button onClick={() => navigate(-1)}>Browser back</button>;
+  }
+
+  function show(state?: unknown) {
+    routeFetch([
+      ["GET", "/api/v1/map/countries", () => jsonResponse({total_countries:1, countries:[SWEDEN_OK], bands:{}})],
+      ["GET", "/api/v1/map/russia", () => jsonResponse({count:1, source:"db-esg-v1-asyncpg",
+        regions:[{code:"RU-MOW", score_kind:"structural", score_vintage:"2024",
+          esg:{score:82.6, e_score:74, s_score:80, g_score:94}, sources_used:["rosstat"]}]})],
+      ["GET", "/api/v1/map/russia/RU-MOW", () => jsonResponse({
+        region:{code:"RU-MOW",name:"Москва"}, esg:null, sources_used:[], sources_missing:[], inputs:null,
+      })],
+      ["GET", "/api/v1/map/russia/RU-OMS", () => jsonResponse({}, 503)],
+    ]);
+    renderWithQuery(<MemoryRouter initialEntries={[{pathname:"/map",state}]}>
+      <Routes>
+        <Route path="/map" element={<MapPage />} />
+        <Route path="/region/:code" element={<><Back /><RegionDetail /></>} />
+      </Routes>
+    </MemoryRouter>);
+  }
+
+  it.each([
+    ["Москва","RU-MOW","К карте",true],
+    ["Омск","RU-OMS","К карте",false],
+    ["Москва","RU-MOW","Browser back",false],
+    ["Омск","RU-OMS","Browser back",true],
+  ] as const)("restores %s (%s) via %s in ESG mode %s", async (city, code, back, esg) => {
+    show();
+    const open = await screen.findByRole("button", {name:/Россия — карта регионов/});
+    fireEvent.click(open);
+    const dialog = within(screen.getByRole("dialog"));
+    if (esg) fireEvent.click(dialog.getByRole("button", {name:"ESG"}));
+    const query = dialog.getByRole("textbox");
+    fireEvent.change(query, {target:{value:city}});
+    fireEvent.keyDown(query, {key:"Enter"});
+    const card = within(dialog.getByRole("complementary"));
+    if (code === "RU-MOW") await card.findByText("82.6");
+    fireEvent.click(card.getByRole("link"));
+    if (code === "RU-OMS") await screen.findByRole("alert");
+    else await screen.findByText(/Оценка ESG пока недоступна/);
+    fireEvent.click(await screen.findByText(new RegExp(back)));
+    const returned = within(await screen.findByRole("dialog"));
+    expect(returned.getByRole("complementary")).toHaveTextContent(code);
+    expect(Boolean(returned.queryByRole("group", {name:"Шкала ESG"}))).toBe(esg);
+    fireEvent.click(returned.getByRole("button", {name:"Закрыть карточку региона"}));
+    expect(returned.queryByRole("complementary")).toBeNull();
+    fireEvent.change(returned.getByRole("textbox"), {target:{value:city}});
+    fireEvent.keyDown(returned.getByRole("textbox"), {key:"Enter"});
+    expect(returned.getByRole("complementary")).toHaveTextContent(code);
+    fireEvent.click(returned.getByRole("button", {name:"Закрыть карту"}));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", {name:/Россия — карта регионов/}));
+    const fresh = within(screen.getByRole("dialog"));
+    expect(fresh.queryByRole("complementary")).toBeNull();
+    expect(fresh.getByRole("textbox")).toHaveValue("");
+  });
+
+  it("ignores an unknown region in navigation state", async () => {
+    show({regionCode:"RU-UNKNOWN",regionMode:"esg"});
+    await screen.findByRole("button", {name:/Россия — карта регионов/});
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });

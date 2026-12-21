@@ -7,6 +7,7 @@
  * number — untestable. `RussiaMapModal.tsx` had no tests at all.
  */
 import { Link } from "react-router-dom";
+import type { MapMode } from "./RussiaMap";
 import { ScoreKindNote, StaleNote } from "./ProvenanceNotes";
 import { sourcesUsedCount } from "./regionProvenance";
 
@@ -31,6 +32,7 @@ export type RegionEsgCardProps = {
   staleSince?: string | null;
   /** Region code for the link to the detail page. */
   code?: string | null;
+  regionMode?: MapMode;
 };
 
 function Row({ k, v, color }: { k: string; v: string; color?: string }) {
@@ -46,7 +48,7 @@ function Row({ k, v, color }: { k: string; v: string; color?: string }) {
 }
 
 export default function RegionEsgCard({
-  score, breakdown, sourcesUsed, scoreKind, scoreVintage, updatedAt, staleSince, code,
+  score, breakdown, sourcesUsed, scoreKind, scoreVintage, updatedAt, staleSince, code, regionMode,
 }: RegionEsgCardProps) {
   const sourceCount = sourcesUsedCount(sourcesUsed);
   return (
@@ -85,7 +87,7 @@ export default function RegionEsgCard({
 
       {code && (
         <div style={{ marginTop: 8 }}>
-          <Link to={`/region/${code}`} style={{ fontSize: 12, color: "#5A9A6F", textDecoration: "none" }}>
+          <Link to={`/region/${code}`} state={{ regionMode }} style={{ fontSize: 12, color: "#5A9A6F", textDecoration: "none" }}>
             Подробнее →
           </Link>
         </div>
