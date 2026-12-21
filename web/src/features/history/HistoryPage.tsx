@@ -313,11 +313,12 @@ function HistoryExport({ offline }: { offline: boolean }) {
     <div className="hist-download">
       <div>
         <span id="csv-scope">CSV includes all accessible evaluations. Page filters do not apply.</span>
+        <div id="csv-probability">Success Probability is an unvalidated estimate on a 0–100 scale. A value of 27.5 means 27.5%.</div>
         {cancelled && <span role="status">Export cancelled.</span>}
         {csvError && <span className="hist-error" role="alert">{csvError}</span>}
       </div>
       <button type="button" className="hist-export" disabled={exporting || offline}
-        onClick={downloadCSV} aria-describedby="csv-scope">
+        onClick={downloadCSV} aria-describedby="csv-scope csv-probability">
         {exporting ? "Exporting CSV…" : "Export CSV (all)"}
       </button>
       {exporting && <button type="button" className="hist-reset" onClick={cancelExport}>Cancel export</button>}

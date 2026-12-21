@@ -295,6 +295,19 @@ async function historyJson<T>(path: string, init: RequestInit): Promise<T> {
 
 const CSV_HEADER = "ID,Name,Budget,CO2 Reduction,Social Impact,Duration (months),ESG Score,Environment,Social,Economic,Success Probability,Risk Level,Region,Date,Saved at (UTC)";
 
+// Budget through Success Probability are numeric. Historical rows can
+// contain nulls, written as empty cells. Validate without rewriting bytes.
+function verifyNumber(column: number, raw: string) {
+  if (!raw) return;
+  const value = Number(raw);
+  if (!/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(raw)
+      || !Number.isFinite(value)
+      || (column === 5 && !Number.isSafeInteger(value))
+      || (column >= 6 && !isEsgScore(value))) {
+    throw new IncompleteHistoryError();
+  }
+}
+
 // Check the writer's logical records, not physical lines. Names can contain
 // commas, doubled quotes and newlines. Keep only IDs and one decoded chunk.
 async function verifyCsv(file: Blob, epoch: number, signal?: AbortSignal) {
@@ -304,6 +317,12 @@ async function verifyCsv(file: Blob, epoch: number, signal?: AbortSignal) {
   const chunkSize = 64 * 1024;
   let column = 0;
   let id = "";
+  let numeric = "";
+  function appendDigitOrSymbol(ch: string) {
+    // The writer uses Python float repr or an integer, even for exponents.
+    if (numeric.length >= 32) throw new IncompleteHistoryError();
+    numeric += ch;
+  }
   let state: "start" | "plain" | "quoted" | "closed" | "cr" = "start";
   for (let offset = 0; offset < file.size; offset += chunkSize) {
     const end = offset + chunkSize;
@@ -324,8 +343,10 @@ async function verifyCsv(file: Blob, epoch: number, signal?: AbortSignal) {
       chunk = chunk.slice(newline + 1);
     }
     for (const ch of chunk) {
+      const isNumeric = column >= 2 && column <= 10;
       if (state === "quoted") {
         if (ch === '"') state = "closed";
+        else if (isNumeric) appendDigitOrSymbol(ch);
         continue;
       }
       if (state === "cr" && ch !== "\n") throw new IncompleteHistoryError();
@@ -341,19 +362,22 @@ async function verifyCsv(file: Blob, epoch: number, signal?: AbortSignal) {
           if (!Number.isSafeInteger(key) || key < 1 || ids.has(key)) throw new IncompleteHistoryError();
           ids.add(key);
           id = "";
+        } else if (isNumeric) {
+          verifyNumber(column, numeric);
+          numeric = "";
         }
         if (++column >= columns) throw new IncompleteHistoryError();
         state = "start";
       } else if (ch === '"') {
         // A second quote after a closing quote is an escaped quote.
-        if (column === 0 || state === "plain") throw new IncompleteHistoryError();
+        if (column === 0 || state === "plain" || (state === "closed" && isNumeric)) throw new IncompleteHistoryError();
         state = "quoted";
       } else {
         if (state === "closed") throw new IncompleteHistoryError();
         if (column === 0) {
           if (ch < "0" || ch > "9" || id.length >= 16) throw new IncompleteHistoryError();
           id += ch;
-        }
+        } else if (isNumeric) appendDigitOrSymbol(ch);
         state = "plain";
       }
     }

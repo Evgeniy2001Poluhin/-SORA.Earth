@@ -64,6 +64,8 @@ describe("Export CSV", () => {
     const user = userEvent.setup();
     expect(screen.getByRole("button", { name: "Export CSV (all)" }))
       .toHaveAccessibleDescription(/all accessible evaluations.*filters/i);
+    expect(screen.getByRole("button", { name: "Export CSV (all)" }))
+      .toHaveAccessibleDescription(/Success Probability.*unvalidated.*0–100.*27\.5.*27\.5%/i);
     await user.type(screen.getByPlaceholderText("Region…"), "Europe");
     await user.click(screen.getByRole("button", { name: "HIGH" }));
     await user.click(screen.getByRole("button", { name: /Export CSV/ }));
@@ -91,6 +93,26 @@ describe("Export CSV", () => {
     await userEvent.click(screen.getByRole("button", { name: /Export CSV/ }));
     await waitFor(() => expect(click).toHaveBeenCalledOnce());
     expect(await (vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob).text()).toBe(body);
+  });
+
+  it("preserves sparse legacy rows, exact percentages and tiny inputs across chunks", async () => {
+    const prefix = HEADER + "\r\n1,";
+    const tail = ',1.25e+08,1.3e-07,7.875,12,100,0,50.2,45.1,';
+    const name = "X".repeat(65535 - prefix.length - tail.length - 1);
+    const body = prefix + name + tail + '"27.5",MED,Europe,,\r\n'
+      + '2,"Legacy, row\nwith ""quotes""",' + Array(13).fill("").join(",") + "\r\n"
+      + "3,Zero,0,0,0,0,0,0,0,0,0,LOW,,,\r\n"
+      + "4,Full,42,1,1,1,1,1,1,1,100,HIGH,,,\r\n";
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    routeFetch([
+      ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],
+      ["GET", EXPORT, () => csv(body)],
+    ]);
+    renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
+    await userEvent.click(screen.getByRole("button", { name: /Export CSV/ }));
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    const file = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
+    expect(await file.text()).toBe(body);
   });
 
   it("uses uncompressed UTF-8 bytes for a download with quoted fields", async () => {
@@ -133,6 +155,19 @@ describe("Export CSV", () => {
     ["duplicate evaluation", () => csv(CSV + CSV.slice(HEADER.length + 2))],
     ["missing id", () => csv(CSV.replace("1,Wind", ",Wind"))],
     ["invalid id", () => csv(CSV.replace("1,Wind", "0,Wind"))],
+    ["probability shifted by two places with matching length", () =>
+      csv(CSV.replace(",65,", ",2750,"), 200, "text/csv", false, String(CSV.replace(",65,", ",27.5,").length))],
+    ["negative quoted probability", () => csv(CSV.replace(",65,", ',"-0.1",'))],
+    ["invalid probability notation", () => csv(CSV.replace(",65,", ",0x18,"))],
+    ["over-range probability", () => csv(CSV.replace(",65,", ",100.01,"))],
+    ["NaN ESG score", () => csv(CSV.replace(",76,", ",NaN,"))],
+    ["negative environment score", () => csv(CSV.replace(",80,", ",-1,"))],
+    ["social score text", () => csv(CSV.replace(",74,", ",N/A,"))],
+    ["nonfinite economic score", () => csv(CSV.replace(",72,", ",1e999,"))],
+    ["malformed numeric CO2", () => csv(CSV.replace(",120,", ',"1""2",'))],
+    ["infinite budget", () => csv(CSV.replace(",100000,", ",Infinity,"))],
+    ["non-numeric social impact", () => csv(CSV.replace(",7,", ',"7\n",'))],
+    ["fractional months", () => csv(CSV.replace(",24,", ",4.5,"))],
     ["repeated header", () => csv(CSV + HEADER + "\r\n")],
     ["open quote", () => csv(CSV.replace("Wind", '"Wind'))],
     ["unescaped quote", () => csv(CSV.replace("Wind", 'Win"d'))],
