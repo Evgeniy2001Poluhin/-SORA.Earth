@@ -15,7 +15,7 @@ from app.api.evaluate import MetricProject, NO_STORE
 from app.api.explain import verified_explanation
 from app.schemas import NeuralNetworkUnavailable
 from app.schemas import ProjectInput as Project
-from app.validators import ProjectInput as LegacyProjectInput
+from app.validators import ProjectInput as LegacyProjectInput, binary_probability
 from app.mlflow_tracking import log_prediction
 from app.middleware import METRICS
 from app.redis_cache import CACHE_NAMESPACE, cache_get, cache_set
@@ -106,28 +106,57 @@ _NEURAL_UNAVAILABLE = NeuralNetworkUnavailable(
 
 
 @router.post("/predict")
-def predict_project(project: Project, caller: Optional[UserInfo] = Depends(optional_auth)):
+def predict_project(project: Project, response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
+    """Estimate an administrative proxy. The legacy interval is a fixed band of
+    five percentage points on each side, clipped to 0–100. Its coverage and the
+    probability of actual project success have not been independently validated.
+    """
     import app.main as m
 
+    response.headers.update(NO_STORE)
+    current, ensemble = m.champion, m.ensemble_model_v2
+    if current is None or current.model is None or current.scaler is None:
+        raise HTTPException(503, "Prediction unavailable", headers=NO_STORE)
+    threshold = current.best_threshold
+    if (isinstance(threshold, bool) or not isinstance(threshold, (int, float, np.integer, np.floating))
+            or not 0 <= threshold <= 1):
+        raise HTTPException(503, "Prediction unavailable", headers=NO_STORE)
+    threshold = float(threshold)
+    identity = m.model_identity(current.model, current)
+    version = m.ensemble_model_v2_revision if ensemble is not None else None
     private = _private(caller)
-    ck = _cache_key("predict", project.model_dump())
-    cached = None if private else cache_get(ck)
-    if cached:
-        cached["cached"] = True
-        return cached
-
     start = time.perf_counter()
-    feats = m.make_features_base(_to_legacy(project))
-    proba = float(m.rf_model.predict_proba(feats)[0][1])
-    prediction = int(proba >= m.best_threshold)
+    legacy = _to_legacy(project)
+    try:
+        feats = m.make_features(legacy, feature_scaler=current.scaler)
+        second = None
+        if ensemble is not None:
+            if m.scaler_v2 is None:
+                raise ValueError
+            second = m.make_features_v2(legacy, project.category, project.region)
+    except (AttributeError, TypeError, ValueError, ArithmeticError, RuntimeError):
+        raise HTTPException(503, "Prediction unavailable", headers=NO_STORE) from None
 
-    cat = getattr(project, "category", "Solar Energy")
-    reg = getattr(project, "region", "Europe")
-    prob_v2 = (
-        round(float(m.ensemble_model_v2.predict_proba(m.make_features_v2(_to_legacy(project), cat, reg))[0][1]) * 100, 2)
-        if m.ensemble_model_v2 else round(proba * 100, 2)
-    )
+    # Version and transformed values also separate quarters, changed country
+    # inputs and model reloads. Unknown revisions cannot share a prediction.
+    ck = None
+    if not private and identity != "unknown" and (ensemble is None or version):
+        ck = _cache_key("predict", {
+            "project": project.model_dump(), "model": identity, "threshold": threshold,
+            "features": feats.values.tolist(), "ensemble": version,
+            "features_v2": second.values.tolist() if second is not None else None,
+        })
+        cached = cache_get(ck)
+        if cached:
+            return {**cached, "cached": True}
 
+    try:
+        proba = binary_probability(current.model, feats)
+        secondary = binary_probability(ensemble, second) if ensemble is not None else proba
+    except ValueError:
+        raise HTTPException(503, "Model probability unavailable", headers=NO_STORE) from None
+    prediction = int(proba >= threshold)
+    prob_v2 = round(secondary * 100, 2)
     prob_pct = round(proba * 100, 2)
     confidence = "high" if prob_pct >= 90 else "medium" if prob_pct >= 70 else "low"
     confidence_interval = [max(0.0, round(prob_pct - 5.0, 2)), min(100.0, round(prob_pct + 5.0, 2))]
@@ -142,11 +171,17 @@ def predict_project(project: Project, caller: Optional[UserInfo] = Depends(optio
         "confidence": confidence,
         "confidence_interval": confidence_interval,
         "model": "RandomForest",
-        "threshold": m.best_threshold,
+        "model_identity": identity,
+        "threshold": threshold,
+        "probability_v2_source": "ensemble_v2" if ensemble is not None else "rf_fallback",
+        "probability_target": "administrative_proxy",
+        "outcome_validated": False,
+        "confidence_interval_method": "fixed_margin_5pp",
         "inference_time_ms": _lat,
     }
     if not private:
-        cache_set(ck, result)
+        if ck is not None:
+            cache_set(ck, result)
         log_prediction("RandomForest", project.model_dump(), prediction, result["probability"])
         _log_csv(project)
     METRICS["predictions_total"] = METRICS.get("predictions_total", 0) + 1

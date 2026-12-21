@@ -453,7 +453,9 @@ ENS_PATH = os.path.join(ROOT_DIR, "models", "ensemble_model.pkl")
 ensemble_model = None
 
 # v2 stacking model
+ensemble_model_v2_revision = None
 try:
+    import hashlib
     with open(os.path.join(ROOT_DIR, "models", "cat_encodings.json")) as _f:
         cat_encodings = json.load(_f)
     with open(os.path.join(ROOT_DIR, "models", "scaler_v2.pkl"), "rb") as _f:
@@ -462,6 +464,9 @@ try:
     _ens = os.path.join(ROOT_DIR, "models", "ensemble_model_v2.pkl")
     with open(_cal if os.path.exists(_cal) else _ens, "rb") as _f:
         ensemble_model_v2 = pickle.load(_f)
+        # Bind shared predictions to the exact file loaded, once at startup.
+        _f.seek(0)
+        ensemble_model_v2_revision = hashlib.file_digest(_f, "sha256").hexdigest()
     FEATURE_COLS_V2 = ["budget","co2_reduction","social_impact","duration_months",
                        "budget_per_month","co2_per_dollar","efficiency_score",
                        "impact_ratio","budget_efficiency","category_enc","region_enc",
