@@ -5,11 +5,7 @@
 .hist-pills { display:flex; gap:4px; }
 .hist-reset, .hist-export { background:transparent; border:1px solid var(--line-2); color:var(--muted); border-radius:6px; padding:6px 12px; font-size:12px; cursor:pointer; text-decoration:none; }
 .hist-export { color:var(--text); }
-/* overflow:hidden cut a phone's table after Score, so Prob, Risk, Budget and
-   Months could not be reached at all; the table now scrolls sideways instead.
-   Every row gets the same 760px floor: six fixed columns, gaps and padding take
-   650px and Region gets the rest. A per-row max-content would size each row
-   by its own Region text, and the columns would stop lining up. */
+/* Wide layout keeps header and all seven columns aligned across records. */
 .hist-table { border:1px solid var(--line-2); border-radius:8px; overflow-x:auto; background:var(--bg-1); }
 .hist-row { display:grid; grid-template-columns:130px 1fr 70px 100px 70px 110px 70px; gap:12px; align-items:center; padding:10px 14px; background:transparent; border:0; border-bottom:1px solid var(--line-2); color:var(--text); cursor:pointer; text-align:left; font:inherit; font-size:13px; width:100%; min-width:760px; }
 .hist-row:last-child { border-bottom:0; }
@@ -32,4 +28,52 @@
 
 .hist-date { display:flex; flex-direction:column; gap:4px; min-width:0; max-width:100%; font-size:12px; color:var(--muted); }
 .hist-date .hist-input { box-sizing:border-box; max-width:100%; }
-.hist-date-note { color:var(--muted); font-size:12px; line-height:1.5; }
+.hist-date-note { margin:0 0 16px; color:var(--muted); font-size:12px; line-height:1.5; }
+
+.hist-page .ev-meta{flex-wrap:wrap;font:inherit;font-size:13px;letter-spacing:normal;text-transform:none;line-height:1.55;gap:4px 10px}
+.hist-item:focus-visible{outline:2px solid var(--planet);outline-offset:-3px}
+.hist-item>div{min-width:0;overflow-wrap:anywhere}
+
+/* Keep the project, record ID and every value together on narrow screens. */
+@media(max-width:920px){
+  .hist-page{padding:18px 0}
+  .hist-page .ev-meta{column-gap:16px}
+  .hist-page .ev-meta>span[aria-hidden]{display:none}
+  .hist-filters{gap:12px}
+  .hist-input,.hist-date{flex:1 1 152px;min-width:0}
+  .hist-date .hist-input{flex:none}
+  .hist-pills{flex-wrap:wrap}
+  .hist-pills .ev-tab{padding:9px 12px}
+  .hist-reset,.hist-export,.hist-pager button{min-height:40px}
+  .hist-pager{flex-wrap:wrap;gap:10px}
+  .hist-table{border:0;background:transparent}
+  .hist-head{display:none}
+  .hist-item,.hist-skel{
+    min-width:0;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);
+    gap:12px;padding:16px;border:1px solid var(--line-2);border-radius:12px;
+    background:var(--bg-1);line-height:1.45;font-size:14px;align-items:start
+  }
+  .hist-item+.hist-item,.hist-skel+.hist-skel{margin-top:12px}
+  .hist-item:last-child,.hist-skel:last-child{border-bottom:1px solid var(--line-2)}
+  .hist-item .hist-project{order:-2;grid-column:1/-1}
+  .hist-project>span{font-size:16px;font-weight:600}
+  .hist-project small{font-size:13px}
+  .hist-item .hist-time{order:-1;grid-column:1/-1;font-size:12px;color:var(--muted);margin-top:-8px}
+  .hist-item [data-label]::before{
+    content:attr(data-label);display:block;margin-bottom:3px;color:var(--muted);
+    font-size:12px;font-weight:400;text-transform:none;letter-spacing:normal
+  }
+  .hist-item .hist-risk{font-size:13px}
+  .hist-item .hist-estimate{order:1;grid-column:1/-1;border-top:1px solid var(--line-2);padding-top:10px}
+}
+
+@media(max-width:570px){
+  .hist-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}
+  .hist-filters>.hist-input,.hist-pills{grid-column:1/-1}
+  .hist-pills .ev-tab{flex:1}
+  .hist-filters .hist-input{width:100%;min-height:40px}
+  .hist-export,.hist-reset{padding:6px}
+}
+@media(max-width:380px){
+  .hist-date{grid-column:1/-1}
+}

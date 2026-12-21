@@ -45,6 +45,26 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
  await expect(page.locator('.cr-empty')).toBeVisible();
  await page.getByRole('button',{name:'Reset',exact:true}).click();
  await expect(page.locator('.hist-item')).toHaveCount(1);
+ await test.step("history values fit without sideways scrolling",async()=>{
+  const table=page.locator('.hist-table');
+  const item=table.locator('.hist-item');
+  const cells=item.locator(':scope > div');
+  await expect(cells).toHaveCount(7);
+  expect(await table.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  expect(await cells.evaluateAll(elements=>elements.every(c=>{
+   const box=c.getBoundingClientRect();
+   return box.width>0 && box.height>0 && c.scrollWidth<=c.clientWidth+1 &&
+     box.left>=0 && box.right<=c.ownerDocument.documentElement.clientWidth+1;
+  }))).toBe(true);
+  if(viewport.width===390){
+   await expect(table.locator('.hist-head')).toBeHidden();
+   const estimate=item.locator('.hist-estimate');
+   await expect(estimate).toHaveAttribute('data-label',/unvalidated/i);
+   expect(await estimate.evaluate(el=>el.ownerDocument.defaultView?.getComputedStyle(el,'::before').content)).toMatch(/unvalidated/i);
+  }else{
+   await expect(table.locator('.hist-head')).toBeVisible();
+  }
+ });
  await page.locator('.hist-item',{hasText:'Оригинал — solar'}).click();
  await page.getByRole('button',{name:'Create linked variant'}).click();
  await expect(page.getByRole('region',{name:'Variant source'})).toContainText(`evaluation #${source}`);

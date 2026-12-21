@@ -121,16 +121,17 @@ export default function HistoryPage() {
       <div className="eyebrow">EVALUATION LOG</div>
       <h1 className="hist-title">{historyTitle(user)}</h1>
       <div className="ev-meta">
-        <span>{data.total ?? "—"} evaluations</span>
-        <span>·</span>
+        <span>{data.total ?? "—"} {data.total === 1 ? "evaluation" : "evaluations"}</span>
+        <span aria-hidden="true">·</span>
         <span>page average score {avgScore != null ? avgScore.toFixed(1) : "—"}</span>
-        <span>·</span>
+        <span aria-hidden="true">·</span>
         <span>page {page} of {pages ?? "—"}</span>
       </div>
 
       <div className="hist-filters">
         <input
           className="hist-input"
+          aria-label="Filter by region"
           placeholder="Region…"
           value={params.region || ""}
           onChange={(e) => set({ region: e.target.value || undefined })}
@@ -209,7 +210,7 @@ export default function HistoryPage() {
               className="hist-row hist-item"
               onClick={() => nav("/evaluate?snapshot=" + it.id)}
             >
-              <div className="tn">{formatSavedAt(it)}</div>
+              <div className="tn hist-time">{formatSavedAt(it)}</div>
               <div className="hist-project">
                 <span>{it.name ?? "Unnamed evaluation"}</span>
                 <small>
@@ -217,11 +218,11 @@ export default function HistoryPage() {
                   {it.variant_of_evaluation_id != null && <> · <span>Variant of #{it.variant_of_evaluation_id}</span></>}
                 </small>
               </div>
-              <div className="tn">{recordedScore(it.total_score)}</div>
-              <div className="tn">{recordedProbability(it.success_probability, 0)}</div>
-              <div className={"hist-risk r-" + (it.risk_level || "").toLowerCase()}>{it.risk_level ?? "—"}</div>
-              <div className="tn">{it.budget != null ? "$" + it.budget.toLocaleString() : "—"}</div>
-              <div className="tn">{it.duration_months ?? "—"}</div>
+              <div className="tn" data-label="ESG score">{recordedScore(it.total_score)}</div>
+              <div className="tn hist-estimate" data-label="Model probability · unvalidated">{recordedProbability(it.success_probability, 0)}</div>
+              <div data-label="Risk" className={"hist-risk r-" + (it.risk_level || "").toLowerCase()}>{it.risk_level ?? "—"}</div>
+              <div className="tn" data-label="Budget (USD)">{it.budget != null ? "$" + it.budget.toLocaleString() : "—"}</div>
+              <div className="tn" data-label="Months">{it.duration_months ?? "—"}</div>
             </button>
           ))}
       </div>
