@@ -9,6 +9,21 @@ from dataclasses import dataclass
 import pandas as pd
 
 
+# Shared with the status widget and direct forecasts, without importing torch.
+LSTM_MIN_ROWS = 33  # sequence (14) + maximum lag (14) + buffer (5)
+
+
+def observed_sample_count(df: pd.DataFrame) -> int:
+    """Count recorded days. Legacy frames without provenance retain their row count."""
+    return int(df["is_observed"].sum()) if "is_observed" in df.columns else len(df)
+
+
+def observed_series(df: pd.DataFrame, target_col: str = "y") -> pd.DataFrame:
+    """Keep actual timestamps for models which can use irregular observations."""
+    columns = ["ds", target_col]
+    return df.loc[df["is_observed"], columns] if "is_observed" in df.columns else df[columns]
+
+
 @dataclass
 class ForecastResult:
     """Standardized forecast output with uncertainty quantification."""

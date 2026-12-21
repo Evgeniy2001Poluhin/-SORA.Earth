@@ -1,4 +1,4 @@
-import { forecastQuery, modelKey, readForecastJson, sameHistory, validDay, valueLabel } from "./forecastData";
+import { eligibilityNote, forecastQuery, modelKey, readForecastJson, sameHistory, validDay, valueLabel } from "./forecastData";
 import { useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
@@ -112,7 +112,7 @@ export default function ForecastComparePage() {
   const substitutions = MODELS.flatMap((model, idx) => {
     const data = queries[idx].data;
     if (!history || !data?.forecast.length || modelKey(data.model) === model) return [];
-    return [MODEL_NAMES[model] + " returned " + data.model];
+    return [MODEL_NAMES[model] + " returned " + data.model + "." + eligibilityNote(data)];
   });
   const combinedData = [
     ...(history ?? []).map(h => ({ds: h.ds, actual: h.y})),
@@ -195,13 +195,13 @@ export default function ForecastComparePage() {
           onClick={() => queries.forEach(q => void q.refetch())}>Refresh all forecasts</button>
       </div>}
       {(substitutions.length > 0 || repeated) && <p role="alert" className="forecast-note">
-        {substitutions.length > 0 && <>{substitutions.join(" · ")}. Fallbacks are excluded from comparison.{" "}</>}
+        {substitutions.length > 0 && <>{substitutions.join(" ")} Fallbacks are excluded from comparison.{" "}</>}
         {repeated && <>The ensemble used only {MODEL_NAMES[repeated]}, so it is not shown separately.</>}
         {forecasts.length < 2 && " At least two distinct results are needed."}
       </p>}
       {isLoading && <p className="muted" role="status">Loading forecasts…</p>}
       {history && !first?.forecast.length && (
-        <p className="forecast-note">No forecast is available. The shared series spans fewer than three calendar days.</p>
+        <p className="forecast-note">No forecast is available. At least three observed days are required.</p>
       )}
       {forecasts.length >= 2 && history && lastHistoryDate && <>
         <p className="forecast-caption">{forecasts.map(({model, data}) =>

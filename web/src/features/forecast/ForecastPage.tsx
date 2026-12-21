@@ -1,4 +1,4 @@
-import { activeWeights, forecastQuery, modelKey, valueLabel } from "./forecastData";
+import { activeWeights, eligibilityNote, forecastQuery, modelKey, valueLabel } from "./forecastData";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -69,7 +69,7 @@ export default function ForecastPage() {
             Daily averages across shared evaluations. Individual project outcomes are outside this forecast.
             {data && <> {historySpan(data.history)}</>}
           </p>
-          {fallback && <p className="forecast-note" role="status">Requested {model}. Showing {data?.model} as a fallback.</p>}
+          {fallback && <p className="forecast-note" role="status">Requested {model}. Showing {data.model} as a fallback.{eligibilityNote(data)}</p>}
           <p className="forecast-caption">
             {hasForecast && <>{data?.model} · {horizon} days ending {data?.forecast.at(-1)?.ds} · Confidence is a model grade. Accuracy has not been validated.</>}
             {isFetching && !isLoading && <span style={{ marginLeft: 8, opacity: 0.5 }}>updating…</span>}
@@ -178,7 +178,7 @@ export default function ForecastPage() {
         </div>}
         {data && data.forecast.length === 0 && (
           <p className="muted" style={{ textAlign: "center", padding: 40 }}>
-            No projection is available. The shared series spans fewer than three calendar days.
+            No projection is available. At least three observed days are required.
           </p>
         )}
         {data && data.forecast.length > 0 && lastHistoryDate && lastActual != null && lastForecast != null && (

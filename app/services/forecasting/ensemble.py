@@ -8,24 +8,15 @@ import numpy as np
 import pandas as pd
 from typing import Dict, Optional
 
-from .base import BaseForecastModel, ForecastResult, verify_prediction
+from .base import (
+    BaseForecastModel, ForecastResult, LSTM_MIN_ROWS, observed_sample_count,
+    observed_series, verify_prediction,
+)
 from .lstm import LSTMForecaster
 from .prophet import ProphetForecaster
 from .linear import LinearTrendForecaster
 
 log = logging.getLogger(__name__)
-
-LSTM_MIN_ROWS = 33  # seq_length(14) + max_lag(14) + buffer(5) = 33
-# Feature engineering drops ~14 rows (for t-14 lag via dropna)
-# Then need seq_length=14 rows for sequences
-# Math: 33 samples - 14 (dropna) = 19 rows, 19 - 14 (seq) = 5 sequences (minimum viable)
-# Currently: 13 unique days → ~28 after interpolation → below threshold (correct behavior)
-
-
-def observed_sample_count(df: pd.DataFrame) -> int:
-    """Count evidence, not interpolated dates; legacy frames have no mask."""
-    return int(df["is_observed"].sum()) if "is_observed" in df.columns else len(df)
-
 
 class EnsembleForecaster(BaseForecastModel):
     """Ensemble model with intelligent auto-weighting and cold-start strategy.
@@ -142,8 +133,7 @@ class EnsembleForecaster(BaseForecastModel):
         # Both frames carry only ds and the target: the provenance column must
         # not reach a model as if it were a feature.
         dense_df = df[["ds", target_col]]
-        observed_df = (df.loc[df["is_observed"], ["ds", target_col]]
-                       if "is_observed" in df.columns else dense_df)
+        observed_df = observed_series(df, target_col)
 
         self._active_models = []
         self._last_day = pd.Timestamp(df["ds"].max()).date() if not df.empty else None

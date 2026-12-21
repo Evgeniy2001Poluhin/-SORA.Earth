@@ -113,7 +113,7 @@ def test_forecast_cache_requires_the_same_series_and_country(monkeypatch, change
 
     class Stub:
         def fit(self, df, target_col, country):
-            self.identity = (df.ds.iloc[0], float(df.y.iloc[0]), bool(df.is_observed.iloc[0]), country)
+            self.identity = (df.ds.iloc[0], float(df.y.iloc[0]), country)
             calls.append(self.identity)
 
         def predict(self, horizon):
@@ -175,3 +175,77 @@ def test_ensemble_fallback_records_only_the_model_that_supplied_the_result(monke
     assert response.model == ("Prophet" if shifted else "Ensemble")
     assert [row["model"] for row in saved] == [response.model]
     assert response.forecast[0].yhat == pytest.approx(55.0 if shifted else 54.2)
+
+
+def _sparse_series(count):
+    return pd.DataFrame({
+        "ds": pd.date_range("2026-03-01", periods=35),
+        "y": [float(x) for x in range(35)],
+        "is_observed": [True] * (count - 1) + [False] * (35 - count) + [True],
+    })
+
+
+@pytest.mark.parametrize("model", ["linear", "ensemble", "prophet", "lstm"])
+def test_two_observations_cannot_support_a_projection_over_a_long_span(monkeypatch, model):
+    from unittest.mock import Mock
+
+    call = Mock(side_effect=RuntimeError("should not fit"))
+    monkeypatch.setattr(forecast_api, "_query_time_series", lambda *_: _sparse_series(2))
+    monkeypatch.setattr(forecast_api, "_fit_and_predict", call)
+    monkeypatch.setattr(forecast_api.np, "polyfit", Mock(return_value=[1.0, 0.0]))
+    result = asyncio.run(forecast_api.forecast(
+        horizon=2, metric="score", model=model, country=None, db=object()
+    ))
+    assert len(result.history) == 35 and sum(p.is_observed for p in result.history) == 2
+    assert result.forecast == [] and result.confidence is None
+    call.assert_not_called()
+    forecast_api.np.polyfit.assert_not_called()
+
+
+@pytest.mark.parametrize("count,expected", [(32, "Prophet"), (33, "LSTM")])
+def test_direct_lstm_requires_real_observations_and_has_no_provenance_feature(monkeypatch, count, expected):
+    from app.services.forecasting.cache import ForecastModelCache
+
+    frame = _sparse_series(count)
+    fitted, saved = [], []
+
+    class Stub:
+        def __init__(self, name):
+            self.name = name
+
+        def fit(self, df, target_col, country):
+            fitted.append((self.name, df.copy()))
+
+        def predict(self, horizon):
+            result = _result(dates=["2026-04-05", "2026-04-06"])
+            result.model_name = self.name
+            return result
+
+    monkeypatch.setattr(forecast_api, "forecast_cache", ForecastModelCache())
+    monkeypatch.setattr(forecast_api.ModelRegistry, "get", lambda m: Stub({"prophet": "Prophet", "lstm": "LSTM"}[m]))
+    monkeypatch.setattr(forecast_api, "_query_time_series", lambda *_: frame)
+    monkeypatch.setattr(forecast_api, "_store_forecast_history", lambda **kw: saved.append(kw))
+    for _ in range(2):
+        result = asyncio.run(forecast_api.forecast(
+            horizon=2, metric="score", model="lstm", country=None, db=object()
+        ))
+        assert result.model == expected and len(result.history) == 35
+        assert result.metadata.get("lstm_min_observations") == (33 if count < 33 else None)
+        assert saved[-1]["metadata"] == result.metadata
+    assert [row["model"] for row in saved] == [expected] * 2
+    assert [name for name, _ in fitted] == [expected]
+    expected_frame = frame if count == 33 else frame.loc[frame.is_observed]
+    pd.testing.assert_frame_equal(fitted[0][1], expected_frame[["ds", "y"]])
+
+
+def test_linear_uses_measured_values_and_preserves_elapsed_calendar_time(monkeypatch):
+    from unittest.mock import Mock
+
+    fit = Mock(return_value=[1.0, 0.0])
+    monkeypatch.setattr(forecast_api.np, "polyfit", fit)
+    result = forecast_api._linear_forecast(_sparse_series(3), 2, "score", [])
+    x, y, degree = fit.call_args.args
+    assert list(x) == list(y) == [0, 1, 34]
+    assert degree == 1
+    assert [p.ds for p in result.forecast] == ["2026-04-05", "2026-04-06"]
+    assert [p.yhat for p in result.forecast] == [35.0, 36.0]

@@ -11,6 +11,7 @@ export type ForecastResponse = {
     weights?: Record<string, number>;
     models_used?: string[];
     total_weight?: number;
+    lstm_min_observations?: number;
     mc_samples?: number;
     avg_ci_width?: number;
     slope_per_day?: number;
@@ -73,7 +74,6 @@ function checkedSeries(data: ForecastResponse, horizon: number, model: string, m
   const meta = data?.metadata;
   if (data?.metric !== metric || typeof data.model !== "string" || !fallbacks[model].includes(modelKey(data.model))
     || !Array.isArray(data.history) || !Array.isArray(data.forecast)
-    || (data.history.length < 3 ? data.forecast.length !== 0 : data.forecast.length !== horizon)
     || !data.history.every(p => p && next(p.ds) && inRange(p.y) && (p.is_observed == null || typeof p.is_observed === "boolean"))
     || data.history[0]?.is_observed === false || data.history.at(-1)?.is_observed === false
     || !data.forecast.every(p => p && next(p.ds) && [p.yhat, p.yhat_lower, p.yhat_upper].every(inRange) && p.yhat_lower <= p.yhat_upper)
@@ -87,7 +87,23 @@ function checkedSeries(data: ForecastResponse, horizon: number, model: string, m
     || (meta?.mc_samples != null && (!Number.isSafeInteger(meta.mc_samples) || meta.mc_samples < 1))) {
     throw new IncompleteResponseError("Cannot verify forecast data.");
   }
+  // Legacy responses have no provenance at all. A partially labelled series
+  // cannot support a reliable count, so do not fill its gaps by assumption.
+  const labelled = data.history.filter(p => p.is_observed != null).length;
+  const observed = labelled ? data.history.filter(p => p.is_observed).length : data.history.length;
+  const required = meta?.lstm_min_observations;
+  if ((labelled > 0 && labelled !== data.history.length)
+    || data.forecast.length !== (observed >= 3 ? horizon : 0)
+    || (required != null && (!Number.isSafeInteger(required) || required <= observed
+      || !labelled || model !== "lstm" || modelKey(data.model) === "lstm" || !data.forecast.length))) {
+    throw new IncompleteResponseError("Cannot verify observation count.");
+  }
   return data;
+}
+
+export function eligibilityNote(data: ForecastResponse) {
+  const minimum = data.metadata?.lstm_min_observations;
+  return minimum ? " LSTM requires " + minimum + " observed days. Interpolated days do not count." : "";
 }
 
 export function sameHistory(a: ForecastResponse, b: ForecastResponse) {

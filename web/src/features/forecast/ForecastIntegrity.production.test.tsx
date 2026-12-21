@@ -41,6 +41,8 @@ describe("selected series and the actual response", () => {
     ["wrong scale", {history: answer().history.map(p => ({...p, y: 110}))}],
     ["unknown model", {model: "Anything"}],
     ["invalid metadata", {metadata: {mc_samples: {unexpected: true}}}],
+    ["mixed provenance", {history: answer().history.map((p, i) => i ? {...p, is_observed: true} : p)}],
+    ["unrelated training threshold", {metadata: {lstm_min_observations: 33}}],
   ] as const)("withholds estimates for %s", async (_, changes) => {
     routeFetch([["GET", path, () => jsonResponse({...answer(), ...changes})]]);
     const ui = single();
@@ -106,14 +108,14 @@ describe("selected series and the actual response", () => {
 it("uses the same precision in the estimate and key, and reports contributors after renormalizing", async () => {
   const values = answer();
   values.forecast[29].yhat = 51.27;
-  const history = values.history.map((p, i) => ({...p, is_observed: i !== 1}));
+  const history = [{ds: day(0), y: 40, is_observed: true}, ...values.history.map((p, i) => ({...p, is_observed: i !== 1}))];
   routeFetch([["GET", path, () => jsonResponse({...values, history, metadata: {
     models_used: ["Prophet", "LinearTrend"], weights: {prophet: 0.3, lstm: 0.5, linear: 0.2}, total_weight: 0.5,
   }})]]);
   const ui = single();
   await ui.findByText("+30d est");
   expect(ui.getAllByText("51.27")).toHaveLength(2);
-  expect(ui.container.textContent).toContain("2 observed · 1 interpolated");
+  expect(ui.container.textContent).toContain("3 observed · 1 interpolated");
   expect(ui.container.textContent).toContain("Prophet 60% · LinearTrend 40%");
 });
 
@@ -183,4 +185,43 @@ it("reports a statistics outage separately and retries only statistics", async (
   await ui.findByText(/No historical checks/);
   expect(requests).toBe(3);
   expect(metrics).toBe(2);
+});
+
+function sparse(model: string, count: number) {
+  const values = answer(model);
+  const history = Array.from({length: 35}, (_, i) => ({
+    ds: day(i - 31), y: 34 + i, is_observed: i === 34 || i < count - 1,
+  }));
+  return {...values, history};
+}
+
+it("explains why 35 calendar days with two real values give no projection on either page", async () => {
+  const data = {...sparse("linear-trend", 2), forecast: [], confidence: null};
+  routeFetch([["GET", path, () => jsonResponse(data)]]);
+  const ui = single();
+  expect(await ui.findByText(/at least three observed days/i)).toBeTruthy();
+  expect(ui.container.textContent).toContain("2 observed · 33 interpolated");
+  expect(ui.queryByText("+30d est")).toBeNull();
+  ui.unmount();
+  const comparison = compare(() => data);
+  expect(await comparison.findByText(/at least three observed days/i)).toBeTruthy();
+  expect(comparison.container.querySelector(".recharts-wrapper")).toBeNull();
+});
+
+it("refuses a forecast based on only two observed values even with a long calendar history", async () => {
+  routeFetch([["GET", path, () => jsonResponse(sparse("Ensemble", 2))]]);
+  expect(await single().findByRole("alert")).toHaveTextContent("Forecast unavailable");
+});
+
+it("explains the observed-day requirement when LSTM falls back", async () => {
+  const data = {...sparse("Prophet", 32), metadata: {lstm_min_observations: 33}};
+  routeFetch([["GET", path, ({url}) => jsonResponse(url.includes("model=lstm") ? data : sparse("Ensemble", 32))]]);
+  const ui = single();
+  fireEvent.click(ui.getByRole("button", {name: "LSTM"}));
+  await ui.findByText("+30d est");
+  expect(ui.container.textContent).toMatch(/LSTM requires 33 observed days/);
+  expect(ui.container.textContent).toMatch(/Showing Prophet/);
+  ui.unmount();
+  const comparison = compare(model => model === "lstm" ? data : sparse(model, 32));
+  expect(await comparison.findByRole("alert")).toHaveTextContent("LSTM requires 33 observed days");
 });
