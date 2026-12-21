@@ -51,6 +51,12 @@ function serve(save: () => Response | Promise<Response>, extra: Parameters<typeo
   );
 }
 
+// The live health probe subscribes to both connectivity transitions.
+// Flush its React updates before clicking or inspecting a request.
+async function setConnection(online: boolean) {
+  await act(async () => { onlineManager.setOnline(online); });
+}
+
 const renderAs = (user: UserInfo | null) => {
   if (user) seedSession(user, "tok-" + user.username);
   return renderWithQuery(<MemoryRouter><EvaluatePage /></MemoryRouter>);
@@ -71,11 +77,13 @@ describe("Calculate computes and saves nothing", () => {
     const stub = serve(() => jsonResponse(SAVED(42), 201));
     const { queryClient, rerender } = renderAs(SPECIALIST_A);
     try {
-      onlineManager.setOnline(false);
+      await setConnection(false);
       await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Calculation was not sent");
+      expect(queryClient.isMutating()).toBe(0);
       rerender(<p>Left evaluation</p>);
     } finally {
-      await act(async () => { onlineManager.setOnline(true); });
+      await setConnection(true);
     }
     await waitFor(() => expect(queryClient.isMutating()).toBe(0));
     expect(callsOf(stub).filter(c => c.method === "POST")).toHaveLength(0);
@@ -87,11 +95,11 @@ describe("Calculate computes and saves nothing", () => {
     const user = userEvent.setup();
     const calculate = () => screen.getByRole("button", { name: "Calculate" });
     try {
-      onlineManager.setOnline(false);
+      await setConnection(false);
       await user.click(calculate());
       expect(await screen.findByRole("alert")).toHaveTextContent("Calculation was not sent");
     } finally {
-      await act(async () => { onlineManager.setOnline(true); });
+      await setConnection(true);
     }
     await waitFor(() => expect(queryClient.isMutating()).toBe(0));
     const posts = () => callsOf(stub).filter(c => c.method === "POST" && c.url.startsWith(CALC_URL));
@@ -278,12 +286,18 @@ describe("analysis uses the submitted evaluation", () => {
     const attempts = () => callsOf(stub).filter(c => c.url === endpoint).length;
     const before = attempts();
     try {
-      onlineManager.setOnline(false);
+      await setConnection(false);
       if (tab !== "Project") await user.click(screen.getByRole("button", { name: tab }));
       if (action) await user.click(screen.getByRole("button", { name: action }));
+      const message = tab === "Project" ? /SHAP explanation is unavailable/
+        : tab === "Monte Carlo" ? /Simulation results could not be confirmed/
+        : /Country ranking is unavailable/;
+      expect(await screen.findByText(message)).toBeVisible();
+      expect(queryClient.isMutating()).toBe(0);
+      expect(attempts()).toBe(before);
       rerender(<p>Left evaluation</p>);
     } finally {
-      await act(async () => { onlineManager.setOnline(true); });
+      await setConnection(true);
     }
     await waitFor(() => expect(queryClient.isMutating()).toBe(0));
     expect(attempts()).toBe(before);
@@ -851,19 +865,25 @@ describe("a confirmed save", () => {
     const user = userEvent.setup();
     const save = saveButton();
     try {
-      onlineManager.setOnline(false);
+      await setConnection(false);
       await user.click(save);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Save was not sent");
+      expect(queryClient.isMutating()).toBe(0);
       expect(saves(stub)).toHaveLength(0);
     } finally {
-      await act(async () => { onlineManager.setOnline(true); });
+      await setConnection(true);
     }
     await waitFor(() => expect(queryClient.isMutating()).toBe(0));
     expect(saves(stub)).toHaveLength(0);
     expect(await screen.findByRole("alert")).toHaveTextContent("Save was not sent");
     expect(screen.queryByText(/Saved as evaluation/)).not.toBeInTheDocument();
+    const name = screen.getByLabelText("Project name");
+    await user.clear(name);
+    await user.type(name, "Revised after reconnect");
     await user.click(saveButton());
     expect(await screen.findByText(/Saved as evaluation #42/)).toBeVisible();
     expect(saves(stub)).toHaveLength(1);
+    expect(saves(stub)[0].body).toMatchObject({ project_name: "Revised after reconnect" });
   });
 
   it("sends one request for a double click", async () => {
