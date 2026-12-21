@@ -43,7 +43,7 @@ function PresetRow(props: { active: string; onPick: (b: EvaluateRequest, id: str
   return (
     <div className="cmp-presets">
       {PRESETS.map(p => (
-        <button key={p.id} className={"cmp-chip" + (p.id === props.active ? " active" : "")}
+        <button type="button" key={p.id} aria-pressed={p.id === props.active} className={"cmp-chip" + (p.id === props.active ? " active" : "")}
           onClick={() => props.onPick(p.body, p.id)}>{p.label}</button>
       ))}
     </div>
@@ -51,13 +51,19 @@ function PresetRow(props: { active: string; onPick: (b: EvaluateRequest, id: str
 }
 
 function Bar(props: { label: string; v: number; tone: string }) {
-  const w = Math.max(0, Math.min(100, props.v));
+  const value = hundredths(props.v) / 100;
   return (
-    <div className="cmp-bar">
-      <div className="cmp-bar-head"><span>{props.label}</span><span className="tabular">{points(props.v)}</span></div>
-      <div className="cmp-bar-track"><span className={"cmp-bar-fill " + props.tone} style={{ width: w + "%" }} /></div>
+    <div className="cmp-metric" role="meter" aria-label={props.label}
+      aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}>
+      <div className="cmp-metric-head"><span>{props.label}</span><span className="tabular">{points(value)}</span></div>
+      <div className="cmp-track"><span className={"cmp-fill " + props.tone} style={{ width: value + "%" }} /></div>
     </div>
   );
+}
+
+function Difference({ label, value }: { label: string; value: number }) {
+  const tone = value === 0 ? "neutral" : value > 0 ? "pos" : "neg";
+  return <div><span>{label}</span><b className={tone}>{signed(value)}</b></div>;
 }
 
 function ResultCard(props: { side: Side; result: EvaluateResponse | undefined; loading: boolean; isWinner?: boolean; delta?: number }) {
@@ -74,23 +80,21 @@ function ResultCard(props: { side: Side; result: EvaluateResponse | undefined; l
   const tone = risk === "low" || risk === "high" ? risk : "med";
   return (
     <div className={"cmp-result" + (props.isWinner ? " is-winner" : "")}>
-      {/* Higher ESG index is what this is: a weighted formula over the three
-          axes and duration (app/main.py calculate_esg), not a forecast of which
-          project succeeds, so it is not called a winner. */}
-      {props.isWinner && <span className="cmp-winner-badge">★ Higher ESG index · Δ (B − A) {signed(props.delta ?? 0)}</span>}
       <div className="cmp-score-row">
         <div className="cmp-score tabular">{points(r.total_score)}</div>
         <span className={"cmp-risk " + tone}>{r.risk_level} risk</span>
       </div>
       <div className="cmp-score-sub">/ 100 · ESG SCORE</div>
+      <Bar label="Environment" v={r.environment_score} tone="env" />
+      <Bar label="Social"      v={r.social_score}      tone="soc" />
+      <Bar label="Economic"    v={r.economic_score}    tone="eco" />
+      {/* Keep the index separate from the model estimate below it. */}
+      {props.isWinner && <span className="cmp-winner-badge">Project {props.side} · Higher ESG index · Δ (B − A) {signed(props.delta ?? 0)}</span>}
       <div className="cmp-estimate">
         <strong>{label} · {points(r.success_probability)}%</strong>
         {identity && <div>{calculationModelText(identity)}</div>}
         <p>{note}</p>
       </div>
-      <Bar label="Environment" v={r.environment_score} tone="env" />
-      <Bar label="Social"      v={r.social_score}      tone="soc" />
-      <Bar label="Economic"    v={r.economic_score}    tone="eco" />
     </div>
   );
 }
@@ -179,7 +183,7 @@ export function ComparePage() {
 
   const winnerSide = diff && diff.total !== 0 ? (diff.total > 0 ? "B" : "A") : null;
   const renderColumn = (side: Side, S: ReturnType<typeof useSide>, title: string) => (
-    <section className={"card cmp-col" + (winnerSide === side ? " col-winner" : "")}>
+    <section aria-label={`Project ${side}`} className={"card cmp-col" + (winnerSide === side ? " col-winner" : "")}>
       <header className="cmp-col-head">
         <span className="eyebrow">{title}</span>
         <input aria-label={`Project ${side} name`} className="cmp-name" value={S.form.project_name} onChange={e => S.setForm({ ...S.form, project_name: e.target.value })} />
@@ -236,12 +240,12 @@ export function ComparePage() {
             ) : <span>Tie on ESG index</span>}
           </div>
           <div className="cmp-diff-axes">
-            <div><span>Environment</span><b className={diff.env >= 0 ? "pos" : "neg"}>{signed(diff.env)}</b></div>
-            <div><span>Social</span><b className={diff.soc >= 0 ? "pos" : "neg"}>{signed(diff.soc)}</b></div>
-            <div><span>Economic</span><b className={diff.eco >= 0 ? "pos" : "neg"}>{signed(diff.eco)}</b></div>
-            <div><span>Total</span><b className={diff.total >= 0 ? "pos" : "neg"}>{signed(diff.total)}</b></div>
+            <Difference label="Environment" value={diff.env} />
+            <Difference label="Social" value={diff.soc} />
+            <Difference label="Economic" value={diff.eco} />
+            <Difference label="Total" value={diff.total} />
           </div>
-          <div className="cmp-diff-note">Positive Δ means Project B has the higher ESG index.</div>
+          <div className="cmp-diff-note">Δ = B − A in index points. Positive values are higher for B, negative values are higher for A. Zero means no difference at the displayed precision.</div>
         </div>
       )}
     </div>

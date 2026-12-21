@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 vi.mock("@/api/mock", async (original) => ({...await original<typeof import("@/api/mock")>(), isMock: false}));
@@ -237,7 +237,46 @@ describe("comparison run consistency",()=>{
   expect(container.querySelector(".cmp-diff-head")).toHaveTextContent(`Higher ESG index: ${higher} · Δ (B − A) ${delta}`);
   expect(container.querySelectorAll(".cmp-result")[side].querySelector(".cmp-winner-badge")).toHaveTextContent("0.01");
   expect(Array.from(container.querySelectorAll(".cmp-diff-axes b"), el => el.textContent)).toEqual(Array(4).fill(delta));
-  expect(container.querySelectorAll(".cmp-result")[side].querySelector(".cmp-bar .tabular")).toHaveTextContent("60.02");
+  expect(container.querySelectorAll(".cmp-result")[side].querySelector(".cmp-metric .tabular")).toHaveTextContent("60.02");
+ });
+
+ it("marks the selected example separately for each side and clears it on a manual edit", async () => {
+  const requests=pending();
+  const user=userEvent.setup();
+  renderWithQuery(<ComparePage/>);
+  await finish(requests);
+  const a = within(screen.getByRole("region", {name: "Project A"}));
+  const b = within(screen.getByRole("region", {name: "Project B"}));
+  expect(a.getByRole("button", {name: "Solar", pressed: true})).toBeVisible();
+  expect(b.getByRole("button", {name: "Wind", pressed: true})).toBeVisible();
+  await user.click(a.getByRole("button", {name: "Water", pressed: false}));
+  expect(a.getByRole("button", {name: "Water", pressed: true})).toBeVisible();
+  expect(b.getByRole("button", {name: "Wind", pressed: true})).toBeVisible();
+  fireEvent.change(a.getByLabelText("Project A name"), {target: {value:"Adjusted"}});
+  expect(a.queryByRole("button", {pressed:true})).toBeNull();
+  expect(requests).toHaveLength(2);
+ });
+
+ it("shows a neutral tie on the displayed scale even when raw inputs differ", async () => {
+  const requests=pending();
+  const {container}=renderWithQuery(<ComparePage/>);
+  await waitFor(()=>expect(requests).toHaveLength(2));
+  await act(async()=>{
+   requests[0].resolve(json(answer(60.004)));
+   requests[1].resolve(json(answer(60.003)));
+  });
+  expect(await screen.findByText("Tie on ESG index")).toBeVisible();
+  expect(container.querySelector(".cmp-winner-badge")).toBeNull();
+  expect(container.querySelectorAll(".cmp-diff-axes b.neutral")).toHaveLength(4);
+  for (const axis of ["Environment", "Social", "Economic"]) {
+   const meters=screen.getAllByRole("meter", {name:axis});
+   expect(meters).toHaveLength(2);
+   for(const meter of meters) {
+    expect(meter).toHaveAttribute("aria-valuenow","60");
+    expect(meter).toHaveAttribute("aria-valuemax","100");
+    expect(meter.querySelector(".cmp-fill")).toHaveStyle({width:"60%"});
+   }
+  }
  });
 
  it("keeps the probability source and limitations specific to each project", async () => {

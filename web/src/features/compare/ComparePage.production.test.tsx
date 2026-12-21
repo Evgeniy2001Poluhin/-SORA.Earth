@@ -124,9 +124,10 @@ describe("ComparePage's difference is an ESG index, not a verdict", () => {
     await waitFor(() => expect(container.querySelector(".cmp-diff-note")).not.toBeNull(), {
       timeout: 3000,
     });
-    expect(container.querySelector(".cmp-diff-note")?.textContent).toBe(
-      "Positive Δ means Project B has the higher ESG index.",
-    );
+    const note = container.querySelector(".cmp-diff-note");
+    expect(note).toHaveTextContent("Δ = B − A in index points");
+    expect(note).toHaveTextContent("Positive values are higher for B, negative values are higher for A");
+    expect(note).toHaveTextContent("Zero means no difference at the displayed precision");
     expect(container.querySelector(".cmp-diff")?.textContent ?? "").not.toMatch(/favours|will succeed/);
   });
 
