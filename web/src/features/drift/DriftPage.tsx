@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
 import { useAuth } from "@/store/auth";
 import { toast } from "sonner";
 import { driftBaselineApi } from "@/api/endpoints/driftBaseline";
@@ -87,6 +88,7 @@ function consistentReport(d: DriftResponse): boolean {
 }
 
 function actionFailure(e: unknown) {
+  if (e instanceof OfflineCalculationError) return "You are offline. Nothing was sent. Reconnect and try again.";
   if (e instanceof ApiError && e.status === 401) return "Sign in again to manage drift settings.";
   if (e instanceof ApiError && e.status === 403) return "Administrator access is required.";
   return "Could not confirm the change. Check the baseline status before trying again.";
@@ -106,6 +108,7 @@ export function DriftPage() {
   const fitted = known && baseline.data?.exists === true;
 
   const fitMut = useMutation({
+    ...immediateCalculationOptions,
     mutationFn: async () => {
       const r = await driftBaselineApi.fit();
       if (!r || !["ok", "fitted"].includes(r.status) || !Number.isSafeInteger(r.n_samples) || r.n_samples <= 0) throw new Error();
@@ -115,6 +118,7 @@ export function DriftPage() {
     onError: (e: unknown) => toast.error("Fit failed: " + actionFailure(e)),
   });
   const delMut = useMutation({
+    ...immediateCalculationOptions,
     mutationFn: async () => {
       const r = await driftBaselineApi.remove();
       if (!r || !["reset", "removed"].includes(r.status)) throw new Error();
@@ -123,6 +127,7 @@ export function DriftPage() {
     onError: (e: unknown) => toast.error("Delete failed: " + actionFailure(e)),
   });
   const simMut = useMutation({
+    ...immediateCalculationOptions,
     mutationFn: async (mode: "stable" | "drift") => {
       const r = await driftBaselineApi.simulate(mode, 50);
       if (r?.status !== "skipped" && !(r?.status === "simulated" && r.mode === mode && Number.isSafeInteger(r.observations) && r.observations > 0)) throw new Error();

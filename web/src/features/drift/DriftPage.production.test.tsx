@@ -16,7 +16,8 @@
  */
 import { useAuth } from "@/store/auth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -325,6 +326,49 @@ describe("the simulate button against its migrated contract", () => {
     toastCalls.length = 0;
   });
 
+  it.each([
+    ["Fit baseline", "POST", "/baseline/fit"],
+    ["Delete baseline", "DELETE", "/baseline"],
+    ["Simulate stable", "POST", "/simulate?mode=stable&n=50"],
+    ["Simulate drift", "POST", "/simulate?mode=drift&n=50"],
+  ])("requires a fresh click on %s after reconnecting", async (name, method, suffix) => {
+    routed({status:"simulated", mode:name.endsWith("stable") ? "stable" : "drift", observations:50});
+    const transport = vi.mocked(globalThis.fetch);
+    const read = transport.getMockImplementation()!;
+    const writes: string[] = [];
+    transport.mockImplementation(async (input, init) => {
+      if (init?.method === "POST" || init?.method === "DELETE") {
+        writes.push(init.method + " " + String(input).split("/mlops/drift").pop());
+        if (!String(input).includes("/simulate")) {
+          return Response.json(init.method === "DELETE" ? {status:"reset"} : {status:"fitted", n_samples:500});
+        }
+      }
+      return read(input, init);
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      renderWithQuery(<DriftPage />);
+      const button = await screen.findByRole("button", {name});
+      await waitFor(() => expect(button).toBeEnabled());
+      if (method === "DELETE") {
+        confirm.mockReturnValueOnce(false);
+        await userEvent.click(button);
+        expect(writes).toEqual([]);
+      }
+      onlineManager.setOnline(false);
+      await userEvent.click(button);
+      await act(async () => { onlineManager.setOnline(true); });
+      expect(writes).toEqual([]);
+      expect(toastCalls).toContainEqual({kind:"error", text:expect.stringMatching(/offline/i)});
+      await userEvent.click(button);
+      await waitFor(() => expect(toastCalls.some(t => t.kind === "success")).toBe(true));
+      expect(writes).toEqual([method + " " + suffix]);
+    } finally {
+      onlineManager.setOnline(true);
+      confirm.mockRestore();
+    }
+  });
+
   it.each([{}, {status:"simulated", mode:"drift", observations:50}])("does not confirm a missing or mismatched simulation", async body => {
     routed(body);
     renderWithQuery(<DriftPage />);
@@ -359,6 +403,17 @@ describe("the simulate button against its migrated contract", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /Simulate stable/i }));
   };
+
+  it.each([
+    [401, "Sign in again"],
+    [403, "Administrator access is required"],
+  ] as const)("gives a readable action on %i and hides the response body", async (status, hint) => {
+    routedFailure(status, JSON.stringify({detail:"internal test diagnostic"}));
+    renderWithQuery(<DriftPage />);
+    await clickSimulate();
+    await waitFor(() => expect(toastCalls).toContainEqual({kind:"error", text:expect.stringContaining(hint)}));
+    expect(toastCalls.some(t => t.kind === "success" || t.text.includes("internal test diagnostic"))).toBe(false);
+  });
 
   it("does not claim a simulation ran when the server skipped it", async () => {
     // The endpoint debounces itself for two seconds and answers `skipped`.
