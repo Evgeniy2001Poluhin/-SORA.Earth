@@ -29,6 +29,7 @@ import pathlib
 import pytest
 
 from app.routes.map_russia import score_provenance
+from tests.test_region_detail_inputs import session_factory as region_database
 
 MODULE = pathlib.Path(__file__).resolve().parent.parent / "app" / "routes" / "map_russia.py"
 
@@ -143,7 +144,7 @@ def test_every_payload_builder_declares_a_score_kind():
     )
 
 
-def test_the_sqlalchemy_path_really_returns_it(tmp_path):
+def test_the_sqlalchemy_path_really_returns_it(region_database):
     """One path exercised for real, not only read.
 
     The fallback is the one of the three that runs without asyncpg, so it is the
@@ -151,14 +152,12 @@ def test_the_sqlalchemy_path_really_returns_it(tmp_path):
     """
     from datetime import datetime, timezone
 
-    from app.database import RegionESGScore, SessionLocal
+    from app.database import RegionESGScore
     from app.routes.map_russia import _load_from_sqlalchemy
 
-    db = SessionLocal()
+    db = region_database()
     try:
-        db.query(RegionESGScore).delete()
         db.add(RegionESGScore(
-            id=1,
             region_code="RU-MOW", env_score=60.0, social_score=57.1,
             gov_score=55.4, total_score=58.2, confidence=0.67,
             sources_count=2, signals_used=6,

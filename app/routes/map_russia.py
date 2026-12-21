@@ -2,7 +2,7 @@ from __future__ import annotations
 import logging, os, re, asyncio
 from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 import asyncpg
 
 log = logging.getLogger("map_russia")
@@ -94,6 +94,20 @@ def score_provenance() -> dict:
     return {"score_kind": kind, "score_vintage": vintage}
 
 
+def _region_score(total, environment, social, governance):
+    """A missing pillar must not look like a measured zero on any map view."""
+    values = (total, environment, social, governance)
+    if any(v is None or isinstance(v, bool) for v in values):
+        return None
+    try:
+        scores = [float(value) for value in values]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not all(0 <= score <= 100 for score in scores):
+        return None
+    return dict(zip(("score", "e_score", "s_score", "g_score"), scores))
+
+
 async def _load_from_db():
     pool = await _get_pool()
     if pool is None:
@@ -113,12 +127,7 @@ async def _load_from_db():
         meta = _REGIONS_META.get(r["region_code"], {"code": r["region_code"]})
         regions.append({
             **meta,
-            "esg": {
-                "score": float(r["score"] or 0),
-                "e_score": float(r["e_score"] or 0),
-                "s_score": float(r["s_score"] or 0),
-                "g_score": float(r["g_score"] or 0),
-            },
+            "esg": _region_score(r["score"], r["e_score"], r["s_score"], r["g_score"]),
             "confidence": float(r["confidence"] or 0),
             "sources_used": list(r["sources_used"] or []),
             "updated_at": r["computed_at"].isoformat() if r["computed_at"] else None,
@@ -145,12 +154,7 @@ def _load_from_sqlalchemy():
         meta = _REGIONS_META.get(r.region_code, {"code": r.region_code})
         regions.append({
             **meta,
-            "esg": {
-                "score": float(r.total_score or 0),
-                "e_score": float(r.env_score or 0),
-                "s_score": float(r.social_score or 0),
-                "g_score": float(r.gov_score or 0),
-            },
+            "esg": _region_score(r.total_score, r.env_score, r.social_score, r.gov_score),
             "confidence": float(r.confidence or 0),
             "sources_used": [],
             "sources_count": int(r.sources_count or 0),
@@ -220,7 +224,7 @@ async def region_detail(region_code: str):
     """Detailed region view: snapshot + inputs of the score."""
     pool = await _get_pool()
     if pool is None:
-        return {"error": "DB unavailable", "region_code": region_code}
+        raise HTTPException(503, "Region data unavailable", headers={"Cache-Control": "no-store"})
 
     meta = _REGIONS_META.get(region_code, {"code": region_code, "name": region_code})
 
@@ -236,8 +240,8 @@ async def region_detail(region_code: str):
                 region_code,
             )
     except Exception as e:
-        log.warning(f"[region_detail] DB read failed: {e}")
-        return {"error": str(e), "region_code": region_code}
+        log.warning("[region_detail] DB read failed: %s", type(e).__name__)
+        raise HTTPException(503, "Region data unavailable", headers={"Cache-Control": "no-store"}) from None
 
     # Read the inputs (SQLAlchemy in a thread). None, not [], when the read
     # fails: an empty list would render as "no inputs" and hide the failure.
@@ -257,19 +261,16 @@ async def region_detail(region_code: str):
     except Exception as e:
         log.warning(f"[region_detail] inputs read failed: {e}")
 
-    # "region not found" means: no snapshot row and every input read and missing.
-    # A failed read is not evidence that the region does not exist.
-    if snap is None and inputs is not None and all(inp["missing"] for inp in inputs):
-        return {"error": "region not found", "region_code": region_code}
+    # The geographical directory and the availability of measurements
+    # are independent. A failed input read cannot establish absence either.
+    if region_code not in _REGIONS_META and snap is None and inputs is not None and all(
+        inp["missing"] for inp in inputs
+    ):
+        if not _REGIONS_META:
+            raise HTTPException(503, "Region directory unavailable", headers={"Cache-Control": "no-store"})
+        raise HTTPException(404, "Region not found")
 
-    esg = None
-    if snap:
-        esg = {
-            "score": float(snap["score"] or 0),
-            "e_score": float(snap["e_score"] or 0),
-            "s_score": float(snap["s_score"] or 0),
-            "g_score": float(snap["g_score"] or 0),
-        }
+    esg = _region_score(snap["score"], snap["e_score"], snap["s_score"], snap["g_score"]) if snap else None
 
     # Serialize inputs: datetimes as ISO strings; None stays None (read failed)
     inputs_serialized = None if inputs is None else []
@@ -286,8 +287,8 @@ async def region_detail(region_code: str):
     return {
         "region": meta,
         "esg": esg,
-        "confidence": float(snap["confidence"]) if snap and snap["confidence"] is not None else None,
-        "sources_used": _sources_of_inputs(inputs) if snap else [],
+        "confidence": float(snap["confidence"]) if esg and snap["confidence"] is not None else None,
+        "sources_used": _sources_of_inputs(inputs) if esg else [],
         "sources_missing": list(snap["sources_missing"]) if snap and snap["sources_missing"] else [],
         "model_version": snap["model_version"] if snap else None,
         "computed_at": snap["computed_at"].isoformat() if snap and snap["computed_at"] else None,

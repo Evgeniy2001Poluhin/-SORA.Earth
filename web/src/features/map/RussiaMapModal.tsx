@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import RussiaMap, { type MapMode } from "./RussiaMap";
 import { useRussiaMap } from "@/hooks/useRussiaMap";
 import { FD_COLORS, type RussianRegion } from "@/data/russia_regions";
@@ -31,7 +32,7 @@ export default function RussiaMapModal({
   const [mode, setMode] = useState<MapMode>("population");
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
 
-  const { data: apiRegions } = useRussiaMap();
+  const { data: apiRegions, loading, error } = useRussiaMap();
   const enrichedRegions = useMemo(() => enrichRegions(apiRegions), [apiRegions]);
 
   const selected = enrichedRegions.find(r => r.code === selectedCode && activeFD.has(r.district)
@@ -238,8 +239,14 @@ export default function RussiaMapModal({
               <p className="ru-note">Год и источник численности не указаны.</p>
               <Row k="Широта" v={selected.lat.toFixed(4)} />
               <Row k="Долгота" v={selected.lon.toFixed(4)} />
-              {selected.esgScore != null && (
+              {selected.esgScore != null ? (
                 <RegionEsgCard {...cardPropsOf(selected)} />
+              ) : (
+                <div>
+                  <p role="status">{loading ? "Загрузка показателей…" : error
+                    ? "Не удалось получить показатели карты." : "Оценка ESG пока недоступна."}</p>
+                  <Link style={{ color: "var(--planet)" }} to={`/region/${selected.code}`}>Проверить исходные данные →</Link>
+                </div>
               )}
             </aside>
           )}

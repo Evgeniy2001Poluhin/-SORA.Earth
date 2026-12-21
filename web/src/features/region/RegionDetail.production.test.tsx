@@ -27,7 +27,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 import RegionDetail from "./RegionDetail";
 import { isMock } from "@/api/mock";
 import { renderWithQuery } from "@/test/utils";
-import { callsOf, stubJson } from "@/test/http";
+import { callsOf, stubJson, stubStatus } from "@/test/http";
 
 /** Production response from GET /api/v1/map/russia/RU-MOW with realistic inputs.
  * Values from the repository's rosstat snapshot and sber baseline for RU-MOW:
@@ -455,5 +455,50 @@ describe("RegionDetail on the production path", () => {
     await screen.findByText("Базовый ESG-индекс");
 
     expect(screen.queryByText(/Входные данные недоступны/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Region data availability", () => {
+  function show() {
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/region/RU-YAN"]}>
+        <Routes><Route path="/region/:code" element={<RegionDetail />} /></Routes>
+      </MemoryRouter>,
+    );
+  }
+  const empty = {
+    ...REGION_MOW_RESPONSE, region: { code: "RU-YAN", name: "Ямало-Ненецкий АО" },
+    esg: null, score_kind: "structural", sources_used: [],
+    inputs: REGION_MOW_RESPONSE.inputs.map(i => ({ ...i, missing: true, value: null })),
+  };
+
+  it("keeps a known region and the missing indicators visible without a score", async () => {
+    stubJson(empty);
+    show();
+    expect(await screen.findByText(/Оценка ESG пока недоступна/)).toBeTruthy();
+    expect(screen.getByText(/Ямало-Ненецкий АО/)).toBeTruthy();
+    expect(screen.getAllByText("нет данных")).toHaveLength(6);
+    expect(screen.getByText("0 из 2 ожидаемых")).toBeTruthy();
+    expect(screen.queryByText(/Структурный индекс/)).toBeNull();
+  });
+
+  it("distinguishes an unknown region from a service failure", async () => {
+    stubStatus(404);
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Регион не найден");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each(["legacy", "bad score", "bad input", "unavailable"])("offers a working retry after %s", async failure => {
+    if (failure === "bad input") stubJson({ ...empty, inputs: [null] });
+    if (failure === "legacy") stubJson({ error: "DB unavailable" });
+    if (failure === "unavailable") stubStatus(503);
+    if (failure === "bad score") stubJson({ ...empty, esg: { ...REGION_MOW_RESPONSE.esg, score: 101 } });
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось загрузить данные");
+    expect(screen.queryByText(/DB unavailable|101\.0/)).toBeNull();
+    stubJson({ ...empty, esg: REGION_MOW_RESPONSE.esg });
+    screen.getByRole("button", { name: "Повторить" }).click();
+    expect(await screen.findByText("89.3")).toBeTruthy();
   });
 });

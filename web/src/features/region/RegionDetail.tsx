@@ -19,8 +19,6 @@ type Input = {
 
 /** GET /api/v1/map/russia/{code} answers with a region, or an error envelope. */
 type RegionDetailData = {
-  error?: string;
-  detail?: string;
   region: {
     code: string;
     name: string;
@@ -102,32 +100,42 @@ export default function RegionDetail() {
 
 function Region({ code }: { code: string }) {
   const [data, setData] = useState<RegionDetailData | null>(null);
-  const [err, setErr] = useState(false);
+  const [err, setErr] = useState<"absent" | "unavailable" | null>(null);
   const [attempt, retry] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/v1/map/russia/" + encodeURIComponent(code), { signal: controller.signal })
       .then(async r => {
-        if (r.status === 404) return { error: "not_found" };
-        if (!r.ok) throw new Error();
+        if (r.status === 404) return null;
+        if (r.status !== 200 || r.headers.has("content-range")) throw new Error();
         const d = await r.json();
-        if (!d || (!d.error && !d.detail && (d.region?.code !== code || typeof d.region?.name !== "string"
+        if (d?.error === "region not found" && d.region_code === code) return null;
+        if (!d || d.error || d.detail || d.region?.code !== code || typeof d.region.name !== "string"
           || !Array.isArray(d.sources_used) || !Array.isArray(d.sources_missing)
-          || (d.inputs != null && !Array.isArray(d.inputs))))) throw new Error();
-        return d;
+          || (d.inputs != null && (!Array.isArray(d.inputs) || d.inputs.some((item: Input) =>
+            !item || typeof item.source !== "string" || typeof item.indicator !== "string"
+            || typeof item.missing !== "boolean" || (!item.missing && !Number.isFinite(item.value))
+          )))) throw new Error();
+        if (d.esg !== null && ![d.esg?.score, d.esg?.e_score, d.esg?.s_score, d.esg?.g_score]
+          .every(v => Number.isFinite(v) && v >= 0 && v <= 100)) throw new Error();
+        return d as RegionDetailData;
       })
-      .then(d => { if (!controller.signal.aborted) setData(d); })
-      .catch(() => { if (!controller.signal.aborted) setErr(true); });
+      .then(d => {
+        if (controller.signal.aborted) return;
+        if (d === null) setErr("absent");
+        else setData(d);
+      })
+      .catch(() => { if (!controller.signal.aborted) setErr("unavailable"); });
     return () => controller.abort();
   }, [code, attempt]);
 
-  if (err || data?.error || data?.detail) return <div className="rd-page">
-    <Link to="/map" className="rd-back">← Back to map</Link>
-    <p role="alert">{err ? "Could not load region data." : "Region not found: " + code}</p>
-    {err && <button className="theme-toggle" onClick={() => { setErr(false); retry(n => n+1); }}>Retry</button>}
+  if (err) return <div className="rd-page">
+    <Link to="/map" className="rd-back">← К карте</Link>
+    <p role="alert">{err === "absent" ? "Регион не найден · " + code : "Не удалось загрузить данные региона."}</p>
+    {err === "unavailable" && <button className="theme-toggle" onClick={() => { setErr(null); retry(n => n+1); }}>Повторить</button>}
   </div>;
-  if (!data) return <div className="rd-page" style={{ color: "var(--muted)" }}>Loading {code}...</div>;
+  if (!data) return <div className="rd-page" role="status">Загружаем данные региона {code}…</div>;
 
   const esg = data.esg;
   const kpis = esg ? [
@@ -139,19 +147,26 @@ function Region({ code }: { code: string }) {
 
   return (
     <div className="rd-page">
-      <Link to="/map" className="rd-back">← Back to map</Link>
+      <Link to="/map" className="rd-back">← К карте</Link>
       <h1 className="rd-title">
         {data.region.name}
         <span className="code">{data.region.code}</span>
       </h1>
       <div className="rd-meta">
-        {data.region.capital && <span>Capital: <b>{data.region.capital}</b></span>}
-        {data.region.district && <span>District: <b>{data.region.district}</b></span>}
-        {data.region.population && <span>Population: <b>{data.region.population.toLocaleString("ru-RU")}</b></span>}
+        {data.region.capital && <span>Столица <b>{data.region.capital}</b></span>}
+        {data.region.district && <span>Округ <b>{data.region.district}</b></span>}
+        {data.region.population && <span>Население (справочно) <b>{data.region.population.toLocaleString("ru-RU")}</b></span>}
       </div>
 
-      <ScoreKindNote scoreKind={data.score_kind} scoreVintage={data.score_vintage} />
-      <StaleNote staleSince={data.stale_since} />
+      {esg ? <>
+        <ScoreKindNote scoreKind={data.score_kind} scoreVintage={data.score_vintage} />
+        <StaleNote staleSince={data.stale_since} />
+      </> : (
+        <div className="rd-empty" role="status">
+          <strong>Оценка ESG пока недоступна</strong>
+          <p>Для этого региона нет подтверждённого расчёта. Ниже показано, какие исходные данные удалось получить.</p>
+        </div>
+      )}
 
       {esg && (
         <div className="rd-kpis">
@@ -183,7 +198,7 @@ function Region({ code }: { code: string }) {
       </div>
 
       <h2 className="rd-section-title">Входные данные оценки</h2>
-      <div className="rd-table-wrap">
+      <div className="rd-table-wrap" tabIndex={0} role="region" aria-label="Исходные показатели">
         <table className="rd-table">
           <thead>
             <tr>
@@ -208,9 +223,9 @@ function Region({ code }: { code: string }) {
                     ? <span className="muted">нет данных</span>
                     : formatValue(inp.value, inp.unit)}
                 </td>
-                <td className="muted">{SOURCE_LABELS[inp.source] || inp.source}</td>
-                <td className="muted">{formatPeriod(inp)}</td>
-                <td className="muted">
+                <td className="muted" data-label="Источник">{SOURCE_LABELS[inp.source] || inp.source}</td>
+                <td className="muted" data-label="Период" data-empty={formatPeriod(inp) === "-"}>{formatPeriod(inp)}</td>
+                <td className="muted" data-label="Получено" data-empty={!inp.delivered_at}>
                   {inp.delivered_at ? new Date(inp.delivered_at).toLocaleDateString("ru-RU") : "-"}
                 </td>
               </tr>
@@ -219,7 +234,9 @@ function Region({ code }: { code: string }) {
         </table>
       </div>
 
-      <div className="rd-footer">model: {data.model_version || "-"} . computed at: {data.computed_at || "-"}</div>
+      {esg && (data.model_version || data.computed_at) && <div className="rd-footer">
+        {[data.model_version && "Модель " + data.model_version, data.computed_at && "Расчёт " + data.computed_at].filter(Boolean).join(" · ")}
+      </div>}
     </div>
   );
 }

@@ -30,7 +30,7 @@ export function enrichRegions(
         ? a.population
         : r.population,
       esgScore: a.esg?.score ?? r.esgScore,
-      esgBreakdown: a.esg,
+      esgBreakdown: a.esg ?? undefined,
       confidence: a.confidence,
       sourcesUsed: a.sources_used,
       // These two fields were the ones this merge used to drop. On the live map

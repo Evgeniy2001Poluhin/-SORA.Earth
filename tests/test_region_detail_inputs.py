@@ -290,7 +290,7 @@ def test_a_failed_inputs_read_is_not_region_not_found(session_factory, monkeypat
     assert result.get("error") != "region not found"
     assert result["inputs"] is None
 
-    # Control: inputs read, every one missing, no snapshot -- that IS not found.
+    # Control: a successful read can distinguish an unknown code from a known region with no data.
     def all_missing(db, region_id):
         return [
             {"source": src, "indicator": ind, "value": None, "unit": None,
@@ -300,5 +300,48 @@ def test_a_failed_inputs_read_is_not_region_not_found(session_factory, monkeypat
         ]
 
     monkeypatch.setattr(esg_aggregator, "required_inputs_for_region", all_missing)
-    assert asyncio.run(map_russia.region_detail("RU-MOW")) == {
-        "error": "region not found", "region_code": "RU-MOW"}
+    for code in ("RU-MOW", "RU-YAN"):
+        known = asyncio.run(map_russia.region_detail(code))
+        assert known["region"]["code"] == code
+        assert known["region"]["name"] != code
+        assert known["esg"] is None
+        assert known["sources_used"] == []
+        assert known["inputs"] == all_missing(None, code)
+
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as absent:
+        asyncio.run(map_russia.region_detail("RU-UNKNOWN"))
+    assert absent.value.status_code == 404
+
+
+@pytest.mark.parametrize("fail_at", ["pool", "read"])
+def test_snapshot_outage_returns_no_database_details(monkeypatch, fail_at):
+    from fastapi import HTTPException
+
+    class Broken:
+        def acquire(self):
+            raise RuntimeError("internal detail")
+
+    monkeypatch.setattr(map_russia, "_get_pool", AsyncMock(return_value=None if fail_at == "pool" else Broken()))
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(map_russia.region_detail("RU-YAN"))
+    assert failure.value.status_code == 503
+    assert "internal" not in failure.value.detail
+
+
+@pytest.mark.parametrize("bad", [None, -1, 101, float("nan")])
+def test_partial_pillar_does_not_turn_into_an_esg_score(session_factory, monkeypatch, bad):
+    snap = _moscow_snapshot()
+    snap["e_score"] = bad
+    _serve_snapshots(monkeypatch, [snap])
+    assert asyncio.run(map_russia.region_detail("RU-MOW"))["esg"] is None
+    snap["e_score"] = 0
+    assert asyncio.run(map_russia.region_detail("RU-MOW"))["esg"]["e_score"] == 0
+
+@pytest.mark.parametrize("index", range(4))
+def test_map_and_detail_scores_require_every_pillar(index):
+    values = [60, 12, 72, 81]
+    values[index] = None
+    assert map_russia._region_score(*values) is None
+    values[index] = 0
+    assert list(map_russia._region_score(*values).values()) == values

@@ -24,7 +24,7 @@ export interface Region {
   lat: number;
   lon: number;
   population: number;
-  esg: RegionESG;
+  esg: RegionESG | null;
 }
 
 interface ApiResp {
@@ -45,11 +45,16 @@ export function useRussiaMap() {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json() as Promise<ApiResp>;
       })
-      .then((j) => setData(j.regions))
+      .then((j) => {
+        if (!Array.isArray(j?.regions) || j.regions.some(r => !r || typeof r.code !== "string")) {
+          throw new Error("Invalid region data");
+        }
+        if (!ctrl.signal.aborted) setData(j.regions);
+      })
       .catch((e) => {
         if (e.name !== "AbortError") setError(String(e));
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
     return () => ctrl.abort();
   }, []);
 
