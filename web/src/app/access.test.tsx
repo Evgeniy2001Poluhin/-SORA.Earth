@@ -97,6 +97,34 @@ describe("the route guard", () => {
 });
 
 describe("signing in", () => {
+  it.each([
+    [401, "Could not sign in. Check your username and password."],
+    [429, "Too many sign-in attempts. Wait before trying again."],
+    [503, "Sign-in is unavailable. Try again later."],
+  ] as const)("gives a safe next step for %s without echoing the response", async (status, message) => {
+    const fetch = routeFetch([
+      ["POST", "/api/v1/auth/login-json", () => jsonResponse({ detail: "internal diagnostic" }, status)],
+    ], () => jsonResponse({}));
+    renderApp("/login", <App />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Username"), "spec-a");
+    await user.type(screen.getByLabelText("Password"), "test-only{Enter}");
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText(/internal diagnostic|API \d+/)).toBeNull();
+    expect(screen.getByLabelText("Password")).toHaveValue("");
+    expect(callsOf(fetch).filter(call => call.method === "POST")).toHaveLength(1);
+  });
+
+  it("uses a text field for the username and requires a nonblank account", async () => {
+    renderApp("/login", <App />);
+    const user = userEvent.setup();
+    const username = screen.getByLabelText("Username");
+    expect(username).not.toHaveClass("preset-btn");
+    await user.type(username, "  ");
+    await user.type(screen.getByLabelText("Password"), "test-only");
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
+  });
+
   it("takes a specialist to their history, not to MLOps", async () => {
     routeFetch(
       [
