@@ -63,6 +63,11 @@ describe("shouldRetry predicate", () => {
     expect(shouldRetry(0, error)).toBe(false);
   });
 
+  it("does not spend more requests after a rate limit", () => {
+    const error = new ApiError(429, "limited", {}, null);
+    expect(shouldRetry(0, error)).toBe(false);
+  });
+
   it("returns true for ApiError with status 500 when failureCount is 0", () => {
     const error = new ApiError(500, "Internal Server Error", {}, null);
     expect(shouldRetry(0, error)).toBe(true);

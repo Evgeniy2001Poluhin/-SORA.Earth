@@ -44,6 +44,7 @@ async function readMap(signal: AbortSignal): Promise<MapData> {
 }
 
 const MAP_KEY = ["map-countries"];
+const rateLimited = (error: unknown) => error instanceof ApiError && error.status === 429;
 
 /** Radius for a scored country. A country with no score is drawn at the smallest size. */
 const radiusByEsg = (esg: number | null) => (esg === null ? 3 : 3 + (esg / 100) * 4);
@@ -80,11 +81,26 @@ export default function MapPage() {
   const catalogue = useQuery({ ...evaluationCountriesQuery, enabled: Boolean(selectedCode) });
   const [hover, setHover] = useState<{code: string; x: number; y: number} | null>(null);
   const queryClient = useQueryClient();
-  const { data, isLoading, isPaused, isFetching, refetch, error, dataUpdatedAt } = useQuery({
+  const { data, isLoading, isPaused, isFetching, refetch, error, errorUpdatedAt, dataUpdatedAt } = useQuery({
     queryKey: MAP_KEY,
     queryFn: ({ signal }) => readMap(signal),
     refetchOnReconnect: q => q.state.status !== "error",
+    retryOnMount: q => !rateLimited(q.state.error),
+    refetchOnMount: q => !rateLimited(q.state.error),
   });
+
+  // Bind the pause to the cached failure. Revisiting the map must neither
+  // repeat a blocked request nor restart the server's waiting period.
+  const limited = rateLimited(error);
+  const retryAt = limited && error instanceof ApiError && error.retryAfterSeconds
+    ? errorUpdatedAt + error.retryAfterSeconds * 1000 : null;
+  const [elapsed, setElapsed] = useState<number | null>(null);
+  useEffect(() => {
+    if (retryAt === null) return;
+    const timer = setTimeout(() => setElapsed(retryAt), Math.max(0, retryAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [retryAt]);
+  const waiting = retryAt !== null && elapsed !== retryAt;
 
   const expiryDates = useMemo(() => expiryDatesOfPayload(data), [data]);
   const nowMs = useUtcNow(expiryDates, dataUpdatedAt);
@@ -96,7 +112,7 @@ export default function MapPage() {
     const state = queryClient.getQueryState<MapData>(MAP_KEY);
     // A paused request resumes on reconnect. Do not replace it on each clock tick.
     if (!state || state.fetchStatus !== "idle") return;
-    if (state.error instanceof ApiError && [401, 403, 404].includes(state.error.status)) return;
+    if (state.error instanceof ApiError && [401, 403, 404, 429].includes(state.error.status)) return;
     if (expiredSinceFetch(expiryDatesOfPayload(state.data), nowMs, state.dataUpdatedAt) === null) return;
     void queryClient.invalidateQueries({ queryKey: MAP_KEY });
   }, [nowMs, queryClient]);
@@ -110,14 +126,30 @@ export default function MapPage() {
   // The data held predates an expiry and the refresh after it failed: say so, and show no score.
   const expiredOn = expiredSinceFetch(expiryDates, nowMs, dataUpdatedAt);
   if (error || !data) {
-    const message = expiredOn !== null ? expiredUnavailableText(expiredOn)
+    const unavailable = expiredOn !== null ? expiredUnavailableText(expiredOn)
       : error instanceof IncompleteResponseError ? error.message
       : "ESG map unavailable: the country scores could not be loaded.";
+    const limitNotice = waiting ? "Request limit reached. Wait for the server pause to end, then select Retry map."
+      : "Request limit reached. Select Retry map to reload the country scores.";
+    const message = !limited ? unavailable : expiredOn === null ? limitNotice : unavailable + " " + limitNotice;
     const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
     return <div className="map-page">
-      <p className="map-expiry-notice" role="alert">{message}</p>
-      {!denied && <button className="btn-secondary" type="button" disabled={isFetching}
-        onClick={() => void refetch({ cancelRefetch: false })}>Retry map</button>}
+      <section className="map-recovery" aria-labelledby="map-recovery-title">
+        <h1 id="map-recovery-title">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.5" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" />
+            <ellipse cx="12" cy="12" rx="4" ry="10" />
+            <path d="M2 12h20M4 6q8 4 16 0M4 18q8-4 16 0" />
+          </svg>
+          Global ESG Map
+        </h1>
+        <p id="map-problem" role="alert">{message}</p>
+        {!denied && <button className="map-retry" type="button" disabled={isFetching || waiting}
+          aria-describedby="map-problem" onClick={() => void refetch({ cancelRefetch: false })}>
+          Retry map
+        </button>}
+      </section>
     </div>;
   }
 
@@ -305,7 +337,7 @@ export default function MapPage() {
                 : catalogue.isPending || catalogue.isFetching ? "Checking project availability…"
                 : catalogue.isError ? <>
                   Could not check project availability.{" "}
-                  <button type="button" onClick={() => void catalogue.refetch()}>Retry countries</button>
+                  <button className="map-retry" type="button" onClick={() => void catalogue.refetch()}>Retry countries</button>
                 </>
                 : catalogue.data && Object.hasOwn(catalogue.data, selected.name)
                   ? <Link to={"/evaluate?country=" + encodeURIComponent(selected.name)}>Evaluate project →</Link>

@@ -6,12 +6,13 @@ import { isSessionEnded } from "@/lib/session";
  * A 401 or 403 does not change on retry, so the sign-in message should appear
  * immediately rather than after three attempts and 7 seconds of loading skeleton.
  *
+ * A 429 is an explicit rate limit. Do not retry on the default backoff schedule.
  * Nor is a request retried that was cancelled, or that answered after its
  * session ended: retrying it would send the previous account's request again
  * under the next account's session.
  */
 export function shouldRetry(failureCount: number, error: unknown): boolean {
-  if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+  if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 429)) {
     return false;
   }
   if (isSessionEnded(error) || error instanceof IncompleteResponseError) return false;

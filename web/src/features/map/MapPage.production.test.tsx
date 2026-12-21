@@ -8,7 +8,8 @@
  * which needs no malformed payload at all.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { waitFor, screen, fireEvent, within } from "@testing-library/react";
+import { createAppQueryClient } from "@/app/queryClient";
+import { act, waitFor, screen, fireEvent, within } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useNavigate } from "react-router-dom";
 import RegionDetail from "../region/RegionDetail";
 
@@ -325,6 +326,42 @@ describe("country rankings require one whole response", () => {
     expect(topNames(container)).toEqual([]);
     expect(container.querySelector(".map-stats")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent(/incomplete/i);
+  });
+
+  it("allows only manual recovery from a rate limit, even across a map remount", async () => {
+    vi.useFakeTimers();
+    const client = createAppQueryClient();
+    const view = () => renderWithQuery(<MemoryRouter><MapPage /></MemoryRouter>, { queryClient: client });
+    let requests = 0;
+    routeFetch([["GET", "/api/v1/map/countries", () => ++requests === 1
+      ? new Response("limited", { status: 429, headers: { "Retry-After": "60" } })
+      : jsonResponse(valid)]]);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    let page = view();
+    try {
+      await advance(8_200);
+      expect(requests).toBe(1);
+      expect(screen.getByRole("alert")).toHaveTextContent("Request limit reached");
+      expect(screen.getByRole("button", { name: "Retry map" })).toBeDisabled();
+      page.unmount();
+      page = view();
+      await advance(51_000);
+      expect(requests).toBe(1);
+      expect(screen.getByRole("button", { name: "Retry map" })).toBeDisabled();
+      await advance(1_000);
+      expect(requests).toBe(1);
+      const retry = screen.getByRole("button", { name: "Retry map" });
+      expect(retry).toBeEnabled();
+      fireEvent.click(retry);
+      await advance(100);
+      expect(requests).toBe(2);
+      expect(topNames(page.container)).toEqual(["Sweden", "Chile"]);
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      page.unmount();
+      client.clear();
+      vi.useRealTimers();
+    }
   });
 
   it("does not offer to repeat a denied map request", async () => {

@@ -475,3 +475,31 @@
   .ru-scale{padding:8px 12px;justify-content:space-between}
   .ru-bands{order:1;flex:1 1 100%}
 }
+
+.map-recovery {
+  max-width: 580px;
+  margin: clamp(24px, 8vh, 80px) auto;
+  padding: clamp(18px, 4vw, 32px);
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  background: var(--bg-2);
+  color: var(--text);
+}
+.map-recovery h1 { display: flex; align-items: center; gap: 12px; font-size: clamp(20px, 3vw, 26px); margin: 0; }
+.map-recovery svg { flex: none; color: var(--planet); }
+.map-recovery p { margin: 16px 0 0; line-height: 1.55; font-size: 15px; }
+.map-retry {
+  margin-top: 20px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border: 1px solid var(--planet);
+  border-radius: 10px;
+  background: var(--bg-1);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.map-retry:disabled { border-color: var(--line-2); color: var(--muted); cursor: wait; }
+.map-retry:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.map-retry:hover:enabled { border-color: currentColor; }
