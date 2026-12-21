@@ -18,7 +18,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 
 import MapPage from "./MapPage";
 import { isMock } from "@/api/mock";
-import { renderWithQuery } from "@/test/utils";
+import { deferred, jsonResponse, renderWithQuery, routeFetch } from "@/test/utils";
 import { stubJson, stubStatus, stubTransportError } from "@/test/http";
 
 const render = () => renderWithQuery(<MemoryRouter><MapPage /></MemoryRouter>);
@@ -379,15 +379,68 @@ describe("MapPage scores (C8)", () => {
   });
 });
 
+function serveCatalogue(getCountries: () => Response | Promise<Response>) {
+  return routeFetch([
+    ["GET", "/api/v1/map/countries", () => jsonResponse({
+      total_countries: 2, bands: {}, countries: [SWEDEN_OK, CHILE_OK],
+    })],
+    ["GET", "/api/v1/countries", getCountries],
+  ]);
+}
+
 it("keeps details available without hover and offers the selected country to Evaluate", async () => {
-  stubJson(SCORED_ONE);
+  serveCatalogue(() => jsonResponse({ Sweden: "Europe" }));
   render();
   const picker = await screen.findByRole("combobox", {name: /Country/});
   fireEvent.change(picker, {target: {value: "SE"}});
   const panel = screen.getByRole("complementary", {name:"Country details"});
-  expect(within(panel).getByRole("link")).toHaveAttribute("href", "/evaluate?country=Sweden");
+  expect(await within(panel).findByRole("link")).toHaveAttribute("href", "/evaluate?country=Sweden");
   expect(panel.querySelector(".tip-source")).toBeInTheDocument();
   fireEvent.click(within(panel).getByRole("button", {name:"Close country details"}));
   expect(panel).not.toBeInTheDocument();
   expect(picker).toHaveValue("");
+});
+
+it("opens a ranked country for inspection even when its score cannot be used to start a project", async () => {
+  const reply = deferred<Response>();
+  const fetch = serveCatalogue(() => reply.promise);
+  render();
+  const trigger = await screen.findByRole("button", { name: "View details for Chile" });
+  fireEvent.click(trigger);
+  const panel = screen.getByRole("complementary", {name: "Country details"});
+  await waitFor(() => expect(panel).toHaveFocus());
+  expect(panel).toHaveTextContent("Checking project availability");
+  expect(panel).toHaveTextContent("62.5");
+  expect(screen.queryByRole("link", {name:/Evaluate project/})).toBeNull();
+  reply.resolve(jsonResponse({ Sweden:"Europe" }));
+  await within(panel).findByText(/Project evaluation is not available for Chile/);
+  expect(panel.querySelector(".tip-source")).toBeInTheDocument();
+  expect(screen.queryByRole("link", {name:/Evaluate project/})).toBeNull();
+  fireEvent.click(within(panel).getByRole("button", {name:"Close country details"}));
+  expect(trigger).toHaveFocus();
+  expect(fetch.mock.calls.every(([, options]) => (options?.method ?? "GET") === "GET")).toBe(true);
+});
+
+it.each([
+  ["empty", () => jsonResponse({})],
+  ["malformed", () => jsonResponse({Sweden: {region:"Europe"}})],
+  ["blank", () => jsonResponse({Sweden: " "})],
+  ["partial", () => jsonResponse({Sweden:"Europe"}, 206)],
+  ["ranged", () => new Response('{"Sweden":"Europe"}', { headers: {"Content-Range":"bytes 0-18/79"} })],
+  ["failure", () => jsonResponse({}, 503)],
+] as const)("keeps the card but withholds links for a %s catalogue until retry", async (_, failure) => {
+  let tries = 0;
+  serveCatalogue(() => ++tries === 1 ? failure() : jsonResponse({ Sweden:"Europe" }));
+  render();
+  fireEvent.change(await screen.findByRole("combobox"), { target: {value:"SE"} });
+  const panel = screen.getByRole("complementary", {name:"Country details"});
+  const retry = await within(panel).findByRole("button", { name:"Retry countries" });
+  expect(panel).toHaveTextContent("81.5");
+  expect(panel).not.toHaveTextContent("not available for Sweden");
+  expect(within(panel).queryByRole("link")).toBeNull();
+  fireEvent.click(retry);
+  expect(await within(panel).findByRole("link")).toHaveAttribute("href", "/evaluate?country=Sweden");
+  expect(tries).toBe(2);
+  fireEvent.change(screen.getByRole("combobox"), {target: {value:"CL"}});
+  expect(screen.queryByRole("link", { name:/Evaluate project/ })).toBeNull();
 });
