@@ -1,4 +1,5 @@
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { onlineManager, skipToken, useQuery } from "@tanstack/react-query";
+import { OfflineCalculationError } from "@/app/queryClient";
 import { calibrationApi } from "@/api/endpoints/calibration";
 import type { EvaluateResponse, UncertaintyResponse } from "@/api/types";
 import { calculationModelText, compareModelPrediction } from "./calculationModel";
@@ -79,7 +80,17 @@ export function UncertaintyCard({ payload, evaluation, revision }: Props) {
   const isFormulaEstimate = evaluation?.model_identity === "formula:macro";
   const q = useQuery({
     queryKey: ["uncertainty", body, revision, evaluation?.model_identity, evaluation?.success_probability],
-    queryFn: body && !isFormulaEstimate ? () => calibrationApi.uncertainty(body) : skipToken,
+    // This POST belongs to the displayed assessment. Never queue its
+    // inputs for a later reconnect or retry a failed calculation silently.
+    queryFn: body && !isFormulaEstimate ? ({ signal }) => {
+      if (!onlineManager.isOnline()) throw new OfflineCalculationError();
+      return calibrationApi.uncertainty(body, signal);
+    } : skipToken,
+    networkMode: "always",
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
+    retry: false,
+    gcTime: 0,
     refetchOnMount: "always",
   });
   if (budget_usd === undefined || !Number.isFinite(budget_usd) || budget_usd <= 0) return null;
@@ -136,7 +147,9 @@ export function UncertaintyCard({ payload, evaluation, revision }: Props) {
         </div>
       ) : (
         <>
-          <p className="muted" role="alert">{q.isError ? "Tree vote is unavailable." : "No usable tree votes were returned."}</p>
+          <p className="muted" role="alert">{q.error instanceof OfflineCalculationError
+            ? "Offline. Tree vote was not requested. Reconnect and retry."
+            : q.isError ? "Tree vote is unavailable." : "No usable tree votes were returned."}</p>
           <button type="button" className="ev-tab" onClick={() => void q.refetch()}>Retry tree vote</button>
         </>
       )}

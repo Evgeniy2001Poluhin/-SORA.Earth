@@ -17,7 +17,7 @@ const UNC:UncertaintyResponse={
   reliability:"high"};
 export const calibrationApi={
   discrepancy:(b:ExplainLocalRequest & { category: string; region: string })=>isMock?delay(DISC):postCalculation<DiscrepancyResponse>("/calibration/discrepancy", b),
-  uncertainty:(b:ExplainLocalRequest)=>isMock?delay(UNC):postCalculation<UncertaintyResponse>("/predict/uncertainty", b),
+  uncertainty:(b:ExplainLocalRequest, signal?:AbortSignal)=>isMock?delay(UNC):postCalculation<UncertaintyResponse>("/predict/uncertainty", b, signal),
 };
 export interface CalibrationDataset{probs:number[];labels:number[];n_bins?:number}
 export interface BrierResult{brier:number;ece:number;n_samples:number;n_bins:number}

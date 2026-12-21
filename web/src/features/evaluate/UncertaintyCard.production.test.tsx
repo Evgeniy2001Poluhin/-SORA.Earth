@@ -7,7 +7,9 @@
  * reads as a measured interval.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { createAppQueryClient } from "@/app/queryClient";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -18,7 +20,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 import { UncertaintyCard } from "./UncertaintyCard";
 import { calibrationApi } from "@/api/endpoints/calibration";
 import { isMock } from "@/api/mock";
-import { jsonResponse, renderWithQuery, routeFetch } from "@/test/utils";
+import { deferred, jsonResponse, renderWithQuery, routeFetch } from "@/test/utils";
 import { callsOf, scoreLikeNumbersIn, stubJson, stubStatus, stubTransportError } from "@/test/http";
 
 const PAYLOAD = {
@@ -245,12 +247,51 @@ describe("UncertaintyCard on the production path", () => {
     expect(callsOf(stub)).toHaveLength(2);
   });
 
+  it("does not queue an offline tree calculation for reconnect", async () => {
+    const fetch = stubJson(SERVER_UNCERTAINTY);
+    try {
+      onlineManager.setOnline(false);
+      renderWithQuery(<UncertaintyCard payload={PAYLOAD} />, { queryClient: createAppQueryClient() });
+      expect(await screen.findByRole("alert")).toHaveTextContent("Offline. Tree vote was not requested.");
+      await userEvent.click(screen.getByRole("button", { name: "Retry tree vote" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Reconnect");
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Retry tree vote" }));
+    expect(await screen.findByText("60.0%")).toBeVisible();
+    expect(callsOf(fetch).map(c => c.body)).toEqual([
+      { budget: 150000, co2_reduction: 120, social_impact: 8, duration_months: 24 },
+    ]);
+  });
+
+  it("cancels the in-flight vote and drops project inputs when leaving the tab", async () => {
+    const held = deferred<Response>();
+    let signal: AbortSignal | undefined;
+    routeFetch([["POST", "/api/v1/predict/uncertainty", ({ init }) => {
+      signal = init.signal ?? undefined;
+      return held.promise;
+    }]]);
+    const queryClient = createAppQueryClient();
+    const { unmount } = renderWithQuery(<UncertaintyCard payload={PAYLOAD} />, { queryClient });
+    try {
+      await waitFor(() => expect(signal?.aborted).toBe(false));
+      unmount();
+      expect(signal?.aborted).toBe(true);
+      await waitFor(() => expect(queryClient.getQueryCache().findAll({ queryKey: ["uncertainty"] })).toHaveLength(0));
+    } finally {
+      held.resolve(jsonResponse(SERVER_UNCERTAINTY));
+      queryClient.clear();
+    }
+  });
+
   it("labels a failed request and retries the same model inputs", async () => {
     let calls = 0;
     const fetchStub = routeFetch([
       ["POST", "/api/v1/predict/uncertainty", () => ++calls === 1 ? jsonResponse({}, 503) : jsonResponse(SERVER_UNCERTAINTY)],
     ]);
-    renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
+    renderWithQuery(<UncertaintyCard payload={PAYLOAD} />, { queryClient: createAppQueryClient() });
 
     expect(screen.getByRole("status")).toHaveTextContent("Loading tree vote");
     expect(await screen.findByRole("alert")).toHaveTextContent("Tree vote is unavailable.");
