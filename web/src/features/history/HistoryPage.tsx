@@ -18,17 +18,9 @@ const RISKS: Array<"LOW" | "MED" | "HIGH"> = ["LOW", "MED", "HIGH"];
 export default function HistoryPage() {
   const nav = useNavigate();
   const [params, setParams] = useState<HistoryParams>({ limit: PAGE, offset: 0 });
-  const [exporting, setExporting] = useState(false);
-  const [csvError, setCsvError] = useState<string | null>(null);
   const user = useAuth((s) => s.user);
   const phase = useAuth((s) => s.phase);
   const epoch = useAuth((s) => s.epoch);
-  const exportRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => {
-    exportRequest.current?.abort();
-    exportRequest.current = null;
-  }, []);
-
   // Server state belongs to the query cache, not to an effect that writes state.
   // Keyed by account and session generation, so one account's rows are never
   // served from the cache to the next, even within staleTime; and not sent
@@ -75,48 +67,6 @@ export default function HistoryPage() {
       .filter(isEsgScore);
     return scored.length ? scored.reduce((a, v) => a + v, 0) / scored.length : null;
   }, [data.items]);
-
-  // The whole history this account may read: the server ignores the page's
-  // filters for the export (app/api/evaluate.py export_csv), and so does the
-  // label. Through the shared transport, so it carries the Bearer and is
-  // aborted with the session; a Blob that arrives after the account changed is
-  // refused before it can become a download.
-  const downloadCSV = async () => {
-    if (exportRequest.current) return;
-    const controller = new AbortController();
-    exportRequest.current = controller;
-    setExporting(true);
-    setCsvError(null);
-    const started = session.epoch();
-    const isCurrent = () => !controller.signal.aborted && session.isCurrent(started);
-    try {
-      const blob = await historyApi.exportCsv({ signal: controller.signal });
-      if (!isCurrent()) return;
-      const a = document.createElement("a");
-      const url = URL.createObjectURL(blob);
-      try {
-        a.href = url;
-        a.download = "sora_earth_projects.csv";
-        document.body.appendChild(a);
-        a.click();
-      } finally {
-        a.remove();
-        URL.revokeObjectURL(url);
-      }
-    } catch (e) {
-      if (isSessionEnded(e) || !isCurrent()) return;
-      if (e instanceof ApiError && e.status === 401) setCsvError("Sign in to export CSV");
-      else if (e instanceof ApiError && e.status === 403) setCsvError("CSV export is not available for your role");
-      else if (e instanceof ApiError) setCsvError(`Failed to download CSV: ${e.status}`);
-      else if (e instanceof IncompleteHistoryError) setCsvError("CSV is incomplete or invalid. Try exporting again.");
-      else setCsvError("Could not download CSV. Try exporting again.");
-    } finally {
-      if (exportRequest.current === controller) {
-        exportRequest.current = null;
-        setExporting(false);
-      }
-    }
-  };
 
   return (
     <div className="hist-page">
@@ -169,9 +119,6 @@ export default function HistoryPage() {
           </div>
         </div>
         <button className="hist-reset" onClick={() => setParams({ limit: PAGE, offset: 0 })}>Reset</button>
-        <button className="hist-export" disabled={exporting || query.isPaused} onClick={downloadCSV} title="Every evaluation you can read, not only the filtered page">
-          {exporting ? "Exporting CSV…" : "Export CSV (all)"}
-        </button>
       </div>
 
       <p id="history-date-note" className="hist-date-note">
@@ -185,7 +132,7 @@ export default function HistoryPage() {
         Dates include the whole UTC day. Older records with an unknown save time appear when date filters are cleared.
       </p>
 
-      {csvError && <div className="hist-error" role="alert">{csvError}</div>}
+      <HistoryExport key={epoch} offline={query.isPaused} />
       {query.isPaused && <p role="status" className="hist-date-note">
         Offline. History will load with the selected filters when you reconnect.
       </p>}
@@ -261,6 +208,83 @@ export default function HistoryPage() {
           Next →
         </button>
       </div>
+    </div>
+  );
+}
+
+// The export lifetime belongs to the account, independent of list filters.
+function HistoryExport({ offline }: { offline: boolean }) {
+  const [cancelled, setCancelled] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [csvError, setCsvError] = useState<string | null>(null);
+  const exportRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    exportRequest.current?.abort();
+    exportRequest.current = null;
+  }, []);
+
+  // The whole history this account may read: the server ignores the page's
+  // filters for the export (app/api/evaluate.py export_csv), and so does the
+  // label. Through the shared transport, so it carries the Bearer and is
+  // aborted with the session; a Blob that arrives after the account changed is
+  // refused before it can become a download.
+  const downloadCSV = async () => {
+    if (exportRequest.current) return;
+    const controller = new AbortController();
+    exportRequest.current = controller;
+    setCancelled(false);
+    setExporting(true);
+    setCsvError(null);
+    const started = session.epoch();
+    const isCurrent = () => !controller.signal.aborted && session.isCurrent(started);
+    try {
+      const blob = await historyApi.exportCsv({ signal: controller.signal });
+      if (!isCurrent()) return;
+      const a = document.createElement("a");
+      const url = URL.createObjectURL(blob);
+      try {
+        a.href = url;
+        a.download = "sora_earth_projects.csv";
+        document.body.appendChild(a);
+        a.click();
+      } finally {
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+    } catch (e) {
+      if (isSessionEnded(e) || !isCurrent()) return;
+      if (e instanceof ApiError && e.status === 401) setCsvError("Sign in to export CSV");
+      else if (e instanceof ApiError && e.status === 403) setCsvError("CSV export is not available for your role");
+      else if (e instanceof ApiError) setCsvError(`Failed to download CSV: ${e.status}`);
+      else if (e instanceof IncompleteHistoryError) setCsvError("CSV is incomplete or invalid. Try exporting again.");
+      else setCsvError("Could not download CSV. Try exporting again.");
+    } finally {
+      if (exportRequest.current === controller) {
+        exportRequest.current = null;
+        setExporting(false);
+      }
+    }
+  };
+
+  const cancelExport = () => {
+    exportRequest.current?.abort();
+    exportRequest.current = null;
+    setExporting(false);
+    setCancelled(true);
+  };
+
+  return (
+    <div className="hist-download">
+      <div>
+        <span id="csv-scope">CSV includes all accessible evaluations. Page filters do not apply.</span>
+        {cancelled && <span role="status">Export cancelled.</span>}
+        {csvError && <span className="hist-error" role="alert">{csvError}</span>}
+      </div>
+      <button type="button" className="hist-export" disabled={exporting || offline}
+        onClick={downloadCSV} aria-describedby="csv-scope">
+        {exporting ? "Exporting CSV…" : "Export CSV (all)"}
+      </button>
+      {exporting && <button type="button" className="hist-reset" onClick={cancelExport}>Cancel export</button>}
     </div>
   );
 }

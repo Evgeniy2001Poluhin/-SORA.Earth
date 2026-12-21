@@ -21,7 +21,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 import HistoryPage from "./HistoryPage";
 import { useAuth } from "@/store/auth";
 import { callsOf } from "@/test/http";
-import { SPECIALIST_A, deferred, jsonResponse, renderWithQuery, routeFetch, seedSession } from "@/test/utils";
+import { SPECIALIST_A, SPECIALIST_B, deferred, jsonResponse, renderWithQuery, routeFetch, seedSession } from "@/test/utils";
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -62,6 +62,8 @@ describe("Export CSV", () => {
     ]);
     renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
     const user = userEvent.setup();
+    expect(screen.getByRole("button", { name: "Export CSV (all)" }))
+      .toHaveAccessibleDescription(/all accessible evaluations.*filters/i);
     await user.type(screen.getByPlaceholderText("Region…"), "Europe");
     await user.click(screen.getByRole("button", { name: "HIGH" }));
     await user.click(screen.getByRole("button", { name: /Export CSV/ }));
@@ -158,6 +160,48 @@ describe("Export CSV", () => {
     await waitFor(() => expect(click).toHaveBeenCalledOnce());
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:csv");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each(["cancel", "switch account"])("releases the button on %s and ignores a late file", async action => {
+    const body = deferred<Blob>();
+    const slow = csv();
+    const read = vi.spyOn(slow, "blob").mockReturnValue(body.promise);
+    const fresh = CSV.replace("Wind", "Fresh");
+    const exports = vi.fn().mockImplementationOnce(() => slow).mockImplementation(() => csv(fresh));
+    const stub = routeFetch([
+      ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],
+      ["GET", EXPORT, exports],
+    ]);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Export CSV (all)" }));
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    if (action === "cancel") {
+      await user.click(screen.getByRole("button", { name: "Cancel export" }));
+      expect(screen.getByText("Export cancelled.")).toBeVisible();
+    } else {
+      await act(async () => {
+        await useAuth.getState().logout();
+        seedSession(SPECIALIST_B, "tok-b");
+      });
+    }
+    const first = stub.mock.calls.find(([url]) => url === EXPORT)!;
+    expect((first[1] as RequestInit).signal?.aborted).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Export CSV (all)" }));
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    const requests = callsOf(stub).filter(c => c.url === EXPORT);
+    expect(requests.map(c => c.headers.Authorization)).toEqual([
+      "Bearer tok-a", action === "cancel" ? "Bearer tok-a" : "Bearer tok-b",
+    ]);
+    await act(async () => {
+      body.resolve(await csv().blob());
+      await body.promise;
+    });
+    expect(URL.createObjectURL).toHaveBeenCalledOnce();
+    expect(await (vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob).text()).toBe(fresh);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("Export cancelled.")).toBeNull();
   });
 
   it("starts just one export while the download is pending", async () => {

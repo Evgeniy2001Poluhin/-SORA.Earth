@@ -189,7 +189,7 @@ img,svg,canvas{display:block;max-width:100%}
 :root[data-theme="light"] [class*="diagram"] *{fill:var(--text); color:var(--text) !important;}
 
 /* === All bare buttons get visible cream-pill styling === */
-:root[data-theme="light"] button{
+:root[data-theme="light"] button:where(:not(.hist-item)){
   background:var(--bg-1) !important;
   color:var(--text) !important;
   border:1px solid var(--line-2) !important;
@@ -198,7 +198,7 @@ img,svg,canvas{display:block;max-width:100%}
   cursor:pointer;
   font-weight:500;
 }
-:root[data-theme="light"] button:hover{
+:root[data-theme="light"] button:where(:not(.hist-item)):hover{
   background:rgba(123,94,42,.14) !important;
   border-color:rgba(123,94,42,.36) !important;
 }
