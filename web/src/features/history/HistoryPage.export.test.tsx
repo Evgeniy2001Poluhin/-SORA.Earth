@@ -50,6 +50,12 @@ beforeEach(() => {
 
 describe("Export CSV", () => {
   it("asks for the whole readable history, whatever the page filters say", async () => {
+    // Capture the browser handoff synchronously. A blob alone does not prove
+    // that a download link was ever attached and activated.
+    const downloads: { href: string; name: string; attached: boolean }[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push({ href: this.href, name: this.download, attached: this.isConnected });
+    });
     const stub = routeFetch([
       ["GET", /^\/api\/v1\/history\?/, () => jsonResponse(EMPTY)],
       ["GET", EXPORT, () => csv()],
@@ -61,6 +67,9 @@ describe("Export CSV", () => {
     await user.click(screen.getByRole("button", { name: /Export CSV/ }));
 
     await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
+    expect(downloads).toEqual([{ href: "blob:csv", name: "sora_earth_projects.csv", attached: true }]);
+    expect(document.querySelector("a[download]")).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:csv");
     const call = callsOf(stub).find((c) => c.url.startsWith(EXPORT))!;
     expect(call.url).toBe(EXPORT);
     expect(call.headers["Authorization"]).toBe("Bearer tok-a");
