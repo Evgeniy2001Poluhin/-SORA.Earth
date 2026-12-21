@@ -23,6 +23,47 @@ beforeEach(()=>{
 async function start(){await userEvent.click(await screen.findByRole('button',{name:'Download saved PDF'}));}
 async function settle(file:ReturnType<typeof deferred<Blob>>){await act(async()=>{file.resolve(new Blob(['%PDF-1.4 synthetic']));await Promise.resolve();});}
 describe('saved report lifetime',()=>{
+ it.each(["cancel", "timeout"])("allows a fresh download after %s and ignores a late PDF", async reason => {
+  vi.useFakeTimers();
+  const first = deferred<Blob>();
+  const fresh = deferred<Blob>();
+  const load = vi.spyOn(reportApi, "savedPdf").mockReturnValueOnce(first.promise).mockReturnValueOnce(fresh.promise);
+  const { unmount } = render();
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const button = (name: string) => screen.getByRole("button", { name });
+  try {
+   await advance(100);
+   act(() => button("Download saved PDF").click());
+   await advance(59_999);
+   expect(button("Preparing report…")).toBeDisabled();
+   if (reason === "cancel") {
+    act(() => button("Cancel download").click());
+    expect(screen.getByText("PDF download cancelled.")).toHaveAttribute("role", "status");
+   } else {
+    await advance(5);
+    expect(screen.getByText(/PDF download timed out/)).toHaveAttribute("role", "alert");
+   }
+   expect(load.mock.calls[0][1]?.signal?.aborted).toBe(true);
+   expect(load).toHaveBeenCalledTimes(1);
+   expect(button("Download saved PDF")).toBeEnabled();
+   act(() => button("Download saved PDF").click());
+   await settle(first);
+   await advance(50);
+   expect(URL.createObjectURL).not.toHaveBeenCalled();
+   expect(button("Preparing report…")).toBeDisabled();
+   expect(screen.queryByText(/PDF download (cancelled|timed out)/)).toBeNull();
+   expect(load.mock.calls[1][1]?.signal?.aborted).toBe(false);
+   await settle(fresh);
+   expect(button("Download saved PDF")).toBeEnabled();
+   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(1);
+   expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+   expect(load).toHaveBeenCalledTimes(2);
+  } finally {
+   unmount();
+   vi.useRealTimers();
+  }
+ });
+
  it('does not download after closing the card, even when transport ignores abort',async()=>{
   const file=deferred<Blob>();vi.spyOn(reportApi,'savedPdf').mockReturnValue(file.promise);render();await start();
   const card=screen.getByRole('region',{name:'Saved evaluation'});await userEvent.click(within(card).getByRole('button',{name:'Close'}));

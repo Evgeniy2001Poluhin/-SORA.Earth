@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CalculationProvenance, HistoryItem, SavedComparison } from "@/api/endpoints/history";
 import { useAuth } from "@/store/auth";
+import { reportApi, UnconfirmedComparison } from "@/api/endpoints/report";
 import { callsOf } from "@/test/http";
 import { deferred, jsonResponse, renderWithQuery, routeFetch, seedSession, SPECIALIST_A, SPECIALIST_B } from "@/test/utils";
 import { SavedComparisonPage } from "./SavedComparisonPage";
@@ -533,6 +534,24 @@ describe("saved comparison", () => {
       review.resolve(jsonResponse({}));
       vi.useRealTimers();
     }
+  });
+
+  it("cancels the comparison PDF and ignores a stale version error after cancellation", async () => {
+    const held = deferred<Blob>();
+    const load = vi.spyOn(reportApi, "comparisonPdf").mockReturnValueOnce(held.promise);
+    const fetches = serve({});
+    openComparison();
+    const download = await screen.findByRole("button", { name: "Download comparison PDF" });
+    await userEvent.click(download);
+    expect(download).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel download" }));
+    expect(load.mock.calls[0][3].aborted).toBe(true);
+    expect(screen.getByText("PDF download cancelled.")).toHaveAttribute("role", "status");
+    await act(async () => { held.reject(new UnconfirmedComparison()); await Promise.resolve(); });
+    expect(screen.queryByRole("button", { name: "Reload comparison" })).toBeNull();
+    expect(download).toBeEnabled();
+    expect(load).toHaveBeenCalledOnce();
+    expect(callsOf(fetches).map(call => call.method)).toEqual(["GET"]);
   });
 
   it("rejects a ranged comparison before rendering and recovers on an explicit read", async () => {

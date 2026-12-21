@@ -136,7 +136,7 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
   const { original, variant, evidence } = comparison;
   const canEdit = comparison.can_edit_note === true;
   const [storedNote, setStoredNote] = useState(comparison.note);
-  const { download, pending, error, clearError } = usePdfDownload({ canEditNote: canEdit && !!storedNote });
+  const { download, pending, cancel, cancelled, error, clearError } = usePdfDownload({ canEditNote: canEdit && !!storedNote });
   const [reloadRequired, setReloadRequired] = useState(false);
   async function loadBrief(signal: AbortSignal) {
     try {
@@ -190,6 +190,8 @@ function Comparison({ comparison, reload }: { comparison: SavedComparison; reloa
             "SORA_Comparison_" + variant.id + ".pdf")}>
           {pending ? "Preparing report…" : "Download comparison PDF"}
         </button>
+        {pending && <button type="button" className="btn-secondary" onClick={cancel}>Cancel download</button>}
+        {cancelled && <p role="status">PDF download cancelled.</p>}
         {dirty && <p>Save or discard the draft conclusion before downloading.</p>}
         {reloadRequired ? <>
           <p role="alert">Could not verify the displayed conclusion. Reload the comparison before downloading.</p>

@@ -23,6 +23,7 @@ export function usePdfDownload({ canEditNote = false } = {}) {
   const request = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const [pending, setPending] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -34,6 +35,15 @@ export function usePdfDownload({ canEditNote = false } = {}) {
     };
   }, []);
 
+  const cancel = () => {
+    const active = request.current;
+    if (!active) return;
+    request.current = null;
+    active.abort();
+    setPending(false);
+    setCancelled(true);
+  };
+
   const download = async (load: (signal: AbortSignal) => Promise<Blob>, filename: string) => {
     if (!mounted.current || request.current) return;
     const controller = new AbortController();
@@ -41,7 +51,19 @@ export function usePdfDownload({ canEditNote = false } = {}) {
     const isCurrent = () => mounted.current && session.isCurrent(epoch) && !controller.signal.aborted;
     request.current = controller;
     setPending(true);
+    setCancelled(false);
     setError("");
+
+    // Export can take longer than a JSON read. Release the control even if
+    // the transport ignores cancellation or stalls while reading the body.
+    const timer = setTimeout(() => {
+      if (request.current !== controller || !isCurrent()) return;
+      request.current = null;
+      controller.abort();
+      setPending(false);
+      setError("PDF download timed out. Try downloading again.");
+    }, 60_000);
+    controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
 
     try {
       const blob = await load(controller.signal);
@@ -62,10 +84,14 @@ export function usePdfDownload({ canEditNote = false } = {}) {
         setError(downloadError(reason, canEditNote));
       }
     } finally {
+      clearTimeout(timer);
       if (request.current === controller) request.current = null;
       if (isCurrent()) setPending(false);
     }
   };
 
-  return { download, pending, error, clearError: () => setError("") };
+  return { download, pending, cancel, cancelled, error, clearError: () => {
+    setError("");
+    setCancelled(false);
+  } };
 }

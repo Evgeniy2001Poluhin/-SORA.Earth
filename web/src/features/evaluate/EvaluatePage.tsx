@@ -705,7 +705,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
   onCreateVariant: (it: HistoryItem) => void;
 }) {
   const actor = useAuth((s) => s.user);
-  const { download, pending: pdfPending, error: pdfError } = usePdfDownload();
+  const { download, pending: pdfPending, cancel, cancelled, error: pdfError } = usePdfDownload();
   const it = query.data;
   const originalId = it ? linkedOriginalId(it) : null;
   const { formula, identity } = probabilitySource(it?.calculation_provenance);
@@ -775,6 +775,8 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
         onClick={() => void download(signal => reportApi.savedPdf(it.id, { signal }), "SORA_Evaluation_" + it.id + ".pdf")}>
         {pdfPending ? "Preparing report…" : "Download saved PDF"}
       </button>
+      {pdfPending && <button type="button" className="ev-retry ev-cancel" onClick={cancel}>Cancel download</button>}
+      {cancelled && <p role="status">PDF download cancelled.</p>}
       {pdfError && <p role="alert">{pdfError}</p>}
       {complete && !ambiguous && isMacroV1(it.calculation_provenance) && (
         <p className="ev-save-note">

@@ -88,7 +88,15 @@
 .cmp-saved-table thead th{color:var(--muted);font-weight:500;}
 .cmp-saved-table td{font-variant-numeric:tabular-nums;}
 @media (max-width:600px){.cmp-saved-table{padding:12px;}.cmp-saved-table th,.cmp-saved-table td{font-size:13px;}}
-.cmp-report-actions{margin-bottom:20px;}
+.cmp-report-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:20px;}
+.cmp-report-actions p{flex-basis:100%;}
+.cmp-report-actions button,.cmp-conclusion-actions button{min-height:44px;}
+.cmp-page .btn-secondary{padding:8px 16px;border:1px solid var(--planet);border-radius:10px;
+  color:var(--text);background:var(--bg-2);font:inherit;font-weight:600;cursor:pointer;}
+.cmp-page .btn-secondary:hover:not(:disabled){border-color:currentColor;}
+.cmp-page .btn-secondary:focus-visible{outline:2px solid currentColor;outline-offset:3px;}
+.cmp-page .btn-secondary:disabled,.cmp-report-actions .btn-primary:disabled{opacity:.65;cursor:not-allowed;}
+@media (max-width:480px){.cmp-report-actions button,.cmp-conclusion-actions button{width:100%;}}
 .cmp-report-actions p{margin:8px 0 0;color:var(--text);font-size:13px;}
 .cmp-decision{margin-bottom:20px;overflow-wrap:anywhere;}
 .cmp-decision h2{margin:0 0 12px;font-size:20px;}
