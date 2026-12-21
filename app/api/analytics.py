@@ -80,7 +80,12 @@ async def monte_carlo_simulation(req: MonteCarloRequest, _: None = Depends(monte
 
 
 @router.post("/model-compare", summary="Compare all ML models on a project")
-async def model_compare(project: Annotated[ModelCompareRequest, WrapValidator(_comparison_body)]):
+async def model_compare(project: Annotated[ModelCompareRequest, WrapValidator(_comparison_body)], response: Response):
+    """Compare estimates of an administrative proxy for one project.
+
+    best_model names the highest score in this response, not the most accurate
+    model. The real outcome of the project has not been independently validated.
+    """
     # The real models, not hand-written linear formulas (#323). This used to
     # compute four "probabilities" from a weighted sum of the inputs and label
     # them RandomForest / XGBoost / NeuralNet / StackingEnsemble -- numbers with
@@ -88,7 +93,8 @@ async def model_compare(project: Annotated[ModelCompareRequest, WrapValidator(_c
     # runs the same models the prediction routes do, through the shared blend, so
     # a change to a model shows here too.
     import app.main as m
-    from app.api.predict import _base_probabilities, _blend
+    from app.api.evaluate import NO_STORE
+    from app.api.predict import _base_probabilities, _blend, _snapshot_features, _snapshot_threshold
     from app.validators import ProjectInput as LegacyProjectInput
 
     legacy = LegacyProjectInput(
@@ -97,18 +103,16 @@ async def model_compare(project: Annotated[ModelCompareRequest, WrapValidator(_c
     )
     # Capture the forest, its transform and its threshold before a reload
     # can replace the individual compatibility globals.
-    current = m.champion
-    if current is None or current.model is None or current.scaler is None:
-        raise HTTPException(503, "Forest unavailable")
-    feats_9 = m.make_features(legacy, feature_scaler=current.scaler)
-    feats_7 = m.make_features_xgb(legacy)
+    response.headers.update(NO_STORE)
+    current, network = m.champion, m.nn_model
+    thr = _snapshot_threshold(current)
+    feats_9 = _snapshot_features(m, legacy, current)
 
     # RandomForest, and neural network only when its weights are loaded (#320).
     # XGBoost removed (FINDING-9): returns constant 93.73%. The ensemble is the
     # blend of whatever ran, as /predict/stacking serves it.
-    probabilities = _base_probabilities(current.model, m.xgb_model, m.nn_model, feats_9, feats_7)
+    probabilities = _base_probabilities(current.model, None, network, feats_9, None)
     ens_p = _blend(probabilities)
-    thr = current.best_threshold
 
     display = {"rf": "RandomForest", "nn": "NeuralNet"}
     models = {
