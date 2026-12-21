@@ -40,8 +40,12 @@ describe("UncertaintyCard in mock mode", () => {
   it("renders the mean probability and tree vote", async () => {
     renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
 
-    // The card shows "{votes_for} of {n_trees} trees vote for success".
-    await waitFor(() => expect(screen.getByText(/trees vote for success/)).toBeInTheDocument(), { timeout: 3000 });
+    // The card shows "{votes_for} of {n_trees} trees vote positive (score ≥ 50%)".
+    await waitFor(() => expect(screen.getByText(/trees vote positive/)).toBeInTheDocument(), { timeout: 3000 });
+    expect(screen.getByText(/trees vote positive/)).toHaveTextContent("score ≥ 50%");
+    expect(screen.getByText(/administrative status and closing date/)).toBeVisible();
+    expect(screen.getByText(/does not establish project success/)).toBeVisible();
+    expect(screen.queryByText(/trees vote for success/)).not.toBeInTheDocument();
     // The mean probability is shown as a percentage.
     expect(screen.getByText(/72\.3%/)).toBeInTheDocument();
   });

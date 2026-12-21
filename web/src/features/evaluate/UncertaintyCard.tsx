@@ -112,8 +112,12 @@ export function UncertaintyCard({ payload, evaluation, revision }: Props) {
           </div>
           <div className="muted">Mean probability across trees</div>
           <div style={{ color: "var(--muted)" }}>
-            {trees?.votes_for} of {trees?.n_trees} trees vote for success
+            {trees?.votes_for} of {trees?.n_trees} trees vote positive (score ≥ 50%)
           </div>
+          <p className="uc-explanation">
+            The model estimates a label based on administrative status and closing date.
+            Agreement among trees does not establish project success.
+          </p>
         </div>
       ) : (
         <>

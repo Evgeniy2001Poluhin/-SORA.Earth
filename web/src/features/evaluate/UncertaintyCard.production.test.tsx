@@ -69,7 +69,7 @@ describe("UncertaintyCard on the production path", () => {
 
     expect(callsOf(fetchStub)).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Retry tree vote" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/trees vote for success/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/trees vote positive/)).not.toBeInTheDocument();
   });
 
   it("preserves valid zero and fractional inputs", async () => {
@@ -83,11 +83,11 @@ describe("UncertaintyCard on the production path", () => {
   it("clears old votes and prevents retry when inputs become invalid", async () => {
     const fetchStub = stubJson(SERVER_UNCERTAINTY);
     const { rerender } = renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
-    expect(await screen.findByText("20 of 33 trees vote for success")).toBeInTheDocument();
+    expect(await screen.findByText("20 of 33 trees vote positive (score ≥ 50%)")).toBeInTheDocument();
 
     rerender(<UncertaintyCard payload={{ ...PAYLOAD, co2_reduction_tons_per_year: undefined }} />);
     expect(screen.getByRole("status")).toHaveTextContent(/check the project inputs/i);
-    expect(screen.queryByText("20 of 33 trees vote for success")).not.toBeInTheDocument();
+    expect(screen.queryByText("20 of 33 trees vote positive (score ≥ 50%)")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry tree vote" })).not.toBeInTheDocument();
     expect(callsOf(fetchStub)).toHaveLength(1);
   });
@@ -109,7 +109,7 @@ describe("UncertaintyCard on the production path", () => {
 
     const { container } = renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
 
-    await waitFor(() => expect(screen.getByText("20 of 33 trees vote for success")).toBeInTheDocument(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByText("20 of 33 trees vote positive (score ≥ 50%)")).toBeInTheDocument(), { timeout: 3000 });
     expect(screen.getByText("60.0%")).toBeInTheDocument();
     // The badge reads the spread of the tree votes, not a confidence level (F033).
     expect(screen.getByText("MEDIUM TREE AGREEMENT")).toBeInTheDocument();
@@ -157,7 +157,7 @@ describe("UncertaintyCard on the production path", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("No usable tree votes were returned.");
     expect(screen.getByRole("button", { name: "Retry tree vote" })).toBeVisible();
-    expect(container.textContent ?? "").not.toMatch(/\d+\.\d%|trees vote for success/);
+    expect(container.textContent ?? "").not.toMatch(/\d+\.\d%|trees vote positive/);
   });
 
   it("counts a tree at the threshold as a yes and hides contradictory agreement", async () => {
@@ -167,7 +167,7 @@ describe("UncertaintyCard on the production path", () => {
       confidence: "low",
     });
     renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
-    expect(await screen.findByText("4 of 4 trees vote for success")).toBeVisible();
+    expect(await screen.findByText("4 of 4 trees vote positive (score ≥ 50%)")).toBeVisible();
     expect(screen.queryByText(/TREE AGREEMENT/)).not.toBeInTheDocument();
   });
 
@@ -186,7 +186,7 @@ describe("UncertaintyCard on the production path", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Tree vote is unavailable.");
     expect(callsOf(stub)).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: "Retry tree vote" }));
-    expect(await screen.findByText("20 of 33 trees vote for success")).toBeVisible();
+    expect(await screen.findByText("20 of 33 trees vote positive (score ≥ 50%)")).toBeVisible();
     expect(callsOf(stub)).toHaveLength(2);
   });
 
@@ -202,7 +202,7 @@ describe("UncertaintyCard on the production path", () => {
     expect(screen.queryByText("60.0%")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Retry tree vote" }));
-    expect(await screen.findByText("20 of 33 trees vote for success")).toBeInTheDocument();
+    expect(await screen.findByText("20 of 33 trees vote positive (score ≥ 50%)")).toBeInTheDocument();
     expect(screen.getByText("Mean probability across trees")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
@@ -289,6 +289,6 @@ describe("UncertaintyCard on the production path", () => {
     renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
 
     await waitFor(() => expect(screen.getByText("0.0%")).toBeInTheDocument(), { timeout: 3000 });
-    expect(screen.getByText(`0 of ${unanimousNo.tree_distribution.n_trees} trees vote for success`)).toBeInTheDocument();
+    expect(screen.getByText(`0 of ${unanimousNo.tree_distribution.n_trees} trees vote positive (score ≥ 50%)`)).toBeInTheDocument();
   });
 });
