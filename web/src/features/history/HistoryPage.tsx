@@ -1,8 +1,8 @@
 import { fmtMoney, isEsgScore, recordedScore } from "@/lib/format";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useLocation, useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { canRetryHistoryRead, historyApi, IncompleteHistoryError } from "../../api/endpoints/history";
 import type { HistoryParams } from "../../api/endpoints/history";
 import { ApiError } from "@/api/client";
@@ -16,11 +16,33 @@ const PAGE = 20;
 const RISKS: Array<"LOW" | "MED" | "HIGH"> = ["LOW", "MED", "HIGH"];
 
 export default function HistoryPage() {
+  const entry = useLocation().key;
+  const epoch = useAuth((s) => s.epoch);
+  const account = useAuth((s) => s.user?.user_id);
+  return <HistoryView key={JSON.stringify([epoch, account, entry])} entry={entry} />;
+}
+
+function HistoryView({ entry }: { entry: string }) {
   const nav = useNavigate();
-  const [params, setParams] = useState<HistoryParams>({ limit: PAGE, offset: 0 });
+  const client = useQueryClient();
   const user = useAuth((s) => s.user);
   const phase = useAuth((s) => s.phase);
   const epoch = useAuth((s) => s.epoch);
+  // Only a short return from a snapshot to this browser entry restores the
+  // selection. No filter values in URLs, history.state or persistent storage.
+  const returnKey = useMemo(() => ["history-return", epoch, user?.user_id, entry],
+    [epoch, user?.user_id, entry]);
+  const [params, setParams] = useState<HistoryParams>(() =>
+    client.getQueryData<HistoryParams>(returnKey) ?? { limit: PAGE, offset: 0 });
+  useEffect(() => {
+    client.removeQueries({ queryKey: returnKey, exact: true });
+  }, [client, returnKey]);
+
+  function openSnapshot(id: number) {
+    client.setQueryData(returnKey, params);
+    nav("/evaluate?snapshot=" + id);
+  }
+
   // Server state belongs to the query cache, not to an effect that writes state.
   // Keyed by account and session generation, so one account's rows are never
   // served from the cache to the next, even within staleTime; and not sent
@@ -174,7 +196,7 @@ export default function HistoryPage() {
             <button
               key={it.id}
               className="hist-row hist-item"
-              onClick={() => nav("/evaluate?snapshot=" + it.id)}
+              onClick={() => openSnapshot(it.id)}
             >
               <div className="tn hist-time">{formatSavedAt(it)}</div>
               <div className="hist-project">
