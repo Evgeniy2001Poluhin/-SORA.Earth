@@ -53,7 +53,7 @@ export default function MapPage() {
   const [selectedCode, selectCode] = useState("");
   const [hover, setHover] = useState<{code: string; x: number; y: number} | null>(null);
   const queryClient = useQueryClient();
-  const { data, isLoading, error, dataUpdatedAt } = useQuery({
+  const { data, isLoading, isPaused, error, dataUpdatedAt } = useQuery({
     queryKey: MAP_KEY,
     queryFn: () => api<MapData>("/map/countries"),
   });
@@ -66,12 +66,18 @@ export default function MapPage() {
   // alone, so a failing server is retried on the clock's schedule and not in a loop.
   useEffect(() => {
     const state = queryClient.getQueryState<MapData>(MAP_KEY);
-    if (!state || state.fetchStatus === "fetching") return;
+    // A paused request resumes on reconnect. Do not replace it on each clock tick.
+    if (!state || state.fetchStatus !== "idle") return;
     if (expiredSinceFetch(expiryDatesOfPayload(state.data), nowMs, state.dataUpdatedAt) === null) return;
     void queryClient.invalidateQueries({ queryKey: MAP_KEY });
   }, [nowMs, queryClient]);
 
-  if (isLoading) return <div className="map-page"><p className="muted">Loading map...</p></div>;
+  if (isPaused && (!data || error)) {
+    return <div className="map-page"><p role="status" className="map-expiry-notice">
+      Offline. The country map will load when you reconnect.
+    </p></div>;
+  }
+  if (isLoading) return <div className="map-page"><p className="muted" role="status">Loading map...</p></div>;
   // The data held predates an expiry and the refresh after it failed: say so, and show no score.
   const expiredOn = expiredSinceFetch(expiryDates, nowMs, dataUpdatedAt);
   if (error && expiredOn !== null) {
@@ -120,7 +126,12 @@ export default function MapPage() {
               {data.earliest_expiry ?? "unknown"}.
             </p>
           )}
-          {expiryNotice !== null && (
+          {isPaused ? (
+            <p className="map-scope map-expiry-notice" role="status">
+              Offline. {expiredOn !== null && `Scores using inputs that expired on ${expiredOn} (UTC) are hidden. `}
+              The map will refresh when you reconnect.
+            </p>
+          ) : expiryNotice !== null && (
             <p className="map-scope map-expiry-notice" role="alert">{expiryNotice}</p>
           )}
         </div>
