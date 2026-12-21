@@ -52,6 +52,25 @@ function isUsableDistribution(data: MCData | undefined, expectedRuns?: number): 
   return data.reason_code === "partial_sample" || (data.status === undefined && data.reason_code == null);
 }
 
+// The text view and the bars share one interval calculation. Trim API padding
+// outside the sample, preserving empty gaps and the inclusive final endpoint.
+function visibleBins(data: MCData) {
+  const { counts, edges } = data.histogram;
+  return counts.flatMap((count, i) => {
+    const lo = Math.max(data.min, edges[i]);
+    const hi = Math.min(data.max, edges[i + 1]);
+    const inclusive = i === counts.length - 1 || data.max < edges[i + 1];
+    if (lo > hi || (lo === hi && !inclusive)) return [];
+    const overlaps = count > 0 && lo <= data.p90 && (hi > data.p10 || (inclusive && hi === data.p10));
+    const interval = lo === hi
+      ? `ESG score ${lo.toFixed(2)}`
+      : `${lo.toFixed(2)} ≤ ESG score ${inclusive ? "≤" : "<"} ${hi.toFixed(2)}`;
+    const label = `${interval} · ${count} ${count === 1 ? "simulation" : "simulations"}`;
+    const position = count === 0 ? "Empty interval" : overlaps ? "Overlaps P10–P90" : "Outside P10–P90";
+    return [{ i, label, count, position, overlaps }];
+  });
+}
+
 export default function MonteCarlo(props: Props) {
   const { data: raw, loading, failure, onRun } = props;
   const data = !loading && !failure && isUsableDistribution(raw, props.expectedRuns) ? raw : undefined;
@@ -59,12 +78,8 @@ export default function MonteCarlo(props: Props) {
     : failure === "unconfirmed" ? "Simulation results could not be confirmed."
     : raw !== undefined && !data ? "No usable simulation distribution was returned."
     : null;
-  const max = useMemo(() => {
-    if (!data) return 1;
-    let m = 1;
-    for (const c of data.histogram.counts) if (c > m) m = c;
-    return m;
-  }, [data]);
+  const bins = useMemo(() => data ? visibleBins(data) : [], [data]);
+  const max = bins.reduce((largest, bin) => Math.max(largest, bin.count), 1);
 
   return (
     <div className="mc">
@@ -108,29 +123,17 @@ export default function MonteCarlo(props: Props) {
           </div>
 
           <div className="mc-hist" role="group" aria-label="Simulations by ESG score">
-            {data.histogram.counts.map((count, i, counts) => {
-              const { edges } = data.histogram;
-              const lo = Math.max(data.min, edges[i]);
-              const hi = Math.min(data.max, edges[i + 1]);
-              const inclusive = i === counts.length - 1 || data.max < edges[i + 1];
-              // Drop padding beyond the sample. Empty bins inside it remain gaps.
-              if (lo > hi || (lo === hi && !inclusive)) return null;
-              const overlaps = count > 0 && lo <= data.p90 && (hi > data.p10 || (inclusive && hi === data.p10));
-              const interval = lo === hi
-                ? `ESG score ${lo.toFixed(2)}`
-                : `${lo.toFixed(2)} ≤ ESG score ${inclusive ? "≤" : "<"} ${hi.toFixed(2)}`;
-              const label = `${interval} · ${count} ${count === 1 ? "simulation" : "simulations"}`;
-              return (
-                <div
-                  key={i}
-                  role="img"
-                  aria-label={label}
-                  className={"mc-bar" + (overlaps ? " in" : "")}
-                  style={{ height: (count / max) * 100 + "%" }}
-                  title={label}
-                />
-              );
-            })}
+            {bins.map(({ i, count, label, position, overlaps }) => (
+              <div
+                key={i}
+                role="img"
+                aria-label={label}
+                aria-description={position}
+                className={"mc-bar" + (overlaps ? " in" : "")}
+                style={{ height: (count / max) * 100 + "%" }}
+                title={label}
+              />
+            ))}
           </div>
 
           <div className="mc-axis">
@@ -143,9 +146,8 @@ export default function MonteCarlo(props: Props) {
 
           <div>
             <div className="mc-legend">
-              <span className="dot in"></span> Bars overlapping the {isMock ? "P10–P90 demo range" : "P10–P90 input-sensitivity band"}
-              <span className="sep">  </span>
-              <span className="dot"></span> Outside the band
+              <span><i className="dot in" />Bars overlapping the {isMock ? "P10–P90 demo range" : "P10–P90 input-sensitivity band"}</span>
+              <span><i className="dot" />Outside the band</span>
             </div>
             {/* The band is percentiles of the score under perturbed inputs.
                 It is not a forecast interval, and it says so on the page. */}
@@ -155,6 +157,14 @@ export default function MonteCarlo(props: Props) {
                 : "How the score moves when inputs are perturbed, not a forecast interval."}
             </div>
           </div>
+          <details className="mc-intervals">
+            <summary>Score intervals and simulation counts</summary>
+            <ul>
+              {bins.map(({ i, label, position }) => (
+                <li key={i}><span>{label}</span><span>{position}</span></li>
+              ))}
+            </ul>
+          </details>
         </>
       )}
     </div>

@@ -125,6 +125,8 @@ describe("WhatIf on the production path", () => {
     // precedes Budget (1.5). Each label is the change the server applied.
     const labels = Array.from(container.querySelectorAll(".wi-lbl")).map((n) => n.textContent);
     expect(labels).toEqual(["CO2 +20 t/yr", "Social +2", "Budget +$30,000"]);
+    expect(container.querySelectorAll(".wi-bar.pos")).toHaveLength(2);
+    expect(container.querySelectorAll(".wi-bar.neg")).toHaveLength(1);
   });
 
   it("labels each row with the change the server applied, not a fixed description", async () => {
@@ -344,6 +346,8 @@ describe("WhatIf on the production path", () => {
     expect(await screen.findByText("Social +2")).toBeVisible();
     expect(container.querySelectorAll(".wi-row")).toHaveLength(1);
     expect(screen.getByText("+0.00")).toBeVisible();
+    expect(container.querySelector(".wi-bar")).toHaveClass("neutral");
+    expect(container.querySelector(".wi-bar")).toHaveStyle({ width: "0%" });
     expect(screen.getByRole("alert")).toHaveTextContent(/could not be verified/);
     expect(callsOf(fetch)).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: "Retry sensitivity" }));

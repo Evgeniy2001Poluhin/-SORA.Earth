@@ -248,7 +248,7 @@ export function WhatIf({ form, lastRun }: Props) {
           <div key={t.key} className="wi-row">
             <div className="wi-lbl mono">{t.label}</div>
             <div className="wi-track">
-              <div className={"wi-bar "+(t.delta>=0?"pos":"neg")}
+              <div className={"wi-bar " + (t.delta === 0 ? "neutral" : t.delta > 0 ? "pos" : "neg")}
                    style={{width:`${(t.abs/maxAbs)*100}%`}}/>
             </div>
             <div className="wi-val tabular">{t.delta>=0?"+":""}{t.delta.toFixed(2)}</div>

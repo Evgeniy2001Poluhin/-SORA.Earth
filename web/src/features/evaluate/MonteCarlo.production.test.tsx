@@ -223,6 +223,15 @@ describe("MonteCarlo on the production path", () => {
     );
     const flags = Array.from(container.querySelectorAll(".mc-bar"), bar => bar.classList.contains("in"));
     expect(flags).toEqual([false, true, true, true, false]);
+    const rows = container.querySelectorAll(".mc-intervals li");
+    expect(rows).toHaveLength(flags.length);
+    rows.forEach((row, i) => {
+      const bar = container.querySelectorAll(".mc-bar")[i];
+      const position = flags[i] ? "Overlaps P10–P90" : "Outside P10–P90";
+      expect(bar).toHaveAttribute("aria-description", position);
+      expect(row).toHaveTextContent(bar.getAttribute("aria-label")!);
+      expect(row).toHaveTextContent(position);
+    });
   });
 
   it("keeps a real maximum at an internal edge and drops empty API padding", () => {
@@ -235,6 +244,7 @@ describe("MonteCarlo on the production path", () => {
     expect(bars).toHaveLength(3);
     expect(bars[2]).toHaveAccessibleName("ESG score 100.00 · 1 simulation");
     expect(bars[2]).toHaveClass("in");
+    expect(container.querySelectorAll(".mc-intervals li")).toHaveLength(3);
     expect(container.querySelector(".mc-axis")).toHaveTextContent("99.98");
   });
 
