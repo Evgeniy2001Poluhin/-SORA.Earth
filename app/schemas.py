@@ -140,6 +140,7 @@ class ForecastPoint(BaseModel):
 class HistoryPoint(BaseModel):
     ds: str
     y: float
+    is_observed: Optional[bool] = Field(None, description="True for a recorded daily mean, false for interpolation, null if unknown.")
 
 
 class ForecastResponse(BaseModel):

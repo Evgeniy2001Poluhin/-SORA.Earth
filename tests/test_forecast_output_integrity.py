@@ -1,0 +1,102 @@
+"""API boundary checks for untrusted forecaster output (no model fits)."""
+
+import asyncio
+
+import pandas as pd
+import pytest
+
+from app.api import forecast as forecast_api
+from app.services.forecasting.base import ForecastResult
+
+
+def _series():
+    return pd.DataFrame({
+        "ds": pd.date_range("2026-01-01", periods=4, freq="D"),
+        "y": [40.0, 42.0, 44.0, 46.0],
+        "is_observed": [True, False, True, True],
+    })
+
+
+def _result(*, dates=None, yhat=None, lower=None, upper=None, confidence="high"):
+    return ForecastResult(
+        dates=dates or ["2026-01-05", "2026-01-06"],
+        yhat=yhat or [55.0, 56.0],
+        yhat_lower=lower or [50.0, 51.0],
+        yhat_upper=upper or [60.0, 61.0],
+        model_name="Ensemble",
+        model_version="test",
+        confidence=confidence,
+        metadata={"interval_level": 0.9},
+    )
+
+
+def _run(monkeypatch, result, *, horizon=2):
+    saved = []
+    monkeypatch.setattr(forecast_api.np, "polyfit", lambda *args: [2.0, 40.0])
+    monkeypatch.setattr(forecast_api, "_query_time_series", lambda *_: _series())
+    monkeypatch.setattr(forecast_api, "_fit_and_predict", lambda *args: result)
+    monkeypatch.setattr(
+        forecast_api, "_store_forecast_history",
+        lambda **kwargs: saved.append(kwargs),
+    )
+    response = asyncio.run(forecast_api.forecast(
+        horizon=horizon, metric="score", model="ensemble", country=None, db=object()
+    ))
+    return response, saved
+
+
+@pytest.mark.parametrize("bad", [
+    _result(yhat=[float("nan"), 56.0]),
+    _result(upper=[float("inf"), 61.0]),
+    _result(lower=[65.0, 50.0]),
+    _result(yhat=[True, 56.0]),
+    _result(yhat=[55.0]),  # inconsistent horizon lengths
+    _result(dates=["2026-01-05", "2026-01-07"]),  # skipped forecast day
+    _result(dates=["2026-01-04", "2026-01-05"]),  # overlaps observed history
+])
+def test_invalid_model_output_is_not_returned_or_persisted(monkeypatch, bad):
+    response, saved = _run(monkeypatch, bad)
+
+    assert response.model == "LinearTrend"
+    assert len(response.forecast) == 2
+    assert saved == []
+
+
+def test_clipped_forecast_persists_response_confidence(monkeypatch):
+    response, saved = _run(monkeypatch, _result(
+        yhat=[120.0, 121.0], lower=[110.0, 111.0], upper=[130.0, 131.0],
+        confidence="high",
+    ))
+
+    assert [point.yhat for point in response.forecast] == [100.0, 100.0]
+    assert response.confidence == "low"
+    assert len(saved) == 1
+    assert saved[0]["forecast"] == response.forecast
+    assert saved[0]["confidence"] == response.confidence
+
+
+def test_valid_output_keeps_dates_and_interval(monkeypatch):
+    response, saved = _run(monkeypatch, _result(confidence="medium"))
+
+    assert [p.is_observed for p in response.history] == [True, False, True, True]
+    assert [point.ds for point in response.forecast] == ["2026-01-05", "2026-01-06"]
+    assert [(p.yhat_lower, p.yhat, p.yhat_upper) for p in response.forecast] == [
+        (50.0, 55.0, 60.0), (51.0, 56.0, 61.0),
+    ]
+    assert len(saved) == 1
+    assert saved[0]["forecast"] == response.forecast
+    assert saved[0]["confidence"] == response.confidence == "medium"
+
+
+@pytest.mark.parametrize(("metric", "expected"), [
+    ("co2_reduction", [48.0, 50.0]),
+    ("prob", [1.0, 1.0]),
+    ("score", [48.0, 50.0]),
+])
+def test_linear_units(monkeypatch, metric, expected):
+    # Known coefficients, no training or real data.
+    monkeypatch.setattr(forecast_api.np, "polyfit", lambda *args: [2.0, 40.0])
+    result = forecast_api._linear_forecast(_series(), 2, metric, [])
+    assert [point.yhat for point in result.forecast] == expected
+    assert [point.yhat_upper for point in result.forecast] == expected
+    assert [point.yhat_lower for point in result.forecast] == expected

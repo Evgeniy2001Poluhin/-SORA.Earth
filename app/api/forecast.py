@@ -2,6 +2,8 @@
 
 import asyncio
 import hashlib
+import math
+from numbers import Real
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -104,6 +106,26 @@ def _fit_and_predict(model_name: str, metric: str, df: pd.DataFrame, horizon: in
     return forecaster.predict(horizon)
 
 
+# The linear fallback and the main path must agree on units. Tonnes per
+# year have no probability ceiling.
+_UPPER_LIMIT = {"score": 100.0, "prob": 1.0, "co2_reduction": float("inf")}
+
+
+def _verify_prediction(result, model: str, last_day, horizon: int) -> None:
+    """Reject incomplete or misaligned series before zip, clipping or storage."""
+    if result.model_name.lower() != model:
+        raise ValueError("Unexpected forecast model")
+    series = (result.dates, result.yhat, result.yhat_lower, result.yhat_upper)
+    if any(len(values) != horizon for values in series):
+        raise ValueError("Incomplete forecast horizon")
+    for day, (ds, y, lower, upper) in enumerate(zip(*series), 1):
+        if ds != (last_day + timedelta(days=day)).isoformat():
+            raise ValueError("Unexpected forecast date")
+        if not all(isinstance(v, Real) and not isinstance(v, bool) and math.isfinite(v)
+                   for v in (y, lower, upper)) or lower > upper:
+            raise ValueError("Invalid forecast estimate or interval")
+
+
 @router.get("/forecast", response_model=ForecastResponse)
 async def forecast(
     horizon: int = Query(30, ge=1, le=180, description="Days ahead to forecast"),
@@ -122,8 +144,11 @@ async def forecast(
     if df.empty:
         return ForecastResponse(history=[], forecast=[], model="linear-trend", metric=metric)
 
-    history = [HistoryPoint(ds=str(d.date()), y=round(float(v), 3))
-               for d, v in zip(df["ds"], df["y"])]
+    history = [
+        HistoryPoint(ds=row.ds.date().isoformat(), y=round(float(row.y), 3),
+                     is_observed=getattr(row, "is_observed", None))
+        for row in df.itertuples(index=False)
+    ]
 
     if len(df) < 3:
         return ForecastResponse(history=history, forecast=[], model="linear-trend", metric=metric)
@@ -141,16 +166,9 @@ async def forecast(
                     _executor, partial(_fit_and_predict, m, metric, df, horizon, country)
                 )
 
-                # Clip predictions to valid range based on metric type
-                if metric == "score":
-                    lo, hi = 0.0, 100.0
-                    min_ci_width = 5.0  # Minimum CI width for score (±2.5 points)
-                elif metric == "prob":
-                    lo, hi = 0.0, 1.0
-                    min_ci_width = 0.1  # Minimum CI width for probability (±5%)
-                else:  # co2_reduction
-                    lo, hi = 0.0, float('inf')
-                    min_ci_width = 10.0  # Minimum CI width for CO2 (±5 tons)
+                _verify_prediction(result, m, df["ds"].iloc[-1].date(), horizon)
+                lo, hi = 0.0, _UPPER_LIMIT[metric]
+                min_ci_width = {"score": 5.0, "prob": 0.1, "co2_reduction": 10.0}[metric]
 
                 forecast_pts = []
                 clipped_count = 0
@@ -204,8 +222,8 @@ async def forecast(
                     horizon=horizon,
                     country=country,
                     forecast=forecast_pts,
-                    confidence=result.confidence,
-                    metadata=result.metadata
+                    confidence=response.confidence,
+                    metadata=response.metadata
                 )
 
                 return response
@@ -257,7 +275,7 @@ def _linear_forecast(
     fut_x = np.arange(last_day + 1, last_day + 1 + horizon, dtype=float)
     yhat = fit(fut_x)
 
-    lo, hi = (0.0, 100.0) if metric == "score" else (0.0, 1.0)
+    lo, hi = 0.0, _UPPER_LIMIT[metric]
 
     forecast_pts = [
         ForecastPoint(
@@ -458,28 +476,22 @@ def get_latest_forecast_metrics(
     from app.database import ForecastModelMetrics
     from sqlalchemy import func
 
-    # Get latest record for each metric_name + model_type combination
-    subquery = (
+    # Rank only successful rows. A join on the maximum timestamp alone
+    # would bring a failed row back when two runs have the same timestamp.
+    metrics = ForecastModelMetrics
+    ranked = (
         db.query(
-            ForecastModelMetrics.metric_name,
-            ForecastModelMetrics.model_type,
-            func.max(ForecastModelMetrics.trained_at).label('max_trained_at')
+            metrics.id,
+            func.row_number().over(
+                partition_by=(metrics.metric_name, metrics.model_type),
+                order_by=(metrics.trained_at.desc(), metrics.id.desc()),
+            ).label("position"),
         )
-        .filter(ForecastModelMetrics.status == 'success')
-        .group_by(ForecastModelMetrics.metric_name, ForecastModelMetrics.model_type)
+        .filter(metrics.status == "success")
         .subquery()
     )
-
-    records = (
-        db.query(ForecastModelMetrics)
-        .join(
-            subquery,
-            (ForecastModelMetrics.metric_name == subquery.c.metric_name) &
-            (ForecastModelMetrics.model_type == subquery.c.model_type) &
-            (ForecastModelMetrics.trained_at == subquery.c.max_trained_at)
-        )
-        .all()
-    )
+    records = (db.query(metrics).join(ranked, metrics.id == ranked.c.id)
+               .filter(ranked.c.position == 1).all())
 
     # Group by metric_name, then model_type
     result = {}

@@ -282,6 +282,57 @@ def test_get_latest_forecast_metrics_with_data(client):
             db.close()
 
 
+def test_latest_forecast_metrics_selects_newest_success_by_timestamp_and_id(client):
+    """Latest metrics should use the greatest successful (trained_at, id)."""
+    from app.database import ForecastModelMetrics, SessionLocal
+
+    metric_name = "test_latest_tie_break_20261217"
+    trained_at = datetime(2026, 12, 17, 12, 0, 0)
+    db = SessionLocal()
+    metric_ids = []
+    try:
+        # Add the failed row last so insertion order cannot make it win.
+        rows = [
+            ForecastModelMetrics(
+                trained_at=trained_at, metric_name=metric_name,
+                model_type="ensemble", train_samples=10, mae=1.0,
+                rmse=1.1, status="success",
+            ),
+            ForecastModelMetrics(
+                trained_at=trained_at, metric_name=metric_name,
+                model_type="ensemble", train_samples=20, mae=2.0,
+                rmse=2.1, status="success",
+            ),
+            ForecastModelMetrics(
+                trained_at=trained_at, metric_name=metric_name,
+                model_type="ensemble", train_samples=30, mae=9.0,
+                rmse=9.1, status="failed",
+            ),
+        ]
+        db.add_all(rows)
+        db.commit()
+        metric_ids = [row.id for row in rows]
+        expected = max(rows[:2], key=lambda row: row.id)
+        expected_stats = (expected.mae, expected.train_samples)
+    finally:
+        db.close()
+
+    try:
+        response = client.get("/api/v1/forecast/metrics/latest")
+        assert response.status_code == 200
+        metrics = response.json()[metric_name]["ensemble"]
+        assert (metrics["mae"], metrics["train_samples"]) == expected_stats
+    finally:
+        db = SessionLocal()
+        try:
+            db.query(ForecastModelMetrics).filter(
+                ForecastModelMetrics.id.in_(metric_ids)
+            ).delete(synchronize_session=False)
+            db.commit()
+        finally:
+            db.close()
+
+
 def test_scheduled_pretrain_logs_metrics(monkeypatch):
     """Test that scheduled_pretrain_forecast_models logs metrics to database."""
     from app.scheduler import scheduled_pretrain_forecast_models
