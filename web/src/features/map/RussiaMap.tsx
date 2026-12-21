@@ -5,6 +5,7 @@ import { useEffect, useState, useMemo } from "react";
 import "leaflet/dist/leaflet.css";
 import "./map.css";
 import { ResizeMap } from "./ResizeMap";
+import { useBasemap } from "./useBasemap";
 import { TILE_URL, TILE_ATTRIBUTION, TILE_MAX_NATIVE_ZOOM } from "./tiles";
 import { esgColor } from "./regionScale";
 import { FD_COLORS, type RussianRegion, type EnrichedRussianRegion } from "@/data/russia_regions";
@@ -39,6 +40,7 @@ interface Props {
 }
 
 export default function RussiaMap({ height = 560, mode, onSelect, visible, selectedCode }: Props) {
+  const { ref: tileRef, eventHandlers: tileEvents, notice } = useBasemap("ru");
   const [geo, setGeo] = useState<FeatureCollection<Geometry, { code: string }> | null>(null);
   useEffect(() => {
     fetch("/geo/russia.geo.json").then(r => r.json()).then(setGeo).catch(() => setGeo(null));
@@ -105,6 +107,8 @@ export default function RussiaMap({ height = 560, mode, onSelect, visible, selec
         <FitOnMount />
         <ResizeMap focus={visible.length === 1 ? visible[0] : visible.find(r => r.code === selectedCode)} />
         <TileLayer
+          ref={tileRef}
+          eventHandlers={tileEvents}
           url={TILE_URL}
           attribution={TILE_ATTRIBUTION}
           maxNativeZoom={TILE_MAX_NATIVE_ZOOM}
@@ -132,6 +136,7 @@ export default function RussiaMap({ height = 560, mode, onSelect, visible, selec
           );
         })}
       </MapContainer>
+      {notice}
     </div>
   );
 }

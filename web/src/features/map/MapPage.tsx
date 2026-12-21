@@ -12,6 +12,7 @@ import { evaluationCountriesQuery } from "@/api/endpoints/evaluate";
 import { session } from "@/lib/session";
 import "./map.css";
 import { ResizeMap } from "./ResizeMap";
+import { useBasemap } from "./useBasemap";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import RussiaMapModal from "./RussiaMapModal";
 import CountryTooltipBody from "./CountryTooltipBody";
@@ -53,6 +54,7 @@ function expiryDatesOfPayload(payload: MapData | undefined): string[] {
 }
 
 export default function MapPage() {
+  const { ref: tileRef, eventHandlers: tileEvents, notice } = useBasemap("en");
   const { state, pathname, search, hash } = useLocation();
   const navigate = useNavigate();
   const restored = RUSSIA_REGIONS.find(r => r.code === state?.regionCode);
@@ -258,6 +260,8 @@ export default function MapPage() {
               layer keeps painting copies past the bounds, while the markers
               exist once and appear on the first copy only. */}
           <TileLayer
+            ref={tileRef}
+            eventHandlers={tileEvents}
             url={TILE_URL}
             attribution={TILE_ATTRIBUTION}
             maxNativeZoom={TILE_MAX_NATIVE_ZOOM}
@@ -291,6 +295,7 @@ export default function MapPage() {
             );
           })}
         </MapContainer>
+        {notice}
       </div>
       {selected && (
         <aside className="country-details" aria-label="Country details" key={selected.code} ref={details} tabIndex={-1}>
