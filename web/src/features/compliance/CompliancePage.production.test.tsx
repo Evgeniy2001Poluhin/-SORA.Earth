@@ -76,7 +76,7 @@ describe("numeric inputs for a readiness check", () => {
 });
 
 const SCREEN = {
-  project_name: "Solar Farm France", overall_readiness: 73.5, status: "partial",
+  project_name: "Solar Farm France", region: "France", overall_readiness: 73.5, status: "partial",
   framework_version: "test", audit_ready: false,
   categories: { E1_Climate: { score: 70, status: "partial", gaps: [] } }, recommended_actions: [],
 };
@@ -151,7 +151,7 @@ describe("CompliancePage when the API answers with nothing", () => {
 
   it("renders the readiness the server actually returned", async () => {
     stubJson({
-      project_name: "Solar Farm",
+      project_name: "Solar Farm France", region: "France",
       overall_readiness: 73.5,
       status: "partial",
       framework_version: "ESRS 2024",
@@ -173,7 +173,7 @@ describe("CompliancePage when the API answers with nothing", () => {
   it("takes the empty state on a partial payload the section cannot render", async () => {
     // A score without categories still threw on `Object.entries`, so the
     // guard names every field the section reads, not just the headline one.
-    stubJson({ project_name: "Solar Farm", overall_readiness: 73.5, status: "partial" });
+    stubJson({ project_name: "Solar Farm France", region: "France", overall_readiness: 73.5, status: "partial" });
 
     const { container } = renderWithQuery(<CompliancePage />);
     await runCheck();
@@ -187,7 +187,7 @@ describe("CompliancePage when the API answers with nothing", () => {
     // Item level: `v.gaps.length` and `v.score.toFixed` threw the same way
     // one layer inside a payload that was otherwise well-formed.
     stubJson({
-      project_name: "Solar Farm",
+      project_name: "Solar Farm France", region: "France",
       overall_readiness: 73.5,
       status: "partial",
       framework_version: "ESRS 2024",
@@ -219,6 +219,51 @@ const forest = {
     G1_Governance: { score: 90, status: "ready", gaps: [] },
   },
 };
+
+const waterAction = {
+  category: "E3_Water", current_score: 60, action: "Missing water risk assessment", priority: "medium",
+};
+
+describe("screening identity and evidence", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it.each([
+    { project_name: "Another project" }, { project_name: "" }, { region: "Canada" }, { region: undefined },
+    { recommended_actions: [{ ...waterAction, category: "E4_Biodiversity" }] },
+    { recommended_actions: [{ ...waterAction, priority: "high" }] },
+    { recommended_actions: [{ ...waterAction, current_score: 90 }] },
+    { recommended_actions: [{ ...waterAction, action: "Unrelated finding" }] },
+  ])("rejects a mismatched report and recovers on explicit retry %#", async overrides => {
+    let count = 0;
+    routeFetch([["POST", "/api/v1/compliance/csrd", () => jsonResponse(++count === 1
+      ? { ...forest, ...overrides } : { ...forest, recommended_actions: [waterAction] })]]);
+    const { container } = renderWithQuery(<CompliancePage />);
+    await runCheck();
+    await waitFor(() => expect(count).toBe(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Run CSRD/ })).toBeEnabled());
+    expect(container.querySelector(".cmp-result")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm");
+    expect(container).not.toHaveTextContent("Another project");
+    await runCheck();
+    await screen.findByText("Solar Farm France");
+    expect(container.querySelector(".actions")).toHaveTextContent(waterAction.action);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(count).toBe(2);
+  });
+
+  it.each([
+    [100, 89.7, "Unverified"], // 89.75 rounds to 89.8
+    [95, 88.2, "Met"], [95, 88.3, "Unverified"], // 88.25 rounds to 88.2
+  ] as const)("checks the server's one-decimal rounding %#", async (score, overall_readiness, verdict) => {
+    stubJson({ ...forest, overall_readiness, categories: { ...forest.categories,
+      E1_Climate: { ...forest.categories.E1_Climate, score },
+    } });
+    const { container } = renderWithQuery(<CompliancePage />);
+    await runCheck();
+    await screen.findByText("Solar Farm France");
+    expect(container.querySelector(".meta")).toHaveTextContent("Internal threshold: " + verdict);
+  });
+});
 
 describe("internal screening", () => {
   beforeEach(() => vi.restoreAllMocks());

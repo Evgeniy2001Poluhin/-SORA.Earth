@@ -18,6 +18,7 @@ type CSRDResult = {
   framework: string;
   framework_version: string;
   project_name: string;
+  region: string;
   overall_readiness: number;
   status: string;
   audit_ready: boolean;
@@ -98,13 +99,19 @@ const CATEGORY_LABELS: Record<string, string> = {
 const categoryKeys = Object.keys(CATEGORY_LABELS);
 const band = (score: number) => score >= 80 ? "ready" : score >= 60 ? "partial" : "gap";
 
-function checkDisplayFields(data: CSRDResult) {
+function checkDisplayFields(data: CSRDResult, submitted: { project_name: string; country: string }) {
   const cats = data?.categories;
   if (!isEsgScore(data?.overall_readiness) || !cats || typeof cats !== "object" || Array.isArray(cats)
-    || typeof data.project_name !== "string" || typeof data.framework_version !== "string"
+    || !submitted.project_name.trim() || data.project_name !== submitted.project_name
+    || data.region !== submitted.country || typeof data.framework_version !== "string"
     || !Array.isArray(data.recommended_actions)
-    || !data.recommended_actions.every(a => typeof a?.action === "string" &&
-      typeof a.category === "string" && ["high", "medium", "low"].includes(a.priority))
+    || !data.recommended_actions.every(a => {
+      if (!categoryKeys.includes(a?.category) || typeof a.action !== "string" || !a.action.trim()) return false;
+      const item = cats[a.category];
+      return isEsgScore(item?.score) && item.score === a.current_score
+        && Array.isArray(item.gaps) && item.gaps.includes(a.action)
+        && a.priority === (item.score < 60 ? "high" : "medium");
+    })
     || Object.values(cats).some(c => c?.gaps != null &&
       (!Array.isArray(c.gaps) || !c.gaps.every(g => typeof g === "string")))) {
     throw new Error("Invalid screening result");
@@ -129,8 +136,10 @@ function screeningVerdict(data: CSRDResult) {
     weighted += weight * item.score;
     if (item.score < 60) met = false;
   }
-  // assess_csrd rounds to one decimal in Python, including ties such as 89.75.
-  if (Number(total.toFixed(1)) !== total || Math.abs(sum - 1) > 1e-9 || Math.abs(total - weighted) > 0.05 + 1e-9
+  // Python round(x, 1) uses ties-to-even. Of the exact binary ties for
+  // non-negative tenths, .25 rounds down and .75 rounds up as in toFixed.
+  const rounded = weighted % 1 === 0.25 ? Math.floor(weighted) + 0.2 : Number(weighted.toFixed(1));
+  if (Math.abs(sum - 1) > 1e-9 || total !== rounded
     || data.audit_ready !== met) return null;
   return met;
 }
@@ -147,7 +156,7 @@ export function CompliancePage() {
       const result = await postCalculation<CSRDResult>("/compliance/csrd", {
         ...body, name: body.project_name,
       });
-      checkDisplayFields(result);
+      checkDisplayFields(result, body);
       return result;
     },
   });
