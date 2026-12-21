@@ -228,8 +228,10 @@ const ITEMS: HistoryItem[] = Array.from({ length: 546 }, (_, i) => {
 const PRIVATE: RequestInit = { cache: "no-store" };
 
 export class IncompleteHistoryError extends IncompleteResponseError {
-  constructor() {
-    super("History response is incomplete or unreadable.");
+  constructor(reason?: "filters") {
+    super(reason === "filters"
+      ? "Some evaluations do not match the selected filters. Retry or reset the filters."
+      : "History response is incomplete or unreadable.");
     this.name = "IncompleteHistoryError";
   }
 }
@@ -260,6 +262,7 @@ function validRecordedFields(row: HistoryItem): boolean {
 // midnight, and never infer a timezone for an older record from created_at.
 // Exact timestamp bounds (with optional offsets) are handled by the API.
 function matchesHistoryFilters(row: HistoryItem, p: HistoryParams): boolean {
+  if (p.region && !row.region?.toLowerCase().includes(p.region.toLowerCase())) return false;
   if (p.risk_level) {
     const risk = row.risk_level?.toUpperCase();
     if (risk !== p.risk_level && !(p.risk_level === "MED" && risk === "MEDIUM")) return false;
@@ -413,13 +416,15 @@ export const historyApi = {
           page.offset !== offset || page.limit !== limit ||
           (offset > 0 && offset >= page.total) || !Array.isArray(page.items) ||
           page.items.length !== Math.min(limit, page.total - offset) ||
-          !page.items.every(row => validRecordedFields(row) && matchesHistoryFilters(row, p))) {
+          !page.items.every(validRecordedFields)) {
         throw new IncompleteHistoryError();
+      }
+      if (!page.items.every(row => matchesHistoryFilters(row, p))) {
+        throw new IncompleteHistoryError("filters");
       }
       return page;
     }
     let f = ITEMS.filter(row => matchesHistoryFilters(row, p));
-    if (p.region) f = f.filter((x) => x.region === p.region);
     if (p.min_score) f = f.filter((x) => (x.total_score ?? -1) >= p.min_score!);
     if (p.max_score) f = f.filter((x) => (x.total_score ?? 101) <= p.max_score!);
     const off = p.offset || 0, lim = p.limit || 20;

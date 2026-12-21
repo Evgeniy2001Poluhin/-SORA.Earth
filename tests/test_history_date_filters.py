@@ -64,6 +64,9 @@ def history(tmp_path, monkeypatch):
             db.add(User(id=uid, username=str(uid), role='specialist',
                         password_hash='$argon2id$synthetic-not-for-login'))
         db.flush()
+        # Both owners have the same literal percent sign in a region.
+        regions = {1: "North%A", 2: "North_A/East", 3: "NorthXA",
+                   4: "South%B", 5: "North%A", 6: r"North\A"}
         for id_, uid, saved in [
             (1, owner, '2026-12-03T00:00:00+00:00'),
             (2, owner, '2026-12-03T23:59:59.999999+00:00'),
@@ -72,7 +75,7 @@ def history(tmp_path, monkeypatch):
             (5, other, '2026-12-03T12:00:00+00:00'),
             (6, owner, '2026-12-02T23:59:59.999999+00:00'),
         ]:
-            db.add(Evaluation(id=id_, owner_user_id=uid, data_scope='pilot',
+            db.add(Evaluation(id=id_, owner_user_id=uid, data_scope='pilot', region=regions[id_],
                 # Deliberately wrong legacy value: filters must use saved_at_utc.
                 created_at=datetime(2000, 1, 1),
                 saved_at_utc=datetime.fromisoformat(saved) if saved else None))
@@ -94,6 +97,22 @@ def history(tmp_path, monkeypatch):
 
 def ids(page):
     return {row.id for row in page.items}
+
+
+@pytest.mark.parametrize("needle, expected", [
+    ("%", {1, 4}), ("_", {2}), ("/", {2}), ("\\", {6}),
+    ("TH%a", {1}), ("north_a", {2}), ("NORTH", {1, 2, 3, 6}), ("%%", set()),
+])
+def test_region_is_a_literal_case_insensitive_substring_of_visible_rows(history, needle, expected):
+    page = history(region=needle)
+    assert ids(page) == expected
+    assert page.total == len(expected)
+
+
+def test_literal_region_count_and_page_honor_date_and_owner_scope(history):
+    assert ids(history(region="%", date_from="2026-12-03")) == {1}
+    page = history(region="%", limit=1, offset=1)
+    assert page.total == 2 and ids(page) == {1}
 
 
 def test_calendar_day_includes_last_microsecond_and_excludes_next_day_and_other_owner(history):

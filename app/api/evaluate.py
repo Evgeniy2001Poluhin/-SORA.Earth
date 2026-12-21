@@ -490,6 +490,7 @@ def get_history(
     shared corpus; an administrator sees everything, and every such read is
     recorded before it is returned. The access rule is part of the query, so
     `total` and the page are computed over the same permitted rows.
+    Region searches for a literal, case-insensitive substring.
     """
     from app.main import get_db_sync
     response.headers.update(NO_STORE)
@@ -502,7 +503,7 @@ def get_history(
     try:
         q = db.query(Evaluation).filter(project_read_predicate(Evaluation, actor))
         if region:
-            q = q.filter(Evaluation.region.ilike(f"%{region}%"))
+            q = q.filter(Evaluation.region.icontains(region, autoescape=True))
         if risk_level:
             levels = _RISK_FILTER.get(risk_level.strip().upper())
             if levels is not None:

@@ -42,7 +42,7 @@ describe("UTC history calendar filters", () => {
 
     await waitFor(() => expect(screen.queryByRole("alert") || screen.queryByText("Out of scope")).toBeTruthy());
     expect(screen.queryByText("Out of scope")).toBeNull();
-    expect(screen.getByRole("alert")).toHaveTextContent(/incomplete|unreadable/i);
+    expect(screen.getByRole("alert")).toHaveTextContent("Some evaluations do not match the selected filters");
     expect(screen.getByText("page average score —")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Retry history" }));
     expect(await screen.findByText("Verified")).toBeVisible();

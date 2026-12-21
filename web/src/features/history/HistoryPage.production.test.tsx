@@ -250,6 +250,28 @@ describe("HistoryPage with real rows", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/incomplete/i);
   });
 
+  it.each(["%", "_", "\\", "th_a", "a/B", "nOrTh"])(
+    "requires the literal region fragment %s before reporting totals or scores", async region => {
+      const match = { ...row(1, 60), region: "North_A/B%\\West" };
+      const valid = { items: [match], total: 1, limit: 20, offset: 0 };
+      const stub = stubJson(valid);
+      stub.mockResolvedValueOnce(Response.json(valid))
+        .mockResolvedValueOnce(Response.json({ ...valid, items: [match, row(2, 80)], total: 2 }));
+      const { container } = renderPage();
+      await screen.findByText("Evaluation #1");
+      fireEvent.change(screen.getByLabelText("Filter by region"), { target: { value: region } });
+      await waitFor(() => expect(container.querySelector(".hist-skel")).toBeNull());
+      expect(container.querySelector(".hist-item")).toBeNull();
+      expect(header(container)).toContain("page average score —");
+      expect(screen.getByRole("alert")).toHaveTextContent("Some evaluations do not match the selected filters");
+      fireEvent.click(screen.getByRole("button", { name: "Retry history" }));
+      expect(await screen.findByText("Evaluation #1")).toBeVisible();
+      expect(header(container)).toContain("page average score 60.0");
+      expect(callsOf(stub).slice(1).map(call => new URL(call.url, "http://localhost").searchParams.get("region")))
+        .toEqual([region, region]);
+    },
+  );
+
   it("rejects inconsistent pagination on Next and retries the same last page", async () => {
     const first = { ...firstPage, total: 21 };
     const stub = stubJson({ items: [row(21, 64)], total: 21, limit: 20, offset: 20 });
