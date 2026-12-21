@@ -1,4 +1,4 @@
-import { MapContainer, TileLayer, CircleMarker, Tooltip, GeoJSON, useMap, AttributionControl } from "react-leaflet";
+import { MapContainer, TileLayer, CircleMarker, GeoJSON, Pane, useMap, AttributionControl } from "react-leaflet";
 import { Path, type LatLngBoundsExpression, type Layer, type PathOptions } from "leaflet";
 import type { Feature, FeatureCollection, Geometry } from "geojson";
 import { useEffect, useState, useMemo } from "react";
@@ -45,6 +45,8 @@ export default function RussiaMap({ height = 560, mode, onSelect, visible, selec
   }, []);
 
   const byCode = useMemo(() => new Map(visible.map(r => [r.code, r])), [visible]);
+  const [hover, setHover] = useState<{ code: string; below: boolean } | null>(null);
+  const preview = hover && byCode.get(hover.code);
   // Leaflet binds polygon hover and click handlers once per layer. Rebind
   // when the visible set or the colour after a data retry changes.
   const layerKey = mode + visible.map(r => r.code + (mode === "esg" ? esgColor(r.esgScore) : "")).join(",");
@@ -70,6 +72,13 @@ export default function RussiaMap({ height = 560, mode, onSelect, visible, selec
 
   return (
     <div className="map-wrap" style={{ height, position: "relative" }}>
+      {/* Keep the preview in the canvas, away from zoom controls and credits.
+          A Leaflet tooltip centred on the dot clips along either edge. */}
+      {hover && preview && (
+        <div role="tooltip" className="esg-tooltip ru-preview" style={hover.below ? { bottom: 22 } : { top: 10 }}>
+          <RegionTooltipBody region={preview} />
+        </div>
+      )}
       {/* `maxBounds` and no `noWrap`, deliberately and not by oversight.
           B reaches longitude 185 because Chukotka is east of the antimeridian,
           and Leaflet serves that strip from the wrapped copy of the world --
@@ -100,24 +109,26 @@ export default function RussiaMap({ height = 560, mode, onSelect, visible, selec
           attribution={TILE_ATTRIBUTION}
           maxNativeZoom={TILE_MAX_NATIVE_ZOOM}
         />
-        {geo && (
-          <GeoJSON key={layerKey} data={geo} style={geoStyle} onEachFeature={onEachFeature} />
-        )}
+        {/* Late polygon loads and filter changes must never cover point targets. */}
+        <Pane name="region-boundaries" style={{ zIndex: 350 }}>
+          {geo && <GeoJSON key={layerKey} data={geo} style={geoStyle} onEachFeature={onEachFeature} />}
+        </Pane>
         {visible.map(r => {
           const fill = mode === "esg" ? esgColor(r.esgScore) : FD_COLORS[r.district];
           const radius = mode === "esg" ? radByEsg(r.esgScore) : radByPop(r.population);
           return (
             <CircleMarker
-              key={`${r.code}-${mode}`}
+              key={`${r.code}-${mode}-${selectedCode === r.code}`}
+              pane={selectedCode === r.code ? "markerPane" : "overlayPane"}
               center={[r.lat, r.lon]}
               radius={radius}
-              pathOptions={{ fillColor: fill, color: "#fff", weight: 1.25, fillOpacity: 0.9 }}
-              eventHandlers={{ click: () => onSelect(r) }}
-            >
-              <Tooltip direction="top" offset={[0, -6]} className="esg-tooltip">
-                <RegionTooltipBody region={r} />
-              </Tooltip>
-            </CircleMarker>
+              pathOptions={{ fillColor: fill, color: "#fff", weight: selectedCode === r.code ? 3 : 1.25, fillOpacity: 0.9 }}
+              eventHandlers={{
+                mouseover: ({ containerPoint }) => setHover({ code: r.code, below: containerPoint.y < 120 }),
+                mouseout: () => setHover(null),
+                click: () => { setHover(null); onSelect(r); },
+              }}
+            />
           );
         })}
       </MapContainer>

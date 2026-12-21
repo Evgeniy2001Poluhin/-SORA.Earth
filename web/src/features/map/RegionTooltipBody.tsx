@@ -19,16 +19,16 @@ export default function RegionTooltipBody({ region: r }: RegionTooltipBodyProps)
   return (
     <>
       <strong>{r.capital}</strong>
-      <div style={{ fontSize: 11, opacity: 0.8 }}>{r.name}</div>
+      {r.capital !== r.name && <div style={{ fontSize: 12 }}>{r.name}</div>}
       <div style={{ fontSize: 12, opacity: 0.9 }}>
-        {r.district} · {(r.population / 1e6).toFixed(2)}M
+        {r.district} · {(r.population / 1e6).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} млн
         {r.esgScore != null && ` · ESG ${r.esgScore}`}
       </div>
       {r.esgBreakdown && (
         <div style={{ fontSize: 12, marginTop: 2, display: "flex", gap: 6 }}>
-          <span style={{ color: esgColor(r.esgBreakdown.e_score) }}>E{r.esgBreakdown.e_score.toFixed(1)}</span>
-          <span style={{ color: esgColor(r.esgBreakdown.s_score) }}>S{r.esgBreakdown.s_score.toFixed(1)}</span>
-          <span style={{ color: esgColor(r.esgBreakdown.g_score) }}>G{r.esgBreakdown.g_score.toFixed(1)}</span>
+          <span style={{ borderBottom: `2px solid ${esgColor(r.esgBreakdown.e_score)}` }}>E{r.esgBreakdown.e_score.toFixed(1)}</span>
+          <span style={{ borderBottom: `2px solid ${esgColor(r.esgBreakdown.s_score)}` }}>S{r.esgBreakdown.s_score.toFixed(1)}</span>
+          <span style={{ borderBottom: `2px solid ${esgColor(r.esgBreakdown.g_score)}` }}>G{r.esgBreakdown.g_score.toFixed(1)}</span>
         </div>
       )}
       {staleText && (
