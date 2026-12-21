@@ -59,9 +59,9 @@ describe("SHAP explain in mock mode", () => {
 
     // Rows are keyed by contribution.feature, so this only renders if the mock
     // returns top_contributions with a feature field.
-    await waitFor(() => expect(screen.getByText("co2_reduction")).toBeInTheDocument(), {
+    await waitFor(() => expect(screen.getByText("Annual CO₂ reduction")).toHaveAttribute("title", "co2_reduction"), {
       timeout: 3000,
     });
-    expect(screen.getByText("social_impact")).toBeInTheDocument();
+    expect(screen.getByText("Social impact")).toHaveAttribute("title", "social_impact");
   });
 });

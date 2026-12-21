@@ -58,9 +58,26 @@ function effectColor(value: number | null) {
   return value == null || value === 0 ? "var(--muted)" : value > 0 ? "var(--planet)" : "var(--coral)";
 }
 
+const featureLabels: Record<string, string> = {
+  budget: "Budget",
+  co2_reduction: "Annual CO₂ reduction",
+  social_impact: "Social impact",
+  duration_months: "Project duration",
+  budget_per_month: "Budget per month",
+  co2_per_dollar: "CO₂ reduction per $1,000",
+  efficiency_score: "Efficiency score",
+  impact_ratio: "Impact ratio",
+  budget_efficiency: "Budget efficiency",
+  category_enc: "Category input",
+  region_enc: "Region input",
+  country_gdp_per_capita: "GDP per capita input",
+};
+
 // Own the URL for exactly the time this response is on screen.
 function WaterfallImage({ blob }: { blob: Blob }) {
   const image = useRef<HTMLImageElement>(null);
+  const modal = useRef<HTMLDialogElement>(null);
+  const fullImage = useRef<HTMLImageElement>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (failed || !image.current) return;
@@ -69,8 +86,40 @@ function WaterfallImage({ blob }: { blob: Blob }) {
     return () => URL.revokeObjectURL(next);
   }, [blob, failed]);
   if (failed) return <p role="alert">Random forest image unavailable.</p>;
-  return <img ref={image} alt="SHAP waterfall" aria-describedby="forest-heading"
-    onError={() => setFailed(true)} className="explain-img" />;
+  const enlarge = () => {
+    if (!image.current?.src || !fullImage.current || !modal.current) return;
+    fullImage.current.src = image.current.src;
+    modal.current.showModal();
+    const viewport = fullImage.current.parentElement;
+    if (viewport) {
+      viewport.scrollLeft = 0;
+      viewport.scrollTop = 0;
+    }
+  };
+  return <>
+    <button type="button" className="explain-preview" onClick={enlarge}
+      aria-haspopup="dialog" aria-label="Enlarge random forest chart">
+      <img ref={image} alt="SHAP waterfall" aria-describedby="forest-heading"
+        onError={() => setFailed(true)} className="explain-img" />
+      <span>Enlarge chart</span>
+    </button>
+    <dialog ref={modal} className="explain-viewer" aria-labelledby="forest-heading">
+      <div className="explain-toolbar">
+        <strong>Random forest · SHAP</strong>
+        <button type="button" onClick={() => modal.current?.close()}>Close</button>
+      </div>
+      <div className="explain-scroll" tabIndex={0} role="region" aria-label="Full-size chart. Scroll to explore."
+        onKeyDown={event => {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          const view = event.currentTarget;
+          if (!["ArrowLeft", "ArrowRight"].includes(event.key) || view.scrollWidth <= view.clientWidth) return;
+          event.preventDefault();
+          view.scrollLeft += (event.key === "ArrowRight" ? 1 : -1) * Math.round(view.clientWidth / 3);
+        }}>
+        <img ref={fullImage} alt="Random forest contributions at full size" onError={() => setFailed(true)} />
+      </div>
+    </dialog>
+  </>;
 }
 
 export function ExplainPage() {
@@ -177,9 +226,11 @@ export function ExplainPage() {
                 const text = shap === null ? "—" : effectText(shap);
                 return (
                   <div key={c.feature} className="contrib-row">
-                    <div className="mono contrib-name">{c.feature}</div>
+                    <div className="contrib-name" title={c.feature}>
+                      {Object.hasOwn(featureLabels, c.feature) ? featureLabels[c.feature] : c.feature}
+                    </div>
                     <div className="contrib-bar-wrap">
-                      <div className="contrib-bar" style={{ width: pct + "%", background: color }} />
+                      <div className="contrib-fill" style={{ width: pct + "%", background: color }} />
                     </div>
                     <div className="tabular contrib-val" style={{ color }}>
                       {text}

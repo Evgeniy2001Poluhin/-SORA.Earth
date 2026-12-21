@@ -176,10 +176,57 @@ describe("ExplainPage: what the numbers and labels claim", () => {
     fireEvent.error(await screen.findByAltText("SHAP waterfall"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Random forest image unavailable");
     expect(screen.queryByAltText("SHAP waterfall")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Enlarge random forest chart" })).toBeNull();
     expect(screen.getByText("1.000")).toBeInTheDocument();
     expect(screen.getByText("0.000")).toBeInTheDocument();
     expect(screen.getByText("server_side_feature_a")).toBeInTheDocument();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
+  });
+
+  it("enlarges the current image locally and drops it on edit", async () => {
+    const stub = stubExplainEndpoints();
+    const { container } = renderWithQuery(<ExplainPage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "MED" }));
+    const preview = await screen.findByAltText("SHAP waterfall");
+    const open = screen.getByRole("button", { name: "Enlarge random forest chart" });
+    const dialog = container.querySelector("dialog")!;
+    // jsdom does not model native modal focus or Escape handling.
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => { dialog.removeAttribute("open"); fireEvent(dialog, new Event("close")); };
+    await user.click(open);
+    const chart = screen.getByRole("dialog", { name: "Random forest · SHAP waterfall" });
+    expect(preview).toHaveAttribute("src", "blob:test");
+    expect(chart.querySelector("img")).toHaveAttribute("src", preview.getAttribute("src"));
+    const viewport = screen.getByRole("region", { name: /Full-size chart/ });
+    Object.defineProperties(viewport, { clientWidth: { value: 300 }, scrollWidth: { value: 1187 } });
+    fireEvent.keyDown(viewport, { key: "ArrowRight" });
+    expect(viewport.scrollLeft).toBe(100);
+    fireEvent.keyDown(viewport, { key: "ArrowLeft", altKey: true });
+    expect(viewport.scrollLeft).toBe(100);
+    fireEvent.keyDown(viewport, { key: "ArrowLeft" });
+    expect(viewport.scrollLeft).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(chart).not.toHaveAttribute("open");
+    expect(callsOf(stub)).toHaveLength(2);
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText("Budget USD"), { target: { value: "500" } });
+    expect(container.querySelector("dialog")).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
+    expect(open).not.toBeInTheDocument();
+  });
+
+  it("labels model inputs without losing feature identifiers", async () => {
+    stubExplainEndpoints({ ...SERVER_EXPLANATION, top_contributions: [
+      { feature: "country_gdp_per_capita", shap_value: 0.1 },
+      { feature: "duration_months", shap_value: 0.095 },
+      { feature: "new_metric", shap_value: 0.014 },
+    ] });
+    renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await screen.findByText("new_metric");
+    expect(screen.getByText("GDP per capita input")).toHaveAttribute("title", "country_gdp_per_capita");
+    expect(screen.getByText("Project duration")).toHaveAttribute("title", "duration_months");
   });
 
   it("distinguishes the forest waterfall from the ensemble estimate and its fixed defaults", async () => {
@@ -284,6 +331,9 @@ describe("ExplainPage: what the numbers and labels claim", () => {
       .querySelector<HTMLElement>(".contrib-val")!.style.color;
     expect(color("no_effect")).not.toBe(color("tiny_gain"));
     expect(color("no_effect")).not.toBe(color("tiny_loss"));
+    const fills = container.querySelectorAll<HTMLElement>(".contrib-fill");
+    expect([...fills].map(el => el.style.width)).toEqual(["50%", "100%", "0%", "0%"]);
+    expect(fills[0].style.background).not.toBe(fills[1].style.background);
   });
 
   it("shows a missing SHAP value as a dash, never as 0.000, and keeps a real 0", async () => {
