@@ -1,7 +1,7 @@
 import {
   test, expect, apiHeaders, API,
   getAdminToken, createSpecialist, uniqueName, SPECIALIST_PASSWORD, signInUI, signOutUI,
-  fillEvaluationForm, saveButton, isCalculateRequest, isSaveRequest, getHistory, getHistoryIds, getRecord, sessionToken, pdfText,
+  downloadCsv, readCsv, fillEvaluationForm, saveButton, isCalculateRequest, isSaveRequest, getHistory, getHistoryIds, getRecord, sessionToken, pdfText,
 } from './helpers';
 
 /**
@@ -111,6 +111,8 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   expect(res.status()).toBe(201);
   const body = await res.json();
   expect(body.saved).toBe(true);
+  expect(Number.isFinite(body.success_probability)).toBe(true);
+  await expect(page.locator('.ev-prob .big')).toHaveText(body.success_probability + '%');
   const evalId: number = body.evaluation_id;
   expect(Number.isSafeInteger(evalId) && evalId > 0).toBe(true);
   const model = body.calculation_provenance.model;
@@ -195,6 +197,8 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
       expect(printed).toContain('0.25 t/yr');
       expect(printed).toContain('7.875 / 10');
       expect(printed).toContain(body.total_score.toFixed(1));
+      const percentage = printed.match(/ESG score ·\s*([\d.]+)% success probability \(unvalidated model estimate\)/i);
+      expect(Number(percentage?.[1])).toBe(body.success_probability);
       expect(printed).toContain(body.calculation_provenance.methodology.id);
       expect(printed).toContain(body.calculation_provenance.location.benchmark_country);
       expect(printed).toContain(model.identity);
@@ -227,6 +231,15 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   await expect(page.locator('.hist-item')).toHaveCount(1);
   await expect(page.locator('.hist-item')).toContainText(`Evaluation #${evalId}`);
   await expect(page.locator('.hist-item')).toContainText('$12,345.6789');
+  await expect(page.locator('.hist-estimate')).toHaveText(body.success_probability + '%');
+  const csv = await test.step('the specialist downloads the full CSV after signing in again', async () => {
+    await expect(page.getByRole('button', { name: 'Export CSV (all)', exact: true }))
+      .toHaveAccessibleDescription(/Success Probability.*unvalidated.*0–100/);
+    const records = readCsv(await downloadCsv(page));
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ ID: String(evalId), Name: projectName });
+    return records[0];
+  });
   await page.locator('.hist-item').click();
   await page.waitForURL((u) => u.pathname === '/evaluate' && u.searchParams.get('snapshot') === String(evalId));
   const card = page.getByRole('region', { name: 'Saved evaluation' });
@@ -242,6 +255,24 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   for (const value of ['$12,345.6789', '0.25', '7.875']) {
     expect(await values.allTextContents()).toContain(value);
   }
+  await test.step('the saved percentage and each numeric CSV field match the persisted record', async () => {
+    expect(detail.body.success_probability).toBe(body.success_probability);
+    const percent = (await values.allTextContents()).filter(v => /^[\d.]+%$/.test(v));
+    expect(percent).toHaveLength(1);
+    expect(Number(percent[0].slice(0, -1))).toBe(body.success_probability);
+    const fields = {
+      Budget: 'budget', 'CO2 Reduction': 'co2_reduction', 'Social Impact': 'social_impact',
+      'Duration (months)': 'duration_months', 'ESG Score': 'total_score', Environment: 'environment_score',
+      Social: 'social_score', Economic: 'economic_score', 'Success Probability': 'success_probability',
+    };
+    for (const [heading, key] of Object.entries(fields)) {
+      expect(csv[heading], heading).toMatch(/\S/);
+      expect(Number.isFinite(detail.body[key]), key).toBe(true);
+      expect(Number(csv[heading]), heading).toBe(detail.body[key]);
+    }
+    expect(csv['Risk Level']).toBe(detail.body.risk_level);
+    expect(csv.Region).toBe(detail.body.region);
+  });
   const provenance = detail.body.calculation_provenance;
   expect(provenance.schema_version).toBe(1);
   const evidence = card.getByRole('region', { name: 'Calculation provenance' });
@@ -267,6 +298,8 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
     expect(text).toContain('Budget (USD): 12345.6789');
     expect(text).toContain('CO2 reduction (t/year): 0.25');
     expect(text).toContain('Social impact: 7.875');
+    const pdfPercentage = text.match(/Success probability \(%\):\s*([\d.]+)(?=\s|$)/);
+    expect(Number(pdfPercentage?.[1])).toBe(body.success_probability);
     expect(text).toContain('unvalidated');
     expect(saveRequests).toHaveLength(1);
   });

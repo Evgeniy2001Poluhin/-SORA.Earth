@@ -1,5 +1,6 @@
 import { Page, Request, test as base, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import { buffer } from 'node:stream/consumers';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -206,6 +207,26 @@ export function isCalculateRequest(req: Request): boolean {
 
 /** The SAVE_PATTERN for page.route / waitForResponse. */
 export const SAVE_URL = (url: URL) => url.pathname === `${API}/evaluate` && url.searchParams.get('save') === 'true';
+
+export async function downloadCsv(page: Page) {
+  const ready = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV (all)', exact: true }).click();
+  const download = await ready;
+  expect(await download.failure()).toBeNull();
+  expect(download.suggestedFilename()).toBe('sora_earth_projects.csv');
+  return buffer(await download.createReadStream());
+}
+
+export function readCsv(bytes: Buffer): Record<string, string>[] {
+  // Parse independently of the browser validator, including quotes and embedded newlines.
+  const parser = [
+    'import csv, io, json, sys',
+    'stream = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8-sig", newline="")',
+    'print(json.dumps(list(csv.DictReader(stream, strict=True))))',
+  ].join('\n');
+  return JSON.parse(execFileSync(process.env.E2E_PYTHON || 'python3', ['-c', parser],
+    { input: bytes, encoding: 'utf-8' }));
+}
 
 /** Text of a PDF through a real parser: pypdf, run by $E2E_PYTHON (default python3). */
 export function pdfText(bytes: Buffer): string {

@@ -1,24 +1,13 @@
-import { buffer } from 'node:stream/consumers';
-import type { Page } from '@playwright/test';
 import {
   test, expect, apiHeaders,
   API, ADMIN, getAdminToken, createSpecialist, uniqueName, SPECIALIST_PASSWORD, signInUI, signOutUI,
-  saveThroughUI, getHistoryIds, getRecord, sessionToken, pdfText,
+  downloadCsv, saveThroughUI, getHistoryIds, getRecord, sessionToken, pdfText,
 } from './helpers';
 
 /**
  * Scenario 3: specialist B cannot reach specialist A's record, by History,
  * by id, by CSV or by PDF; the administrator can, and the read is audited.
  */
-
-async function downloadCsv(page: Page) {
-  const ready = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export CSV (all)', exact: true }).click();
-  const download = await ready;
-  expect(await download.failure()).toBeNull();
-  expect(download.suggestedFilename()).toBe('sora_earth_projects.csv');
-  return buffer(await download.createReadStream());
-}
 
 async function auditDetailEvents(baseURL: string, adminToken: string, evalId: number) {
   const res = await fetch(`${baseURL}${API}/admin/project-access-log?action=detail&resource_id=${evalId}&limit=500`, {
