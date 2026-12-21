@@ -9,19 +9,20 @@ const MIN_KS_ROWS = 10;
 
 /** A number the server actually sent, or null. `Number(null)` is 0 and
  *  `Number(undefined)` is NaN, so the value is type-checked before it is shown. */
-const sentNumber = (v: unknown): number | null =>
-  typeof v === "number" && Number.isFinite(v) ? v : null;
+const unitValue = (v: unknown): number | null =>
+  typeof v === "number" && v >= 0 && v <= 1 ? v : null;
 
 export function DriftTimeline() {
   const tl = useQuery({ queryKey: ["drift-mlflow-history"], queryFn: driftBaselineApi.mlflowHistory, refetchInterval: 30000 });
   const ks = useQuery({ queryKey: ["drift-ks-report"], queryFn: driftBaselineApi.ksReport, refetchInterval: 30000 });
 
-  // Guarded on the array as well as the status. The status is the server's
-  // contract, but a client that reads `events` on the strength of a string is
-  // exactly what #236 was about -- and it is not hypothetical here: the KS
-  // report next door also answers `status: "ok"`, with no `events` at all.
-  const events: MlflowDriftEvent[] =
-    tl.data?.status === "ok" && Array.isArray(tl.data.events) ? tl.data.events : [];
+  // TanStack retains the last success on refetch errors. Fail each feed
+  // independently so an old finding cannot survive under an outage label.
+  const history = tl.isError ? undefined : tl.data;
+  const validHistory = history?.status === "ok" && Array.isArray(history.events)
+    && history.count === history.events.length
+    && history.events.every(event => event !== null && typeof event === "object" && !Array.isArray(event));
+  const events: MlflowDriftEvent[] = validHistory ? history.events : [];
 
   // "0 events" used to cover two different worlds: MLflow answered and holds
   // nothing, or MLflow could not be reached at all. The second is now a 503 and
@@ -30,7 +31,8 @@ export function DriftTimeline() {
   const timelineLabel = (): string => {
     if (tl.isLoading) return "loading…";
     if (tl.isError) return "unavailable — MLflow could not be queried";
-    return `${data.length} events`;
+    if (!validHistory) return "unavailable — incomplete event history";
+    return data.length === 1 ? "1 event" : data.length + " events";
   };
   // The payload-level guard above is the correct shape already. What was
   // missing is the same question one level down: every field here has a
@@ -38,17 +40,20 @@ export function DriftTimeline() {
   // `.slice` and took the whole drift page with it -- the timeline renders
   // inside DriftPage. An absent `start_time` was quieter and worse: it sorts
   // as NaN, which reorders the timeline rather than failing (#236).
-  const at = (e: MlflowDriftEvent) => new Date(e.start_time).getTime();
+  const at = (e: MlflowDriftEvent) =>
+    typeof e.start_time === "string" ? new Date(e.start_time).getTime() : NaN;
+  const text = (value: unknown) => typeof value === "string" && value.trim() ? value : "-";
   // A metric MLflow did not store is absent, not zero. `Number(undefined) || 0`
   // drew such a run at 0% -- and every run on this timeline is a *detected*
   // drift, so that was a drift event drawn as "no drift". The schema says the
   // metric columns vary with what the tracking server stored, and the writer
   // tags a run before it logs the metrics, with a failure branch in between.
   // `Number(null)` is 0, so null is checked before converting.
-  const metric = (v: unknown): number | null => {
-    if (v === null || v === undefined || v === "") return null;
+  const metric = (v: unknown, count = false): number | null => {
+    if (typeof v !== "number" && (typeof v !== "string" || !v.trim())) return null;
     const n = Number(v);
-    return Number.isFinite(n) ? n : null;
+    if (count) return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    return unitValue(n);
   };
   const data = events
     .slice()
@@ -56,10 +61,10 @@ export function DriftTimeline() {
     .map((e) => ({
       timeShort: Number.isFinite(at(e)) ? new Date(at(e)).toLocaleTimeString() : "-",
       drift_score: metric(e["metrics.drift_score"]),
-      drifted_count: metric(e["metrics.drifted_features_count"]),
+      drifted_count: metric(e["metrics.drifted_features_count"], true),
       run: typeof e.run_id === "string" ? e.run_id.slice(0, 8) : "-",
-      baseline: e["tags.baseline_id"] || "-",
-      features: e["params.drifted_features"] || "-",
+      baseline: text(e["tags.baseline_id"]),
+      features: text(e["params.drifted_features"]),
     }));
 
   // #239. The KS table used to be labelled "N features" with N counted from
@@ -67,8 +72,10 @@ export function DriftTimeline() {
   // reached the screen as "0 features" -- a measurement nobody took. The server
   // now says which of those it is, and every case is answered here by name
   // rather than by counting.
-  const ksFeatures: Array<[string, KsFeatureStat]> =
-    ks.data?.status === "ok" && ks.data.features ? Object.entries(ks.data.features) : [];
+  const features = !ks.isError && ks.data?.status === "ok" ? ks.data.features : null;
+  const validFeatures = features && typeof features === "object" && !Array.isArray(features)
+    && Object.values(features).every(f => f !== null && typeof f === "object" && !Array.isArray(f));
+  const ksFeatures: Array<[string, KsFeatureStat]> = validFeatures ? Object.entries(features) : [];
 
   const ksLabel = (): string => {
     if (ks.isLoading) return "loading…";
@@ -77,6 +84,7 @@ export function DriftTimeline() {
     if (ks.isError) return "unavailable — the test could not be run";
     switch (ks.data?.status) {
       case "ok":
+        if (!validFeatures) return "unavailable — incomplete feature report";
         return `${ksFeatures.length} features`;
       case "no_log":
         return "not enough data — no prediction log yet";
@@ -108,7 +116,7 @@ export function DriftTimeline() {
             ? "Loading timeline…"
             : tl.isError
               ? "MLflow could not be queried"
-              : "No drift events yet"}
+              : validHistory ? "No drift events yet" : "History data incomplete"}
         </div>
       )}
       {/* The backend returns no threshold for this chart, so none is drawn. A run
@@ -129,9 +137,10 @@ export function DriftTimeline() {
         {ksFeatures.map(([name, f]) => {
           // The server's own verdict. Absent, it is unknown: "stable" is a claim
           // the server did not make.
-          const decision = typeof f.drift === "boolean" ? f.drift : null;
-          const stat = sentNumber(f.ks_stat);
-          const p = sentNumber(f.p_value);
+          const stat = unitValue(f.ks_stat);
+          const p = unitValue(f.p_value);
+          const invalid = (f.ks_stat != null && stat === null) || (f.p_value != null && p === null);
+          const decision = !invalid && typeof f.drift === "boolean" ? f.drift : null;
           return (
             <div key={name} className="drift-row" style={{ gridTemplateColumns: "1.4fr 1fr 1fr 1fr" }}>
               <div className="mono" style={{ fontSize: 12 }}>{name}</div>

@@ -204,16 +204,12 @@ describe("DriftTimeline when an event arrives malformed", () => {
     vi.restoreAllMocks();
   });
 
-  it("guards the payload correctly already", async () => {
-    // Included as the negative control for the sweep: this component was
-    // checked and its top-level guard is the shape the others now use.
+  it("distinguishes a missing history from a confirmed empty history", async () => {
     stubJson({});
-
     const { container } = renderWithQuery(<DriftTimeline />);
-    await waitFor(() => expect(container.textContent ?? "").toContain("No drift events yet"), {
-      timeout: 3000,
-    });
-    expect(container.textContent ?? "").toContain("0 events");
+    await waitFor(() => expect(container).toHaveTextContent("History data incomplete"));
+    expect(container).not.toHaveTextContent("No drift events yet");
+    expect(container).not.toHaveTextContent("0 events");
   });
 
   it("survives an event with no run_id instead of taking the page down", async () => {
@@ -223,7 +219,7 @@ describe("DriftTimeline when an event arrives malformed", () => {
     stubJson({ status: "ok", reason_code: null, count: 1, events: [{ start_time: "2026-09-05T10:00:00Z", "metrics.drift_score": 0.42 }] });
 
     const { container } = renderWithQuery(<DriftTimeline />);
-    await waitFor(() => expect(container.textContent ?? "").toContain("1 events"), { timeout: 3000 });
+    await waitFor(() => expect(container.textContent ?? "").toContain("1 event"), { timeout: 3000 });
 
     expect(container.textContent ?? "").not.toBe("");
     expect(container.textContent ?? "").toContain("42%");
