@@ -45,6 +45,39 @@ test(`linked variant journey ${viewport.width}px: UTC history, browser PDF and a
  await expect(page.locator('.cr-empty')).toBeVisible();
  await page.getByRole('button',{name:'Reset',exact:true}).click();
  await expect(page.locator('.hist-item')).toHaveCount(1);
+ await test.step("literal region filter and keyboard return to the same evaluation", async () => {
+  const region = page.getByLabel('Filter by region', {exact:true});
+  const item = page.locator('.hist-item');
+  const filter = async (value: string, ids: number[]) => {
+   const response = page.waitForResponse(r => {
+    const url = new URL(r.url());
+    return url.pathname === API + '/history' && url.searchParams.get('region') === value;
+   });
+   await region.fill(value);
+   const result = await response;
+   expect(result.status()).toBe(200);
+   const payload = await result.json();
+   expect(payload.total).toBe(ids.length);
+   expect(payload.items.map((row: {id:number}) => row.id)).toEqual(ids);
+   await expect(item).toHaveCount(ids.length);
+  };
+  expect(before.body.region).toBe('Europe');
+  await filter('%', []);
+  await expect(page.locator('.cr-empty')).toBeVisible();
+  await filter('uRo', [source]);
+  await expect(item).toContainText('Evaluation #' + source);
+  await item.press('Enter');
+  await expect(page.getByRole('region', {name:'Saved evaluation'})).toContainText('Оригинал — solar');
+  await page.goBack();
+  await expect(region).toHaveValue('uRo');
+  await expect(item).toBeFocused();
+  await expect(item).toContainText('Evaluation #' + source);
+  await expect(item).toBeInViewport();
+  await page.getByRole('button',{name:'Reset',exact:true}).click();
+  await expect(region).toHaveValue('');
+  await expect(item).toHaveCount(1);
+  expect(await getHistoryIds(baseURL!,token)).toEqual([source]);
+ });
  await test.step("history values fit without sideways scrolling",async()=>{
   const table=page.locator('.hist-table');
   const item=table.locator('.hist-item');
