@@ -160,6 +160,61 @@ describe("UncertaintyCard on the production path", () => {
     expect(container.textContent ?? "").not.toMatch(/\d+\.\d%|trees vote positive/);
   });
 
+  it.each([
+    [0.25, 2, 1, 0, 1],
+    [0.75, 2, 1, 0, 1],
+    [0.65, 1, 1, 0.6, 0.7],
+    [0.7, 4, 4, 0.7, 0.8],
+    [0.2, 4, 0, 0.1, 0.2],
+    [0.5, 1, 0, undefined, undefined],
+  ] as const)("rejects an impossible tree mean and accepts corrected votes (%#)", async (mean, n, votes, min, max) => {
+    let calls = 0;
+    routeFetch([["POST", "/api/v1/predict/uncertainty", () => jsonResponse(++calls === 1 ? {
+      prediction: { mean }, tree_distribution: { n_trees: n, votes_for: votes, min, max, std: 0 },
+      confidence: "high",
+    } : {
+      prediction: { mean: 0.5 },
+      tree_distribution: { n_trees: 2, votes_for: 1, min: 0, max: 1, std: 0.5 },
+      confidence: "low",
+    })]]);
+    renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("No usable tree votes");
+    expect(screen.queryByText("Mean probability across trees")).toBeNull();
+    expect(screen.queryByText(/TREE AGREEMENT/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Retry tree vote" }));
+    expect(await screen.findByText("50.0%")).toBeVisible();
+    expect(screen.getByText("LOW TREE AGREEMENT")).toBeVisible();
+    expect(calls).toBe(2);
+  });
+
+  it.each([
+    [0, 1, 0, "high"],
+    [0.49, 0.51, 0.35, "low"],
+  ] as const)("omits an impossible spread badge but retains the mean (%#)", async (min, max, std, confidence) => {
+    stubJson({
+      prediction: { mean: 0.5 }, tree_distribution: { n_trees: 2, votes_for: 1, min, max, std }, confidence,
+    });
+    renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
+    expect(await screen.findByText("50.0%")).toBeVisible();
+    expect(screen.queryByText(/TREE AGREEMENT/)).toBeNull();
+  });
+
+  it.each([
+    [0.5, 0.5, 0.5], [0.1, 0.2, 0.3], [0.7], [0.05, 0.15, 0.5, 0.7], [0, 1],
+  ].map(scores => ({ scores })))("accepts votes reconstructed from a possible forest $scores", async ({ scores }) => {
+    const n = scores.length;
+    const yes = scores.filter(value => value >= 0.5).length;
+    const mean = scores.reduce((sum, value) => sum + value, 0) / n;
+    const std = Math.sqrt(scores.reduce((sum, value) => sum + (value - mean) ** 2, 0) / n);
+    stubJson({
+      prediction: { mean }, tree_distribution: { n_trees: n, votes_for: yes, min: Math.min(...scores), max: Math.max(...scores), std },
+      confidence: std < 0.1 ? "high" : std < 0.2 ? "medium" : "low",
+    });
+    renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
+    expect(await screen.findByText("Mean probability across trees")).toBeVisible();
+    expect(screen.getByText(/TREE AGREEMENT/)).toBeVisible();
+  });
+
   it("counts a tree at the threshold as a yes and hides contradictory agreement", async () => {
     stubJson({
       prediction: { mean: 0.5 },

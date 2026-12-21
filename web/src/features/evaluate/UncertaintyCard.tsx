@@ -36,14 +36,29 @@ function usableVotes(mean: unknown, trees?: UncertaintyResponse["tree_distributi
   if (hasRange && (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max > 1 || min > max ||
       (min >= 0.5) !== (yes === count) || (max >= 0.5) !== (yes > 0))) return false;
 
-  // A vote is not a probability. Bound the mean by the possible values
-  // in each voting group rather than requiring it to equal the vote share.
-  const share = yes / count;
+  // A vote is not a probability. Reserve one tree at each reported
+  // extreme, then bound the remaining scores by their voting groups.
+  if (count === 1) return yes === Number(mean >= 0.5) && (!hasRange || (min === mean && max === mean));
+  if (yes === 0 && mean >= 0.5) return false;
+  const fixed = hasRange ? min + max : 0;
+  const remainingYes = hasRange ? yes - Number(min >= 0.5) - Number(max >= 0.5) : yes;
+  const remainingNo = count - (hasRange ? 2 : 0) - remainingYes;
   const low = hasRange ? min : 0;
   const high = hasRange ? max : 1;
-  const least = share * Math.max(low, 0.5) + (1 - share) * low;
-  const most = share * high + (1 - share) * Math.min(high, 0.5);
-  return mean >= least - 1e-12 && mean <= most + 1e-12;
+  const least = fixed + remainingYes * Math.max(low, 0.5) + remainingNo * low;
+  const most = fixed + remainingYes * high + remainingNo * Math.min(high, 0.5);
+  return mean >= least / count - 1e-12 && mean <= most / count + 1e-12;
+}
+
+function plausibleSpread(mean: number, trees: UncertaintyResponse["tree_distribution"]) {
+  const { std, min = 0, max = 1, n_trees: count } = trees;
+  if (!Number.isFinite(std) || std < 0 || std > 0.5) return false;
+  if (count === 1) return std === 0;
+  // The API reports population standard deviation. At least the two
+  // observed extremes contribute, and every score lies in [min, max].
+  const lower = trees.min === undefined ? 0 : ((mean - min) ** 2 + (max - mean) ** 2) / count;
+  const upper = (max - mean) * (mean - min);
+  return std ** 2 >= lower - 1e-12 && std ** 2 <= upper + 1e-12;
 }
 
 export function UncertaintyCard({ payload, evaluation, revision }: Props) {
@@ -76,9 +91,8 @@ export function UncertaintyCard({ payload, evaluation, revision }: Props) {
   const trees = q.data?.tree_distribution;
   const usable = usableVotes(mean, trees);
   const confidence = q.data?.confidence;
-  const std = trees?.std;
-  const showAgreement = typeof std === "number" && Number.isFinite(std) && std >= 0 && std <= 0.5 &&
-    confidence === (std < 0.1 ? "high" : std < 0.2 ? "medium" : "low");
+  const showAgreement = usable && trees && plausibleSpread(mean, trees) &&
+    confidence === (trees.std < 0.1 ? "high" : trees.std < 0.2 ? "medium" : "low");
   const loading = q.isPending || q.isFetching;
   const match = compareModelPrediction(evaluation, q.data);
   const mismatch = usable && (match === "model_mismatch" || match === "prediction_mismatch");
