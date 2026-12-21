@@ -124,3 +124,35 @@
 .calib-form .primary-btn:hover { filter: brightness(1.07); }
 .calib-form .primary-btn:active { transform: translateY(1px); }
 .calib-form .primary-btn:disabled { opacity: .5; cursor: not-allowed; }
+
+.rel-bins {
+  margin-top: 16px;
+  border-top: 1px solid var(--line-2);
+  font-size: 14px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.rel-bins summary {
+  padding: 14px 0;
+  color: var(--planet);
+  cursor: pointer;
+  font-weight: 600;
+}
+.rel-bins summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.rel-bins dl { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 0 0 16px; }
+.rel-bins dt, .rel-bins th span, .rel-bins p { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.rel-bins dd { margin: 3px 0 0; font-size: 18px; font-weight: 600; }
+.rel-bins table { width: 100%; border-collapse: collapse; }
+.rel-bins caption { padding: 10px 0; font-weight: 600; text-align: left; }
+.rel-bins th, .rel-bins td { text-align: right; padding: 9px; border-bottom: 1px solid var(--line); }
+.rel-bins th { font-weight: 500; }
+.rel-bins th:first-child { text-align: left; padding-left: 0; }
+.rel-bins th:last-child, .rel-bins td:last-child { padding-right: 0; }
+.rel-bins th span { display: inline-block; margin-left: 12px; }
+.rel-bins thead { color: var(--muted); }
+.rel-bins tbody tr:hover { background: var(--bg-2); }
+@media (max-width: 520px) {
+  .rel-bins table { font-size: 12px; }
+  .rel-bins th, .rel-bins td { padding: 8px 2px; }
+  .rel-bins th span { display: block; margin: 2px 0 0; font-size: 12px; }
+}

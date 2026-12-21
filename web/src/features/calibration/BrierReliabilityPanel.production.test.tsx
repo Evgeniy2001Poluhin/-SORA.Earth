@@ -9,7 +9,7 @@
  * it is pressed (the disclaimer calls that dataset fixed).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -229,4 +229,37 @@ it("accepts the exact boundary in its right-hand bin and rejects a shifted resul
   await expect(calibrationQualityApi.brier(request)).resolves.toEqual(summary);
   stubJson({...summary, ece:.366667});
   await expect(calibrationQualityApi.brier(request)).rejects.toThrow();
+});
+
+it("exposes shift, counts and six-decimal scores without hovering", async () => {
+  stubChartLayout();
+  let calls = 0;
+  routeFetch([["POST", "/api/v1/calibration/reliability", () =>
+    ++calls === 1 ? jsonResponse(MID) : calls === 2 ? jsonResponse(WIDE) : jsonResponse({}, 503)]]);
+  const user = userEvent.setup();
+  renderWithQuery(<BrierReliabilityPanel />);
+  for (const [label, exact, observed] of [["±15 pp", "0.110654", "0.00%"], ["±35 pp", "0.110660", "22.22%"]]) {
+    await user.click(screen.getByRole("button", {name:label}));
+    const toggle = await screen.findByText("View results by probability range");
+    // jsdom does not dispatch the native summary activation for Enter.
+    // The browser check exercises Enter/Space on this same disclosure.
+    toggle.focus();
+    expect(toggle).toHaveFocus();
+    expect(toggle.closest("details")).not.toHaveAttribute("open");
+    await user.click(toggle);
+    expect(toggle.closest("details")).toHaveAttribute("open");
+    const table = screen.getByRole("table", {name:/Synthetic example/});
+    expect(table).toHaveTextContent(label);
+    expect(screen.getByText(exact)).toBeVisible();
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(10);
+    expect(rows[2]).toHaveTextContent("9 cases");
+    expect(rows[2]).toHaveTextContent("25.54%");
+    expect(rows[2]).toHaveTextContent(observed);
+  }
+  await user.click(screen.getByRole("button", {name:"No shift"}));
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("table", {hidden:true})).toBeNull();
+  expect(screen.queryByText("0.110660")).toBeNull();
+  expect(calls).toBe(3);
 });

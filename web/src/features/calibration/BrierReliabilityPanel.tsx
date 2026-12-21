@@ -93,7 +93,7 @@ export function BrierReliabilityPanel() {
 
       {loading && <p role="status">Calculating synthetic example…</p>}
       {failed && <p role="alert">Synthetic analysis unavailable. Select a scenario to try again.</p>}
-      {!loading && !failed && <ReliabilityChart data={data} />}
+      {!loading && !failed && <ReliabilityChart data={data} scenario={scenarios.find(s => s.shift === scenario)?.label} />}
     </section>
   );
 }
