@@ -42,6 +42,36 @@ function spreadOf(values: number[]) {
   return Math.round((Math.max(...values) - Math.min(...values)) * 1e6) / 1e6;
 }
 
+// Four percentage decimals preserve all six probability decimals sent by the API.
+function modelLabel(proba: number) {
+  const full = (proba * 100).toFixed(4);
+  return (full.endsWith("00") ? full.slice(0, -2) : full) + "%";
+}
+
+function weightedLabel(data: DiscrepancyResponse) {
+  const p = data.consensus.weighted_proba;
+  const rows = MODELS.map(({ key }) => data.models[key]).filter(row => row.weight > 0);
+  // A rounded server summary can be 0 or 1 despite a nonzero contribution
+  // from another estimate. Show a bound without inventing extra digits.
+  if (p === 0 && rows.some(row => row.proba > 0)) return "<0.01%";
+  if (p === 1 && rows.some(row => row.proba < 1)) return ">99.99%";
+  const short = (p * 100).toFixed(1);
+  if (p > 0 && p < 1 && (short === "0.0" || short === "100.0")) return modelLabel(p);
+  // Compare integer millionths so an exact display like 29% stays exact.
+  const displayed = Math.round(Number(short) * 1e4);
+  const values = rows.map(row => Math.round(row.proba * 1e6));
+  const outside = displayed < Math.min(...values) || displayed > Math.max(...values);
+  return (outside ? "≈" : "") + short + "%";
+}
+
+function deviationLabel(data: DiscrepancyResponse) {
+  const std = data.divergence.std;
+  if (std === 0 && MODELS.some(({ key }) => data.models[key].proba !== data.models.rf_v1.proba)) {
+    return "<0.01 pp";
+  }
+  return (std * 100).toFixed(2) + " pp";
+}
+
 function gapLabel(data: DiscrepancyResponse) {
   const values = MODELS.map(({ key }) => data.models[key].proba);
   const points = spreadOf(values) * 100;
@@ -171,7 +201,7 @@ export function CalibrationPage() {
             <div>
               <div className="calib-kpi-label">Weighted estimate</div>
               <div className="calib-figure tabular" title={SUCCESS_PROBABILITY_NOTE}>
-                {(data.consensus.weighted_proba * 100).toFixed(1)}%
+                {weightedLabel(data)}
                 <span className="calib-unvalidated">unvalidated</span>
               </div>
             </div>
@@ -194,7 +224,7 @@ export function CalibrationPage() {
                     <i style={{ left: (data.consensus.weighted_proba * 100) + "%" }} />
                   </div>
                   <strong className="tabular calib-value" title={SUCCESS_PROBABILITY_NOTE}>
-                    {(row.proba * 100).toFixed(2)}%
+                    {modelLabel(row.proba)}
                   </strong>
                 </div>
               );
@@ -206,7 +236,7 @@ export function CalibrationPage() {
           </figure>
 
           <div className="calib-tree">
-            <span>Model standard deviation <b>{(data.divergence.std * 100).toFixed(2)} pp</b></span>
+            <span>Model standard deviation <b>{deviationLabel(data)}</b></span>
             {tree ? <>
               <span><span>Tree spread (5–95%)</span> <b>{(tree.low * 100).toFixed(1)}–{(tree.high * 100).toFixed(1)}%</b></span>
               <span>Tree standard deviation <b>{(tree.std * 100).toFixed(2)} pp</b></span>

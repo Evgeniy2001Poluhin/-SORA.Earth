@@ -43,7 +43,7 @@
 .calib-key::before { content: ""; display: inline-block; height: 14px; border-left: 2px dashed var(--text); margin-right: 7px; vertical-align: middle; }
 .calib-chart-note { margin: 18px 0 0; }
 .calibration-page .model-meta-row {
-  display: grid; grid-template-columns: 146px 104px minmax(0, 1fr) 75px;
+  display: grid; grid-template-columns: 146px 104px minmax(0, 1fr) 88px;
   grid-template-areas: "model weight track value"; margin-top: 18px; gap: 10px; align-items: center; font-size: 14px;
 }
 .calib-model { grid-area: model; }

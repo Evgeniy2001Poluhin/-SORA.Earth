@@ -194,6 +194,37 @@ describe("CalibrationPage on the production path", () => {
     expect(await screen.findByText(String(label))).toBeInTheDocument();
     const points = Number(((Number(proba) - .6) * 100).toFixed(4));
     expect(screen.getByText(new RegExp(points + " percentage points"))).toBeVisible();
+    if (Number(proba) > Number(spread) + 0.6 + 1e-8) {
+      expect(screen.getByText((Number(proba) * 100).toFixed(4) + "%")).toBeVisible();
+    }
+  });
+
+  it.each([
+    [0.000002, 0.000001, 0, "0.0002%", "0.0001%", "<0.01%"],
+    [0.999998, 0.999999, 1, "99.9998%", "99.9999%", ">99.99%"],
+    [0.499998, 0.499999, 0.5, "49.9998%", "49.9999%", "≈50.0%"],
+    [0.0001, 0.0001, 0.0001, "0.01%", "0.01%", "0.01%"],
+    [0.9999, 0.9999, 0.9999, "99.99%", "99.99%", "99.99%"],
+    [0.29, 0.29, 0.29, "29.00%", "29.00%", "29.0%"],
+    [0, 0, 0, "0.00%", "0.00%", "0.0%"],
+    [1, 1, 1, "100.00%", "100.00%", "100.0%"],
+  ] as const)("keeps model and summary rounding distinct at %s and %s", async (base, calibrated, weighted, a, b, summary) => {
+    stubJson({
+      models: {
+        rf_v1: { proba: base, weight: 0.2 }, stacking_v2: { proba: base, weight: 0.4 },
+        calibrated_v2: { proba: calibrated, weight: 0.4 },
+      },
+      consensus: { weighted_proba: weighted, method: "weighted_avg" },
+      divergence: { max_spread: 0, std: 0 },
+      copied_from: {}, recommendation: "consensus",
+    });
+    const { container } = renderWithQuery(<CalibrationPage />);
+    await userEvent.click(screen.getByRole("button", { name: "$100,000" }));
+    await screen.findByText("LOW SPREAD");
+    expect([...container.querySelectorAll(".calib-value")].map(el => el.textContent)).toEqual([a, a, b]);
+    expect(container.querySelector(".calib-figure")?.firstChild?.textContent).toBe(summary);
+    expect(screen.getByText("Model standard deviation")).toHaveTextContent(base === calibrated ? "0.00 pp" : "<0.01 pp");
+    expect(container.querySelector(".rec-spread")).toHaveTextContent(base === calibrated ? "equal" : "0.0001 percentage points");
   });
 
   it.each([0, 1])("warns that a calibrated endpoint of %s is not certainty", async proba => {
