@@ -32,7 +32,7 @@ import {
 } from "./successProbabilityNote";
 import { useServiceSnapshot } from "./useServiceHealth";
 import { HealthPill } from "./HealthPill";
-import { fmtNum, fmtMoney, formatProjectInput, clamp, isEsgScore, recordedScore } from "@/lib/format";
+import { fmtMoney, formatProjectInput, clamp, isEsgScore, recordedScore } from "@/lib/format";
 import "./evaluate.css";
 import type { CalculationProvenance, HistoryItem, ProvenanceValue } from "@/api/endpoints/history";
 
@@ -380,7 +380,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
       <h1>${escapeHtml(inputs.project_name)}</h1>
       <div class="record"><strong>${escapeHtml(record)}</strong>${escapeHtml(guidance)}</div>
       <span class="badge">${escapeHtml(riskLabel)}</span>
-      <div class="score">${escapeHtml(result?.total_score?.toFixed(1))}</div>
+      <div class="score">${escapeHtml(recordedScore(result?.total_score))}</div>
       <div class="muted">/ 100 · ESG Score · ${escapeHtml(printedProbability)}</div>
       <table>
         <tr><td class="k">Country</td><td>${escapeHtml(inputs.country)}</td></tr>
@@ -576,7 +576,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
                 <p style={{color:"var(--muted)",fontSize:13,marginBottom:22}}>Weighted index across environment, social and economic axes{typeof result.region === "string" && result.region && ` · region ${result.region}`}</p>
                 <div className="ev-score-row">
                   <div>
-                    <div className="ev-score tabular">{fmtNum(result.total_score,1)}</div>
+                    <div className="ev-score tabular">{recordedScore(result.total_score, 0)}</div>
                     <div className="ev-score-sub">/ 100 · ESG SCORE</div>
                   </div>
                   <div className="ev-prob" title={probability === undefined ? probabilityUnavailable : probabilityNote}>
@@ -945,7 +945,7 @@ function Bar({kind,k,v}:{kind:"env"|"soc"|"eco";k:string;v:number}) {
   const available = isEsgScore(v);
   return (
     <div className={"ev-bar "+kind}>
-      <div className="top"><span className="k">{k}</span><span className="v tabular">{available ? fmtNum(v,1) : recordedScore(v)}</span></div>
+      <div className="top"><span className="k">{k}</span><span className="v tabular">{recordedScore(v, 0)}</span></div>
       <div className="track">
         {available && <motion.span className="fill" initial={{width:0}} animate={{width:`${clamp(v)}%`}} transition={{duration:.9,ease:[.16,1,.3,1]}}/>}
       </div>

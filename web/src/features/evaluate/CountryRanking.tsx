@@ -106,7 +106,7 @@ export default function CountryRanking(props: Props) {
             <span className="cr-track">
               <span className="cr-fill" style={{ width: r.total_score + "%" }} />
             </span>
-            <span className="cr-score">{r.total_score.toFixed(1)}</span>
+            <span className="cr-score">{recordedScore(r.total_score)}</span>
             <span className={riskClass}>{risk}</span>
           </button>
         );

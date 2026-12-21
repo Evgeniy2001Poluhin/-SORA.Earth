@@ -268,6 +268,14 @@ describe("the record as stored", () => {
     expect(within(card()).getByText("0.0")).toBeVisible();
   });
 
+  it("preserves the recorded score just below the risk threshold on reopen", async () => {
+    const record = { ...ROW, total_score: 39.99, risk_level: "High" };
+    routeFetch([["GET", "/api/v1/history/7", () => jsonResponse(record)]], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    expect(await within(card()).findByText("39.99")).toBeVisible();
+    expect(within(card()).getByText("High")).toBeVisible();
+  });
+
   it.each([0.01, 99.99])("keeps the recorded percentage (%s) in the saved card", async value => {
     routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, success_probability: value })]], () => jsonResponse({}));
     renderAt("/evaluate?snapshot=7");

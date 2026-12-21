@@ -1,6 +1,5 @@
 export const fmtNum = (n:number,d=1) => n.toLocaleString("en-US",{maximumFractionDigits:d});
-// Scores are rounded for comparison. Project inputs must round-trip to the
-// number that was saved, including partial dollars and sub-tonne reductions.
+// Project inputs include partial dollars and sub-tonne reductions.
 const projectDisplay = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 17 });
 export function formatProjectInput(value: unknown): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
@@ -14,9 +13,16 @@ export function isEsgScore(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
-export function recordedScore(value: unknown): string {
+// Pad shorter values for tables, but do not round a saved number across
+// a decision threshold (e.g. 69.99 into 70) or turn 99.99% into 100%.
+export function formatRecordedNumber(value: number, minDigits: 0 | 1 | 2): string {
+  const padded = value.toFixed(minDigits);
+  return Number(padded) === value ? padded : String(value);
+}
+
+export function recordedScore(value: unknown, minDigits: 0 | 1 = 1): string {
   if (value == null) return "—";
-  return isEsgScore(value) ? value.toFixed(1) : "Invalid score";
+  return isEsgScore(value) ? formatRecordedNumber(value, minDigits) : "Invalid score";
 }
 
 export function modelShare(value: unknown): string {

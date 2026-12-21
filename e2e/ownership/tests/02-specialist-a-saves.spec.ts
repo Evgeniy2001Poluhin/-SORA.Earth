@@ -111,6 +111,7 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   expect(res.status()).toBe(201);
   const body = await res.json();
   expect(body.saved).toBe(true);
+  await expect(page.locator('.ev-score')).toHaveText(String(body.total_score));
   expect(Number.isFinite(body.success_probability)).toBe(true);
   await expect(page.locator('.ev-prob .big')).toHaveText(body.success_probability + '%');
   const evalId: number = body.evaluation_id;
@@ -196,7 +197,8 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
       expect(printed).toContain('12,345.6789');
       expect(printed).toContain('0.25 t/yr');
       expect(printed).toContain('7.875 / 10');
-      expect(printed).toContain(body.total_score.toFixed(1));
+      const score = printed.match(/([\d.]+)\s*\/ 100 · ESG SCORE/i);
+      expect(Number(score?.[1])).toBe(body.total_score);
       const percentage = printed.match(/ESG score ·\s*([\d.]+)% success probability \(unvalidated model estimate\)/i);
       expect(Number(percentage?.[1])).toBe(body.success_probability);
       expect(printed).toContain(body.calculation_provenance.methodology.id);
@@ -231,6 +233,9 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   await expect(page.locator('.hist-item')).toHaveCount(1);
   await expect(page.locator('.hist-item')).toContainText(`Evaluation #${evalId}`);
   await expect(page.locator('.hist-item')).toContainText('$12,345.6789');
+  const scoreCell = page.locator('.hist-item [data-label="ESG score"]');
+  await expect(scoreCell).toHaveText(/^\d+(?:\.\d+)?$/);
+  expect(Number(await scoreCell.textContent())).toBe(body.total_score);
   await expect(page.locator('.hist-estimate')).toHaveText(body.success_probability + '%');
   const csv = await test.step('the specialist downloads the full CSV after signing in again', async () => {
     await expect(page.getByRole('button', { name: 'Export CSV (all)', exact: true }))

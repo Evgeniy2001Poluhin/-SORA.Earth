@@ -302,6 +302,6 @@ describe("CountryRanking's loading state on the production path", () => {
 
     expect(screen.queryByText("Scoring countries...")).not.toBeInTheDocument();
     expect(screen.getByText("11.5")).toBeInTheDocument();
-    expect(screen.getByText("10.3")).toBeInTheDocument();
+    expect(screen.getByText("10.25")).toBeInTheDocument();
   });
 });

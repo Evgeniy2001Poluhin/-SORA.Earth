@@ -380,6 +380,14 @@ describe("the success probability column", () => {
     expect(cell).toHaveAttribute("data-label", "Success probability · unvalidated");
   });
 
+  it("distinguishes stored scores on opposite sides of the macro risk threshold", async () => {
+    const items = [{ ...row(1, 69.99), risk_level: "Medium" }, { ...row(2, 70), risk_level: "Low" }];
+    stubJson({ items, total: 2, limit: 20, offset: 0 });
+    const { container } = renderPage();
+    await waitFor(() => expect(container.querySelectorAll(".hist-item")).toHaveLength(2));
+    expect(Array.from(container.querySelectorAll('[data-label="ESG score"]'), c => c.textContent)).toEqual(["69.99", "70.0"]);
+  });
+
   it("keeps estimates near the boundaries distinct from zero and certainty", async () => {
     const items = [0, 0.25, 99.95, 100].map((success_probability, i) => ({ ...row(i+1, 49.06), success_probability }));
     stubJson({ items, total: items.length, limit: 20, offset: 0 });

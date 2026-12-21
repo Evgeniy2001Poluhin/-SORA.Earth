@@ -1,3 +1,5 @@
+import { formatRecordedNumber } from "@/lib/format";
+
 // Wording for every place the ML success probability is shown.
 //
 // scripts/fetch_wb_projects.py compares the recorded closing date to the
@@ -15,9 +17,7 @@ export function isProbabilityPercent(value: unknown): value is number {
 export function recordedProbability(value: unknown, minDigits: 0 | 1 | 2, missing = "—"): string {
   if (value == null) return missing;
   if (!isProbabilityPercent(value)) return "Invalid probability";
-  // Allow padding for tables, but never turn e.g. 99.99% into 100%.
-  const padded = value.toFixed(minDigits);
-  return (Number(padded) === value ? padded : String(value)) + "%";
+  return formatRecordedNumber(value, minDigits) + "%";
 }
 
 export const FORMULA_PROBABILITY_LABEL = "Formula-based success probability · unvalidated";

@@ -656,6 +656,19 @@ describe("a print preview when some assessment fields are unavailable", () => {
     expect(html).toContain(value.toFixed(1) + "% success probability");
   });
 
+  it("keeps the macro threshold visible in both the assessment and print summary", async () => {
+    // Default macro inputs with 41.7% renewables score 69.99. Low risk starts at 70.
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, {
+      ...SCORED, model_identity: "formula:macro", total_score: 69.99, environment_score: 84.77,
+      social_score: 79, economic_score: 41.26, success_probability: 100, risk_level: "Medium",
+    });
+    expect(document.querySelector(".ev-score")?.textContent).toBe("69.99");
+    expect(document.querySelector(".ev-bar.env .v")?.textContent).toBe("84.77");
+    expect(html).toContain('<div class="score">69.99</div>');
+    expect(html).toContain('<td class="k">Economic</td><td>41.26</td>');
+    expect(html).toContain("Medium risk");
+  });
+
   it("marks an invalid ESG score independently on the component bar and in print", async () => {
     const html = await printedReportWith(
       () => jsonResponse(HEALTHY), undefined,

@@ -92,7 +92,9 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
     await expect(page.locator('.cr-summary')).toContainText(`${ranked.length} of ${count} countries scored.`);
     const visible = ranked.slice(0, 15);
     await expect(page.locator('.cr-row .cr-name')).toHaveText(visible.map((r: { country: string }) => r.country));
-    await expect(page.locator('.cr-row .cr-score')).toHaveText(visible.map((r: { total_score: number }) => r.total_score.toFixed(1)));
+    const scores = await page.locator('.cr-row .cr-score').allTextContents();
+    expect(scores.every(text => /^\d+(?:\.\d+)?$/.test(text))).toBe(true);
+    expect(scores.map(Number)).toEqual(visible.map((r: { total_score: number }) => r.total_score));
     expect(await getHistoryIds(baseURL!, (await sessionToken(page))!)).toEqual([assessment.evaluation_id]);
   });
 
