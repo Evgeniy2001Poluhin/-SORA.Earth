@@ -14,32 +14,6 @@ import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { HomePage } from "./HomePage";
 
-// Mock three to prevent WebGL errors in jsdom
-vi.mock("three", () => ({
-  Scene: vi.fn(() => ({ add: vi.fn() })),
-  PerspectiveCamera: vi.fn(() => ({ position: { set: vi.fn() }, aspect: 0, updateProjectionMatrix: vi.fn() })),
-  WebGLRenderer: vi.fn(() => ({
-    setSize: vi.fn(),
-    setPixelRatio: vi.fn(),
-    render: vi.fn(),
-    dispose: vi.fn(),
-    domElement: document.createElement("canvas"),
-  })),
-  Mesh: vi.fn(() => ({ add: vi.fn(), position: { set: vi.fn() }, rotation: { y: 0 } })),
-  SphereGeometry: vi.fn(),
-  MeshStandardMaterial: vi.fn(),
-  LineBasicMaterial: vi.fn(),
-  Line: vi.fn(() => ({ add: vi.fn() })),
-  BufferGeometry: vi.fn(() => ({ setFromPoints: vi.fn(() => ({ setFromPoints: vi.fn() })) })),
-  Vector3: vi.fn((x: number, y: number, z: number) => ({ x, y, z })),
-  ShaderMaterial: vi.fn(),
-  MeshBasicMaterial: vi.fn(),
-  AmbientLight: vi.fn(),
-  DirectionalLight: vi.fn(() => ({ position: { set: vi.fn() } })),
-  BackSide: 1,
-  AdditiveBlending: 2,
-}));
-
 function renderHome() {
   return render(
     <MemoryRouter>
