@@ -404,6 +404,40 @@ export type MapData = {
 const optionalText = (value: unknown) => value == null || typeof value === "string";
 const validDate = (value: string | null | undefined) => value == null || utcDayStartMs(value) !== null;
 
+// Nested fields are displayed or used in expiry calculations. A malformed
+// citation is not evidence that the underlying measurement is current.
+function validEvidence(c: MapCountry): boolean {
+  const { inputs, input_reasons: reasons } = c;
+  const validAge = (age?: number) => age == null || (Number.isSafeInteger(age) && age >= 0);
+  if (inputs != null && (typeof inputs !== "object" || Array.isArray(inputs) ||
+      !Object.entries(inputs).every(([key, p]) => Object.hasOwn(INPUT_LABELS, key) && p &&
+        Number.isFinite(p.value) && typeof p.year === "string" && /^\d{4}$/.test(p.year) &&
+        typeof p.source === "string" && p.source.trim() !== "" &&
+        [p.unit, p.release, p.fetched_at].every(optionalText) &&
+        validAge(p.age_years) && validAge(p.max_age_years) && validDate(p.expires_at)))) return false;
+  return reasons == null || (typeof reasons === "object" && !Array.isArray(reasons) &&
+    Object.entries(reasons).every(([key, reason]) => Object.hasOwn(INPUT_LABELS, key) && reason &&
+      typeof reason.code === "string" && optionalText(reason.text) && optionalText(reason.year) &&
+      validAge(reason.age_years) && validAge(reason.max_age_years) && validDate(reason.expires_at)));
+}
+
+// A summary may shorten the lifetime of a score, never extend the life of
+// an individual input. Valid ISO calendar days sort chronologically.
+export function withInputDeadlines(data: MapData): MapData {
+  let earliest = data.earliest_expiry;
+  const countries = data.countries.map(country => {
+    if (country.esg === null) return country;
+    let deadline = country.earliest_expiry;
+    for (const observation of Object.values(country.inputs ?? {})) {
+      const day = observation?.expires_at;
+      if (day && (!deadline || day < deadline)) deadline = day;
+    }
+    if (deadline && (!earliest || deadline < earliest)) earliest = deadline;
+    return deadline === country.earliest_expiry ? country : { ...country, earliest_expiry: deadline };
+  });
+  return { ...data, countries, earliest_expiry: earliest };
+}
+
 // Mirror _band and the rounded maximum of _formula in app/api/map_data.py.
 // At the permitted input limits E = 100, S = 115 and G = 100, so 105 is valid.
 function consistentScore({ esg, band, esg_status, missing_inputs }: MapCountry): boolean {
@@ -438,7 +472,7 @@ export function isCountryMap(data: MapData | null): data is MapData {
         (c.missing_inputs != null && (!Array.isArray(c.missing_inputs) ||
           !c.missing_inputs.every(k => typeof k === "string" && Object.hasOwn(INPUT_LABELS, k))))) return false;
     codes.add(c.code);
-    if (!consistentScore(c)) return false;
+    if (!consistentScore(c) || !validEvidence(c)) return false;
     if (c.esg !== null) scored++;
   }
   return data.scored_countries === undefined || data.scored_countries === scored;

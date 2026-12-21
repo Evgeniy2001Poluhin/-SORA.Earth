@@ -161,6 +161,29 @@ describe("MapPage pinned data (C8 part 3)", () => {
       .toContain("The pinned data expires on 2027-01-01, in 30 days.");
   });
 
+  it.each([
+    ["no country deadline", null], ["later country deadline", "2027-06-01"],
+  ])("withholds a score at its first input deadline even with %s", async (_, earliest_expiry) => {
+    atUtc("2027-01-01T00:00:00Z");
+    stubJson({
+      ...PINNED, earliest_expiry:"2027-06-01", bands:{}, total_countries:2,
+      countries: [{
+        ...SWEDEN_OK, earliest_expiry, inputs: {
+          renewable_share: { year: "2021", value: 60.1, source:"Fixture", expires_at: "2027-01-01" },
+        },
+      }, { ...CHILE_OK, earliest_expiry:"2027-06-01" }],
+    });
+    const { container } = render();
+    const picker = await screen.findByRole("combobox", {name:/Country/});
+    expect(topNames(container)).toEqual(["Chile"]);
+    expect(statValue(container, "avg ESG")).toBe("63");
+    expect(screen.getByRole("alert")).toHaveTextContent("expired on 2027-01-01");
+    fireEvent.change(picker, {target:{value:"SE"}});
+    const panel = screen.getByRole("complementary", {name:"Country details"});
+    expect(panel).toHaveTextContent("Score withheld: an input expired on 2027-01-01");
+    expect(panel).not.toHaveTextContent(/81\.5|60\.1%/);
+  });
+
   it("counts countries once even if two inputs expire together and omits already incomplete rows", async () => {
     atUtc("2026-12-21T11:00:00Z");
     const measured = { year: "2021", value: 45, source: "Fixture", expires_at: "2027-01-01" };
@@ -276,6 +299,15 @@ describe("country rankings require one whole response", () => {
     ["incomplete score", { ...SCORED_ONE, countries: [{ ...SWEDEN_OK, esg_status: "incomplete" }] }],
     ["missing input", { ...SCORED_ONE, countries: [{ ...SWEDEN_OK, missing_inputs: ["hdi"] }] }],
     ["invalid calendar date", { ...SCORED_ONE, countries: [{ ...SWEDEN_OK, earliest_expiry: "2027-02-29" }] }],
+    ["broken input", { ...SCORED_ONE, countries: [{ ...SWEDEN_OK, inputs: { hdi: { value: "invalid" } } }] }],
+    ["invalid input expiry", { ...SCORED_ONE, countries: [{ ...SWEDEN_OK, inputs: {
+      hdi: { year:"2023", value:0.91, source:"Fixture", expires_at:"2027-02-29" },
+    } }] }],
+    ["malformed citation", { ...SCORED_ONE, countries: [{ ...SWEDEN_OK, inputs: {
+      hdi: { year:"2023", value:0.91, source:{ hidden: "detail" } },
+    } }] }],
+    ["invalid missing reason", { ...SCORED_ONE, countries: [{ ...ICELAND_INCOMPLETE,
+      input_reasons:{ gini_index:{ code:"no_observation", text:["internal"] } } }] }],
     ["invalid latitude", { ...SCORED_ONE, countries: [{ ...SWEDEN_OK, lat: 101 }] }],
   ])("withholds the whole ranking for %s", async (_, body) => {
     stubJson(body);

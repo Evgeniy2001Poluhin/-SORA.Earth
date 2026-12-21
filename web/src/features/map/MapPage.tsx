@@ -19,7 +19,7 @@ import { useUtcNow } from "./useUtcNow";
 import {
   BAND_COLOR, NEUTRAL_COLOR, aggregateScopeOf, byEsgDesc, expiredRefreshingText, expiredSinceFetch,
   expiredUnavailableText, expiryDatesOf, expiryImpact, expiryNoticeText, meanScore, scoreOf, withClientExpiry,
-  isCountryMap, type MapData,
+  isCountryMap, withInputDeadlines, type MapData,
 } from "./countryData";
 
 async function readMap(signal: AbortSignal): Promise<MapData> {
@@ -39,7 +39,7 @@ async function readMap(signal: AbortSignal): Promise<MapData> {
   if (data.table_available === false && data.countries.some(c => c.esg !== null)) {
     throw new IncompleteResponseError("No pinned data is loaded. Country scores could not be verified.");
   }
-  return data;
+  return withInputDeadlines(data);
 }
 
 const MAP_KEY = ["map-countries"];
