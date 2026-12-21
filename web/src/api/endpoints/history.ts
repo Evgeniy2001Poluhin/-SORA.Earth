@@ -1,4 +1,4 @@
-import { api, ApiError, apiStream, hasDownloadHeaders, IncompleteResponseError } from "../client";
+import { api, ApiError, apiStream, hasDownloadHeaders, IncompleteResponseError, ReadTimeoutError, withReadDeadline } from "../client";
 import { session } from "@/lib/session";
 import { isEsgScore } from "@/lib/format";
 import { isUtcTimestamp } from "@/lib/formatSavedAt";
@@ -239,7 +239,7 @@ export class IncompleteHistoryError extends IncompleteResponseError {
 /** A user-requested retry of a read cannot create a second record.
  * Permission and request errors instead require login or changed inputs. */
 export function canRetryHistoryRead(error: unknown): boolean {
-  return error instanceof IncompleteHistoryError || error instanceof TypeError ||
+  return error instanceof IncompleteHistoryError || error instanceof ReadTimeoutError || error instanceof TypeError ||
     (error instanceof ApiError && (error.status === 408 || error.status >= 500));
 }
 
@@ -432,7 +432,9 @@ export const historyApi = {
     if (!isMock) {
       const q = new URLSearchParams();
       Object.entries(p).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "") q.set(k, String(v)); });
-      const page = await historyJson<HistoryPage>("/history" + (q.toString() ? "?" + q : ""), opts);
+      const path = "/history" + (q.toString() ? "?" + q : "");
+      const page = await withReadDeadline(opts.signal, "History timed out.", signal =>
+        historyJson<HistoryPage>(path, { signal }));
       // get_history echoes both parameters. A stale page or a short result
       // cannot support the displayed count, page average or destinations.
       const { offset = 0, limit = 50 } = p;
@@ -456,7 +458,8 @@ export const historyApi = {
   },
   async getById(id: number, opts: { signal?: AbortSignal } = {}): Promise<HistoryItem> {
     if (!isMock) {
-      const row = await historyJson<HistoryItem>("/history/" + id, opts);
+      const row = await withReadDeadline(opts.signal, "Loading the saved evaluation timed out.", signal =>
+        historyJson<HistoryItem>("/history/" + id, { signal }));
       if (!validRecordedFields(row)) throw new IncompleteHistoryError();
       return row;
     }

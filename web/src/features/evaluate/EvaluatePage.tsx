@@ -689,7 +689,7 @@ function snapshotFailure(e: unknown): string {
   if (status === 401) return "Sign in to open this evaluation.";
   if (status === 403) return "Saved evaluations are not available for your role.";
   if (status === 404) return "Evaluation not found or not available.";
-  if (e instanceof EvaluationIdMismatchError || e instanceof IncompleteHistoryError) return e.message;
+  if (e instanceof EvaluationIdMismatchError || e instanceof IncompleteHistoryError || e instanceof ReadTimeoutError) return e.message;
   return "Could not load the evaluation. Try again later.";
 }
 

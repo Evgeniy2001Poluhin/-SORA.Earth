@@ -85,6 +85,53 @@ describe("HistoryPage when the request fails", () => {
     expect(container.textContent).not.toContain("No evaluations match the current filters.");
   });
 
+  it.each(["headers", "body"])("bounds stalled history %s and recovers the same filter once", async stage => {
+    vi.useFakeTimers();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    const empty = { items: [], total: 0, limit: 20, offset: 0 };
+    const stub = stubJson({ items: [row(3, 73)], total: 1, limit: 20, offset: 0 });
+    stub.mockResolvedValueOnce(Response.json(empty));
+    const stuck = Response.json(empty);
+    vi.spyOn(stuck, "json").mockReturnValue(json.promise);
+    stub.mockImplementationOnce(() => stage === "headers" ? headers.promise : Promise.resolve(stuck));
+    const { container, unmount } = renderPage();
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await advance(50);
+      expect(screen.getByText(/No evaluations match/)).toBeVisible();
+      const region = screen.getByRole("textbox", { name: "Filter by region" });
+      fireEvent.change(region, { target: { value: "Europe" } });
+      await advance(9_999);
+      expect(container.querySelector(".hist-skel")).toBeInTheDocument();
+      await advance(51);
+      expect(container.querySelector(".hist-skel")).toBeNull();
+      expect(screen.getByRole("alert")).toHaveTextContent(/History timed out/);
+      expect(header(container)).not.toContain("0 evaluations");
+      expect(screen.queryByText(/No evaluations match/)).toBeNull();
+      await advance(20_000);
+      expect(stub).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole("button", { name: "Retry history" }));
+      await advance(50);
+      expect(screen.getByText("Evaluation #3")).toBeVisible();
+      headers.resolve(Response.json(empty));
+      json.resolve(empty);
+      await advance(50);
+      expect(screen.getByText("Evaluation #3")).toBeVisible();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(region).toHaveValue("Europe");
+      const calls = callsOf(stub);
+      expect(calls.map(c => c.method)).toEqual(["GET", "GET", "GET"]);
+      expect(calls[2].url).toBe(calls[1].url);
+      expect(calls[2].url).toContain("region=Europe");
+    } finally {
+      unmount();
+      headers.resolve(Response.json(empty));
+      json.resolve(empty);
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["503", "network"])("retries %s once with the region filter and never posts", async failure => {
     const stub = stubJson({ items: [row(3, 73)], total: 1, limit: 20, offset: 0 });
     stub.mockResolvedValueOnce(Response.json({ items: [], total: 0, limit: 20, offset: 0 }));

@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { withReadDeadline } from "@/api/client";
 import { historyApi, IncompleteHistoryError } from "@/api/endpoints/history";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { useAuth } from "@/store/auth";
@@ -17,12 +16,12 @@ export function SaveRecovery() {
     enabled: false,
     gcTime: 0,
     retry: false,
-    queryFn: ({ signal }) => withReadDeadline(signal, "History timed out.", async request => {
-      const { items } = await historyApi.list({ limit: 5, offset: 0 }, { signal: request });
+    queryFn: async ({ signal }) => {
+      const { items } = await historyApi.list({ limit: 5, offset: 0 }, { signal });
       if (items.some(row => !Number.isSafeInteger(row.id) || row.id <= 0) ||
           new Set(items.map(row => row.id)).size !== items.length) throw new IncompleteHistoryError();
       return items;
-    }),
+    },
   });
   const rows = recent.isSuccess && !recent.isFetching && !recent.isPaused && recent.isFetchedAfterMount
     ? recent.data : undefined;

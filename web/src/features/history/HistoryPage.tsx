@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { canRetryHistoryRead, historyApi, IncompleteHistoryError } from "../../api/endpoints/history";
 import type { HistoryParams } from "../../api/endpoints/history";
-import { ApiError } from "@/api/client";
+import { ApiError, ReadTimeoutError } from "@/api/client";
 import { useAuth } from "@/store/auth";
 import { historyTitle } from "@/app/access";
 import { isSessionEnded, session } from "@/lib/session";
@@ -69,6 +69,7 @@ function HistoryView({ entry }: { entry: string }) {
     items.some(item => !Number.isSafeInteger(item?.id) || item.id <= 0) ||
     new Set(items.map(item => item.id)).size !== items.length);
   const err = invalidIds ? "Could not verify the evaluation IDs. Reload history."
+    : query.error instanceof ReadTimeoutError ? "History timed out. Your filters are unchanged."
     : query.error instanceof IncompleteHistoryError ? query.error.message
     : query.error ? "History is unavailable. Try again later." : null;
   const data = err || query.isPaused ? { items: [], total: undefined } : { items: items ?? [], total: query.data?.total };

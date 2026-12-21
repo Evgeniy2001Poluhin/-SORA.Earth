@@ -84,6 +84,54 @@ describe("stored risk evidence", () => {
 });
 
 describe("a saved evaluation requires a complete response", () => {
+  it.each(["headers", "body"])("bounds saved record %s without offering actions on an unverified row", async stage => {
+    vi.useFakeTimers();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    const reads: RequestInit[] = [];
+    const fetches = routeFetch([
+      ["GET", "/api/v1/history/7", ({ init }) => {
+        if (reads.push(init) > 1) return jsonResponse(ROW);
+        if (stage === "headers") return headers.promise;
+        const stalled = jsonResponse({});
+        vi.spyOn(stalled, "json").mockReturnValue(json.promise);
+        return stalled;
+      }],
+    ], () => jsonResponse({}));
+    const view = renderAt("/evaluate?snapshot=7");
+    const saved = within(card());
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await advance(9_999);
+      expect(saved.getByText(/Loading the saved evaluation/)).toBeVisible();
+      expect(reads[0].signal?.aborted).toBe(false);
+      await advance(51);
+      expect(saved.getByRole("alert")).toHaveTextContent("Loading the saved evaluation timed out.");
+      expect(reads[0].signal?.aborted).toBe(true);
+      expect(saved.queryByRole("button", { name: /PDF|inputs|variant/i })).toBeNull();
+      await advance(20_000);
+      expect(reads).toHaveLength(1);
+      act(() => saved.getByRole("button", { name: "Retry saved evaluation" }).click());
+      await advance(100);
+      expect(saved.getByText(ROW.name)).toBeVisible();
+      const stale = { ...ROW, name: "Stale record" };
+      headers.resolve(jsonResponse(stale));
+      json.resolve(stale);
+      await advance(100);
+      expect(card()).not.toHaveTextContent("Stale record");
+      for (const name of ["Download saved PDF", "Create linked variant", "Use these inputs in the form"]) {
+        expect(saved.getByRole("button", { name })).toBeEnabled();
+      }
+      expect(reads).toHaveLength(2);
+      expect(callsOf(fetches).filter(call => call.method === "POST")).toHaveLength(0);
+    } finally {
+      view.unmount();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      vi.useRealTimers();
+    }
+  });
+
   it.each([202, 206, 204, 200])("blocks reuse, linked variants and PDF until a complete retry (%i)", async status => {
     let calls = 0;
     const fetches = routeFetch([
