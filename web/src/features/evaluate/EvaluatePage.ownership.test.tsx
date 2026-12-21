@@ -852,6 +852,51 @@ describe("SHAP explanation failures", () => {
     expect(screen.getByText(/scaled model inputs/i)).toBeVisible();
   });
 
+  it.each(["headers", "body"])("bounds SHAP %s and preserves the score on manual retry", async stage => {
+    vi.useFakeTimers();
+    const url = "/api/v1/predict/explain";
+    const answer = {
+      probability: SCORED.success_probability, model_identity: SCORED.model_identity,
+      base_value: SCORED.success_probability / 100, explanation: flatExplanation(),
+    };
+    const pending = stalledAnalysis(url, stage, answer);
+    const view = renderAs(SPECIALIST_A);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    try {
+      click("Calculate");
+      await advance(9_999);
+      expect(screen.getByText("Loading SHAP explanation…")).toBeInTheDocument();
+      expect(pending.signal?.aborted).toBe(false);
+      await advance(51);
+      expect(pending.signal?.aborted).toBe(true);
+      expect(screen.getByText(/SHAP explanation timed out/)).toHaveAttribute("role", "alert");
+      expect(screen.getByText("Medium risk")).toBeInTheDocument();
+      click("Monte Carlo");
+      click("Wind Farm");
+      click("Project");
+      await advance(30_000);
+      expect(pending.attempts).toBe(1);
+      click("Retry SHAP explanation");
+      await advance(50);
+      pending.release({ ...answer, model_identity: "seed:wrong" });
+      await advance(50);
+      expect(screen.getByText("f(x) = 66.5%")).toBeInTheDocument();
+      expect(screen.queryByText(/different model|timed out/)).toBeNull();
+      const calls = callsOf(pending.stub);
+      const attempts = calls.filter(c => c.url === url);
+      expect(attempts).toHaveLength(2);
+      expect(attempts[0].body).toMatchObject({ country: "Sweden", budget_usd: 150000 });
+      expect(attempts[1].body).toEqual(attempts[0].body);
+      expect(calls.filter(c => c.url === CALC_URL)).toHaveLength(1);
+      expect(saves(pending.stub)).toHaveLength(0);
+    } finally {
+      view.unmount();
+      pending.release({});
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the result and retries its explanation after a failure or a malformed answer", async () => {
     const explainUrl = "/api/v1/predict/explain";
     const response = {

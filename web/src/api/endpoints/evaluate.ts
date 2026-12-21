@@ -225,7 +225,8 @@ export const evaluateApi = {
     return confirmSaved(res.status, data, source);
   },
   explain: (b: EvaluateRequest) => isMock ? delay(mockExplain(b))
-    : completedCalculation<ExplainResponse>("/predict/explain", b, "Explanation not confirmed"),
+    : withReadDeadline(undefined, "SHAP explanation timed out.", signal =>
+        completedCalculation<ExplainResponse>("/predict/explain", b, "Explanation not confirmed", signal)),
   ranking: (b: EvaluateProjectRequest) => isMock ? delay(mockRanking(b))
     : withReadDeadline(undefined, "Country ranking timed out.", signal =>
         completedCalculation<EvaluateRankingResponse>("/evaluate/ranking", b, "Country ranking not confirmed", signal)),

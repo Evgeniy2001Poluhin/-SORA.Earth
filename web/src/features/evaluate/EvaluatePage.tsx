@@ -655,9 +655,11 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
                 ) : (
                   <>
                     <p className="muted" role="alert">
-                      {explainMut.isError ? "SHAP explanation is unavailable." : "No usable SHAP contributions were returned."}
+                      {explainMut.error instanceof ReadTimeoutError
+                        ? "SHAP explanation timed out. Retry uses the last calculation."
+                        : explainMut.isError ? "SHAP explanation is unavailable." : "No usable SHAP contributions were returned."}
                     </p>
-                    <button type="button" className="ev-tab" onClick={() => explainMut.mutate(run.inputs)}>
+                    <button type="button" className="ev-retry" onClick={() => explainMut.mutate(run.inputs)}>
                       Retry SHAP explanation
                     </button>
                   </>
