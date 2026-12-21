@@ -378,6 +378,9 @@ it("restores each screen's selection without creating a history entry for every 
     </MemoryRouter>,
   );
   const control = (name: string) => ui.getByRole("button", {name});
+  for (const name of ["Model", "Horizon", "Metric"]) {
+    expect(ui.getByRole("group", {name}).querySelectorAll('button[aria-pressed="true"]')).toHaveLength(1);
+  }
   const select = (name: string) => fireEvent.click(control(name));
   await ui.findByText("+30d est");
   expect(control("ensemble")).toHaveAttribute("aria-pressed", "true");
@@ -387,6 +390,7 @@ it("restores each screen's selection without creating a history entry for every 
   await ui.findByText("+180d est");
   expect(ui.getByTestId("route")).not.toHaveTextContent(/other|omit/);
   fireEvent.click(ui.getByRole("link", {name: "Compare Models"}));
+  expect(ui.queryByRole("group", {name: "Model"})).toBeNull();
   expect(control("180d")).toHaveAttribute("aria-pressed", "true");
   select("14d");
   select("ESG Score");

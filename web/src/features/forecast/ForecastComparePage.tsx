@@ -1,6 +1,7 @@
 import { eligibilityNote, forecastQuery, modelKey, preciseNumber, readForecastJson, sameHistory, scaleProblem } from "./forecastData";
 import { isUtcTimestamp } from "@/lib/formatSavedAt";
-import { HORIZONS, METRICS, useForecastSelection } from "./useForecastSelection";
+import { ForecastControls } from "./ForecastControls";
+import { useForecastSelection } from "./useForecastSelection";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   ComposedChart, Area, Line, XAxis, YAxis, CartesianGrid,
@@ -79,7 +80,8 @@ function usable(row?: MetricsResponse[string][string]) {
 }
 
 export default function ForecastComparePage() {
-  const {horizon, metric, showBands, update} = useForecastSelection("compare");
+  const selection = useForecastSelection("compare");
+  const {horizon, metric, showBands} = selection;
   const queries = useQueries({
     queries: MODELS.map(model => ({
       ...forecastQuery(horizon, model, metric),
@@ -153,42 +155,7 @@ export default function ForecastComparePage() {
         </div>
       </header>
 
-      {/* Controls */}
-      <div style={{ padding: 0, display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
-        {/* Horizon */}
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-          {HORIZONS.map(h => (
-            <button type="button" key={h} aria-pressed={h === horizon} onClick={() => update({horizon: h})}
-              style={{
-                padding: "5px 12px", borderRadius: 6, cursor: "pointer",
-                background: h === horizon ? "var(--planet)" : "var(--bg-2)",
-                border: "1px solid var(--line-2)", color: h === horizon ? "var(--fc-on-accent)" : "var(--text)", minHeight: 34, fontSize: 12,
-              }}>
-              {h}d
-            </button>
-          ))}
-        </div>
-
-        {/* Metric */}
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-          {METRICS.map(mt => (
-            <button type="button" key={mt.value} aria-pressed={mt.value === metric} onClick={() => update({metric: mt.value})}
-              style={{
-                padding: "5px 12px", borderRadius: 6, cursor: "pointer",
-                background: mt.value === metric ? "var(--planet)" : "var(--bg-2)",
-                border: "1px solid var(--line-2)", color: mt.value === metric ? "var(--fc-on-accent)" : "var(--text)", minHeight: 34, fontSize: 12,
-              }}>
-              {mt.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Toggle the nominal model bands */}
-        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}>
-          <input type="checkbox" checked={showBands} onChange={e => update({showBands: e.target.checked})} />
-          Show {bandLabel(null)}
-        </label>
-      </div>
+      <ForecastControls selection={selection} />
 
       {hasError && <div role="alert" className="forecast-note">
         {queries.map(q => scaleProblem(q.error)).find(Boolean) ?? "The selected forecasts could not be verified."}{" "}

@@ -31,5 +31,5 @@ export function useForecastSelection(screen: "single" | "compare") {
     if (screen === "compare" && !(change.showBands ?? showBands)) next.set("bands", "off");
     setParams(next, {replace: true, preventScrollReset: true});
   }
-  return {horizon, metric, model, showBands, update};
+  return {screen, horizon, metric, model, showBands, update};
 }

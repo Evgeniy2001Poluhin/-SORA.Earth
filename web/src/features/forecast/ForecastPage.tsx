@@ -1,7 +1,7 @@
 import { activeWeights, changeLabel, eligibilityNote, forecastQuery, modelKey, scaleProblem, valueLabel } from "./forecastData";
-import { HORIZONS, METRICS, MODELS, useForecastSelection } from "./useForecastSelection";
+import { useForecastSelection } from "./useForecastSelection";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { ForecastControls } from "./ForecastControls";
 import {
   ComposedChart, Area, Line, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer, ReferenceLine,
@@ -18,7 +18,8 @@ const CONFIDENCE_COLOR: Record<string, string> = {
 };
 
 export default function ForecastPage() {
-  const {horizon, metric, model, update} = useForecastSelection("single");
+  const selection = useForecastSelection("single");
+  const {horizon, metric, model} = selection;
   const query = useQuery(forecastQuery(horizon, model, metric));
   const { isLoading, error, isFetching, refetch } = query;
   const data = error || query.isPaused ? undefined : query.data;
@@ -94,70 +95,7 @@ export default function ForecastPage() {
         )}
       </header>
 
-      {/* Controls */}
-      <div style={{ padding: 0, display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
-        {/* Horizon */}
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-          {HORIZONS.map(h => (
-            <button type="button" key={h} aria-pressed={h === horizon} onClick={() => update({horizon: h})}
-              style={{
-                padding: "5px 12px", borderRadius: 6, cursor: "pointer",
-                background: h === horizon ? "var(--planet)" : "var(--bg-2)",
-                border: "1px solid var(--line-2)", color: h === horizon ? "var(--fc-on-accent)" : "var(--text)", minHeight: 34, fontSize: 12,
-              }}>
-              {h}d
-            </button>
-          ))}
-        </div>
-
-        {/* Model */}
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-          {MODELS.map(m => (
-            <button type="button" key={m} aria-pressed={m === model} onClick={() => update({model: m})}
-              style={{
-                padding: "5px 12px", borderRadius: 6, cursor: "pointer",
-                background: m === model ? "var(--planet)" : "var(--bg-2)",
-                border: "1px solid var(--line-2)", color: m === model ? "var(--fc-on-accent)" : "var(--text)", minHeight: 34, fontSize: 12,
-                textTransform: "capitalize",
-              }}>
-              {m === "lstm" ? "LSTM" : m}
-            </button>
-          ))}
-        </div>
-
-        {/* Metric */}
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-          {METRICS.map(mt => (
-            <button type="button" key={mt.value} aria-pressed={mt.value === metric} onClick={() => update({metric: mt.value})}
-              style={{
-                padding: "5px 12px", borderRadius: 6, cursor: "pointer",
-                background: mt.value === metric ? "var(--planet)" : "var(--bg-2)",
-                border: "1px solid var(--line-2)", color: mt.value === metric ? "var(--fc-on-accent)" : "var(--text)", minHeight: 34, fontSize: 12,
-              }}>
-              {mt.label}
-            </button>
-          ))}
-        </div>
-        </div>
-
-        {/* Compare Models Link */}
-        <Link to={`/forecast/compare?metric=${metric}&horizon=${horizon}`} style={{
-          padding: "6px 14px",
-          borderRadius: 6,
-          background: "var(--planet)",
-          color: "var(--fc-on-accent)",
-          textDecoration: "none",
-          fontSize: 12,
-          fontWeight: 600,
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 6,
-          border: "none",
-        }}>
-          Compare Models
-        </Link>
-      </div>
+      <ForecastControls selection={selection} />
 
       {/* Chart */}
       <div className="map-wrap">
