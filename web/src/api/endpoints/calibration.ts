@@ -22,37 +22,80 @@ export const calibrationApi={
 export interface CalibrationDataset{probs:number[];labels:number[];n_bins?:number}
 export interface BrierResult{brier:number;ece:number;n_samples:number;n_bins:number}
 export interface ReliabilityResult{n_samples:number;n_bins:number;base_rate:number;brier:number;ece:number;curve:{bin_lower:number[];bin_upper:number[];mean_predicted:(number|null)[];mean_observed:(number|null)[];count:number[]};murphy:{reliability:number;resolution:number;uncertainty:number}}
-const mockBrier=(d:CalibrationDataset):BrierResult=>({brier:0.163,ece:0.153,n_samples:d.probs.length||80,n_bins:d.n_bins||10});
-const mockReliability=(d:CalibrationDataset):ReliabilityResult=>({
-  n_samples:d.probs.length||80,n_bins:10,base_rate:0.234,brier:0.163,ece:0.153,
-  curve:{bin_lower:[0,.1,.2,.3,.4,.5,.6,.7,.8,.9],bin_upper:[.1,.2,.3,.4,.5,.6,.7,.8,.9,1],
-    mean_predicted:[.05,.14,.24,.34,.44,.54,.64,.75,.88,.95],
-    mean_observed:[.25,.14,.16,.57,null,.66,.74,.78,1,1],
-    count:[6,8,10,9,0,11,12,8,9,7]},
-  murphy:{reliability:0.032,resolution:0.099,uncertainty:0.234}});
+// Local examples use the same inputs as the panel. Validate server results against
+// those inputs too, since every example has the same sample and bin counts.
+function sampleStats({ probs, labels, n_bins: bins = 10 }: CalibrationDataset) {
+  const size = probs.length;
+  if (!size || labels.length !== size || !Number.isInteger(bins) || bins < 2 || bins > 50) {
+    throw new IncompleteResponseError("Invalid calibration dataset");
+  }
+  const groups = Array.from({ length: bins }, () => ({ n: 0, predicted: 0, observed: 0 }));
+  let positives = 0, squaredError = 0;
+  const width = 1 / bins;
+  for (let i = 0; i < size; i++) {
+    const p = probs[i], y = labels[i];
+    if (!fraction(p) || (y !== 0 && y !== 1)) throw new IncompleteResponseError("Invalid observation");
+    const bin = groups[Math.min(Math.floor(p / width), bins - 1)];
+    bin.n++;
+    bin.predicted += p;
+    bin.observed += y;
+    squaredError += (p - y) ** 2;
+    positives += y;
+  }
+  return { size, groups, rate: positives / size, brier: squaredError / size };
+}
+
+type SampleStats = ReturnType<typeof sampleStats>;
+type Curve = ReliabilityResult["curve"];
+
+// app/calibration_metrics.py uses the reported four-decimal means for the
+// binned metrics, but unrounded predictions for Brier.
+function binnedStats({ size, groups, rate }: SampleStats, curve: Curve) {
+  let ece = 0, reliability = 0, resolution = 0;
+  for (const [i, group] of groups.entries()) {
+    if (!group.n) continue;
+    const weight = group.n / size;
+    const predicted = curve.mean_predicted[i]!, observed = curve.mean_observed[i]!;
+    ece += weight * Math.abs(predicted - observed);
+    reliability += weight * (predicted - observed) ** 2;
+    resolution += weight * (observed - rate) ** 2;
+  }
+  return { ece, murphy: { reliability, resolution, uncertainty: rate * (1 - rate) } };
+}
+
+function localReliability(stats: SampleStats): ReliabilityResult {
+  const { groups, size, brier, rate } = stats;
+  const round = (v: number) => Number(v.toFixed(4));
+  const curve = {
+    bin_lower: groups.map((_, i) => round(i / groups.length)),
+    bin_upper: groups.map((_, i) => round((i + 1) / groups.length)),
+    count: groups.map(g => g.n),
+    mean_predicted: groups.map(g => g.n ? round(g.predicted / g.n) : null),
+    mean_observed: groups.map(g => g.n ? round(g.observed / g.n) : null),
+  };
+  return { n_samples: size, n_bins: groups.length, base_rate: rate, brier, curve, ...binnedStats(stats, curve) };
+}
 
 function fraction(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 }
 
-function matchesDataset(summary: BrierResult, dataset: CalibrationDataset) {
-  return summary?.n_samples === dataset.probs.length && summary.n_samples > 0
-    && summary.n_samples === dataset.labels.length
-    && summary.n_bins === (dataset.n_bins ?? 10) && Number.isInteger(summary.n_bins)
-    && summary.n_bins >= 2 && summary.n_bins <= 50
-    && fraction(summary.brier) && fraction(summary.ece);
+const matches = (actual: number, expected: number, tolerance = 0.0000005) =>
+  fraction(actual) && Math.abs(actual - expected) <= tolerance + 1e-12;
+
+function matchesDataset(summary: BrierResult, stats: SampleStats) {
+  return summary?.n_samples === stats.size && summary.n_bins === stats.groups.length
+    && matches(summary.brier, stats.brier) && fraction(summary.ece);
 }
 
-function completeDiagram(result: ReliabilityResult) {
+function completeDiagram(result: ReliabilityResult, stats: SampleStats) {
   const { curve, murphy, n_bins: bins } = result;
-  if (!fraction(result.base_rate) || !fraction(murphy?.reliability)
-    || !fraction(murphy.resolution) || !fraction(murphy.uncertainty) || !curve) return false;
+  if (!matches(result.base_rate, stats.rate) || !murphy || !curve) return false;
 
   const { bin_lower, bin_upper, count, mean_predicted, mean_observed } = curve;
   if (![bin_lower, bin_upper, count, mean_predicted, mean_observed]
     .every(column => Array.isArray(column) && column.length === bins)) return false;
 
-  let total = 0;
   // The API rounds equal-width boundaries and bin means to four decimal places.
   const rounding = 0.00005 + Number.EPSILON;
   for (let i = 0; i < bins; i++) {
@@ -60,28 +103,41 @@ function completeDiagram(result: ReliabilityResult) {
     const predicted = mean_predicted[i], observed = mean_observed[i];
     if (!fraction(low) || !fraction(high) || Math.abs(low - i / bins) > rounding
       || Math.abs(high - (i + 1) / bins) > rounding) return false;
-    if (!Number.isSafeInteger(count[i]) || count[i] < 0) return false;
-    total += count[i];
-    if (count[i] === 0) {
+    const group = stats.groups[i];
+    if (count[i] !== group.n) return false;
+    if (group.n === 0) {
       if (predicted !== null || observed !== null) return false;
-    } else if (!fraction(predicted) || !fraction(observed) || predicted < low || predicted > high) {
+    } else if (predicted === null || observed === null || predicted < low || predicted > high
+      || !matches(predicted, group.predicted / group.n, rounding)
+      || !matches(observed, group.observed / group.n, rounding)) {
       return false;
     }
   }
-  return total === result.n_samples;
+  const expected = binnedStats(stats, curve);
+  return matches(result.ece, expected.ece) && matches(murphy.reliability, expected.murphy.reliability)
+    && matches(murphy.resolution, expected.murphy.resolution)
+    && matches(murphy.uncertainty, expected.murphy.uncertainty);
 }
 
 export const calibrationQualityApi = {
   async brier(dataset: CalibrationDataset) {
-    if (isMock) return delay(mockBrier(dataset));
+    const stats = sampleStats(dataset);
+    if (isMock) {
+      const { brier, ece, n_bins, n_samples } = localReliability(stats);
+      return delay({ brier, ece, n_bins, n_samples });
+    }
     const result = await postCalculation<BrierResult>("/calibration/brier", dataset);
-    if (!matchesDataset(result, dataset)) throw new IncompleteResponseError("Invalid Brier summary");
+    // This endpoint omits the curve. Allow both bin means to round at a tie.
+    if (!matchesDataset(result, stats) || !matches(result.ece, localReliability(stats).ece, 0.0002005)) {
+      throw new IncompleteResponseError("Invalid Brier summary");
+    }
     return result;
   },
   async reliability(dataset: CalibrationDataset) {
-    if (isMock) return delay(mockReliability(dataset));
+    const stats = sampleStats(dataset);
+    if (isMock) return delay(localReliability(stats));
     const result = await postCalculation<ReliabilityResult>("/calibration/reliability", dataset);
-    if (!matchesDataset(result, dataset) || !completeDiagram(result)) {
+    if (!matchesDataset(result, stats) || !completeDiagram(result, stats)) {
       throw new IncompleteResponseError("Invalid reliability diagram");
     }
     return result;

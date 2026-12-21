@@ -79,20 +79,28 @@
 .brier-head .muted { margin: 0 0 16px; color: var(--muted); font-size: 0.875rem; }
 .brier-demo-note { margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid #F5C84B; background: rgba(245,200,75,0.10); border-radius: 0 6px 6px 0; color: var(--text); font-size: 0.875rem; }
 .scn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-.scn-row button { padding: 8px 16px; background: var(--line-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; cursor: pointer; font-size: 0.875rem; }
-.scn-row button:hover:not(:disabled) { background: var(--line-2); }
-.scn-row button.active { background: var(--planet); color: var(--bg); border-color: var(--planet); }
+.scn-row button { min-height: 40px; padding: 8px 14px; background: var(--line-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; cursor: pointer; font-size: 0.875rem; }
+.scn-row button:hover:not(:disabled) { border-color: var(--planet); }
+.scn-row button[aria-pressed="true"] { background: var(--planet); color: var(--bg); border-color: var(--planet); }
 .scn-row button:disabled { opacity: 0.5; cursor: wait; }
 .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .kpi-row .kpi { background: var(--line-2); padding: 12px; border-radius: 8px; text-align: center; }
 .kpi-row .kpi span { display: block; font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
 .kpi-row .kpi b { display: block; font-size: 1.5rem; color: var(--planet); margin: 4px 0; font-variant-numeric: tabular-nums; }
 .kpi-row .kpi em { display: block; font-size: 0.7rem; color: var(--muted); font-style: normal; }
-.rel-chart-wrap { background: var(--bg-1); padding: 12px; border-radius: 8px; }
-.rel-empty { padding: 60px; text-align: center; color: var(--muted); background: var(--bg-1); border-radius: 8px; }
+.rel-chart-wrap { width: 100%; min-width: 0; font-size: 12px; }
+.rel-chart-wrap .recharts-cartesian-grid line { stroke: var(--line-2); }
+.rel-chart-wrap .recharts-surface text { fill: var(--text); }
+.brier-explainer { margin: 0 0 12px; color: var(--muted); line-height: 1.55; font-size: 14px; }
+.rel-empty { padding: 12px; text-align: center; color: var(--muted); background: var(--bg-1); border-radius: 8px; }
 .rel-caption { margin: 8px 0 0; font-size: 0.75rem; color: var(--muted); text-align: center; }
 
-.rel-chart-wrap { width: 100%; height: 360px; min-width: 0; }
+@media (max-width: 480px) {
+  .brier-panel { padding: 12px; }
+  .brier-panel .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .brier-panel .kpi { padding: 10px 4px; }
+  .scn-row button { flex: 1 1 auto; padding: 8px; }
+}
 
 /* Compare models — primary button, matches project pill style (radius 8) */
 .calib-form .primary-btn {

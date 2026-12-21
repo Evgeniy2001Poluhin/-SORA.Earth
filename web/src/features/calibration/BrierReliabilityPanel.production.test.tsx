@@ -39,6 +39,22 @@ const RELIABILITY = {
   murphy: { reliability: 0.0025, resolution: 0.04, uncertainty: 0.25 },
 };
 
+// Independent outputs from app/calibration_metrics.py for the fixed 80 draws.
+const MID = {
+  ...RELIABILITY, brier: 0.157303, ece: 0.110654,
+  curve: {
+    ...RELIABILITY.curve, count: [8, 9, 9, 5, 10, 7, 7, 9, 8, 8],
+    mean_predicted: [.0583, .1572, .2554, .3459, .4409, .5303, .6428, .7551, .8508, .9307],
+    mean_observed: [.125, .2222, 0, .6, .4, .4286, .8571, .6667, .875, 1],
+  },
+  murphy: { uncertainty: .25, reliability: .018844, resolution: .106537 },
+};
+const WIDE = {
+  ...MID, base_rate: .525, brier: .185443, ece: .11066,
+  curve: { ...MID.curve, mean_observed: [.25, .2222, .2222, .6, .4, .4286, .7143, .5556, 1, 1] },
+  murphy: { uncertainty: .249375, reliability: .017055, resolution: .079676 },
+};
+
 describe("the guard on these tests", () => {
   it("really is in production mode", () => {
     expect(isMock).toBe(false);
@@ -66,25 +82,58 @@ describe("BrierReliabilityPanel on the production path", () => {
     expect(heading.nextElementSibling).toHaveTextContent(DISCLAIMER);
   });
 
+  it("does not claim a perfect result or select an example before calculation", () => {
+    renderWithQuery(<BrierReliabilityPanel />);
+    expect(screen.queryByText("Perfect")).toBeNull();
+    expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(3);
+    expect(screen.getByText(/80 simulated outcomes/)).toBeVisible();
+  });
+
+  it.each([
+    ["stale scenario", WIDE],
+    ["base rate", { ...MID, base_rate: 0.6 }],
+    ["uncertainty", { ...MID, murphy: { ...MID.murphy, uncertainty: 0.5 } }],
+    ["Brier", { ...MID, brier: 0.18 }],
+    ["ECE", { ...MID, ece: 0.1 }],
+    ["mean", { ...MID, curve: { ...MID.curve, mean_observed: [0, ...MID.curve.mean_observed.slice(1)] } }],
+    ["resolution", { ...MID, murphy: { ...MID.murphy, resolution: 0.01 } }],
+  ])("rejects a plausible but inconsistent 80-sample result (%s)", async (_, response) => {
+    stubJson(response);
+    const { container } = renderWithQuery(<BrierReliabilityPanel />);
+    await userEvent.click(screen.getAllByRole("button")[1]);
+    await waitFor(() => expect(screen.getAllByRole("button")[1]).toBeEnabled());
+    expect(container.querySelector(".kpi-row, .rel-chart-wrap")).toBeNull();
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(screen.queryByRole("button", { pressed: true })).toBeNull();
+  });
+
   it("clears the previous scenario while waiting and after an error, then recovers", async () => {
     const next = deferred<Response>();
     let calls = 0;
     const stub = routeFetch([["POST", "/api/v1/calibration/reliability",
-      () => ++calls === 2 ? next.promise : jsonResponse(RELIABILITY)]]);
+      () => ++calls === 2 ? next.promise : jsonResponse(calls === 1 ? MID : WIDE)]]);
     const { container } = renderWithQuery(<BrierReliabilityPanel />);
-    await userEvent.click(screen.getByRole("button", { name: "Moderate" }));
-    expect(await screen.findByText(RELIABILITY.brier.toFixed(3))).toBeVisible();
-    const biased = screen.getByRole("button", { name: "Biased" });
+    await userEvent.click(screen.getByRole("button", { name: "±15 pp" }));
+    expect(await screen.findByText(MID.brier.toFixed(3))).toBeVisible();
+    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent("±15 pp");
+    const biased = screen.getByRole("button", { name: "±35 pp" });
     await userEvent.click(biased);
+    expect(screen.queryByRole("button", { pressed: true })).toBeNull();
+    expect(screen.getAllByRole("button").every(b => b.hasAttribute("disabled"))).toBe(true);
     const stale = container.querySelector(".kpi-row, .rel-chart-wrap");
     next.resolve(jsonResponse({ detail: "PRIVATE" }, 503));
     await waitFor(() => expect(biased).toBeEnabled());
     expect(stale).toBeNull();
+    expect(screen.queryByRole("button", { pressed: true })).toBeNull();
     expect(container.querySelector(".kpi-row, .rel-chart-wrap")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("Synthetic analysis unavailable");
     expect(container.textContent).not.toContain("PRIVATE");
     await userEvent.click(biased);
-    expect(await screen.findByText(RELIABILITY.brier.toFixed(3))).toBeVisible();
+    expect(await screen.findByText(WIDE.brier.toFixed(3))).toBeVisible();
+    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent("±35 pp");
+    expect(screen.getByText("Uncertainty").parentElement).toHaveTextContent("0.249");
+    expect(screen.getByText("Uncertainty").parentElement).toHaveTextContent("p × (1 − p)");
+    expect(screen.getByText(/52.5%/)).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(callsOf(stub)).toHaveLength(3);
   });
@@ -94,7 +143,7 @@ describe("BrierReliabilityPanel on the production path", () => {
     if (status === 200) response.headers.set("Content-Range", "bytes 0-50/180");
     routeFetch([["POST", "/api/v1/calibration/reliability", () => response]]);
     const { container } = renderWithQuery(<BrierReliabilityPanel />);
-    const button = screen.getByRole("button", { name: "Perfect" });
+    const button = screen.getByRole("button", { name: "No shift" });
     await userEvent.click(button);
     await waitFor(() => expect(button).toBeEnabled());
     expect(container.querySelector(".kpi-row, .rel-chart-wrap")).toBeNull();
@@ -112,7 +161,30 @@ describe("BrierReliabilityPanel on the production path", () => {
     ["misplaced bin", { ...RELIABILITY, curve: { ...RELIABILITY.curve, bin_upper: Array(10).fill(1) } }],
   ])("rejects malformed demo data without rendering a partial chart (%s)", async (_, data) => {
     stubJson(data);
-    await expect(calibrationQualityApi.reliability({ probs: Array(80).fill(0.5), labels: Array(80).fill(0), n_bins: 10 })).rejects.toThrow();
+    await expect(calibrationQualityApi.reliability({
+      probs: [...Array(40).fill(0.25), ...Array(40).fill(0.75)],
+      labels: [...Array(12).fill(1), ...Array(28).fill(0), ...Array(28).fill(1), ...Array(12).fill(0)], n_bins: 10,
+    })).rejects.toThrow();
+  });
+
+  it("accepts a consistent sparse diagram including empty bins", async () => {
+    stubJson(RELIABILITY);
+    await expect(calibrationQualityApi.reliability({
+      probs: [...Array(40).fill(0.25), ...Array(40).fill(0.75)],
+      labels: [...Array(12).fill(1), ...Array(28).fill(0), ...Array(28).fill(1), ...Array(12).fill(0)], n_bins: 10,
+    })).resolves.toEqual(RELIABILITY);
+  });
+
+  it.each([
+    [0.25, 0.5, true],
+    [0.26, 0.5, false],
+    [0.25, 0.4, false],
+  ])("checks Brier %s and ECE %s against the observations", async (brier, ece, valid) => {
+    const summary = { brier, ece, n_samples: 1, n_bins: 10 };
+    stubJson(summary);
+    const request = calibrationQualityApi.brier({ probs: [0.5], labels: [1] });
+    if (valid) await expect(request).resolves.toEqual(summary);
+    else await expect(request).rejects.toThrow();
   });
 
   it.each([202, 206, 200])("refuses partial Brier data (HTTP %i)", async status => {
@@ -124,9 +196,9 @@ describe("BrierReliabilityPanel on the production path", () => {
 
   it("sends the same synthetic dataset every time a scenario is pressed", async () => {
     const user = userEvent.setup();
-    const stub = stubJson(RELIABILITY);
+    const stub = stubJson(MID);
     renderWithQuery(<BrierReliabilityPanel />);
-    const moderate = screen.getByRole("button", { name: "Moderate" });
+    const moderate = screen.getByRole("button", { name: "±15 pp" });
 
     await user.click(moderate);
     await waitFor(() => expect(moderate).toBeEnabled());

@@ -242,7 +242,8 @@ img,svg,canvas{display:block;max-width:100%}
 /* Filter pill group (LOW/MED/HIGH) */
 :root[data-theme="light"] [class*="risk-filter"] button,
 :root[data-theme="light"] [class*="filter-group"] button,
-:root[data-theme="light"] [role="group"] button{
+/* Preserve the selected fill behind the light foreground on pressed buttons. */
+:root[data-theme="light"] [role="group"] button:where(:not([aria-pressed="true"])){
   background:var(--bg-2) !important;
   border:1px solid var(--line) !important;
 }
