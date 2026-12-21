@@ -347,3 +347,43 @@ describe("a sweep during an outage", () => {
     }
   });
 });
+
+describe("a rate-limited sweep", () => {
+  it.each(["3", "invalid", null])("stops at the first 429 and never resumes automatically (Retry-After %s)", async delay => {
+    vi.useFakeTimers();
+    let attempts = 0;
+    routeFetch([["POST", EVALUATE, () => {
+      if (++attempts !== 3) return scored(attempts);
+      return new Response("limited", { status: 429, headers: delay ? { "Retry-After": delay } : {} });
+    }]], () => jsonResponse({}));
+    const { container, unmount } = renderWhatIf();
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      act(() => sweepButton().click());
+      await advance(50);
+      expect(attempts).toBe(3);
+      expect(screen.getByText(/Request limit reached/)).toHaveAttribute("role", "alert");
+      expect(container.querySelector(".wi-sweep")).toBeNull();
+      if (delay === "3") {
+        expect(sweepButton()).toBeDisabled();
+        act(() => screen.getByRole("button", { name: "Social (1-10)" }).click());
+        await advance(2_900);
+        expect(sweepButton()).toBeDisabled();
+        expect(screen.getByText(/Request limit reached/)).toHaveTextContent("3 seconds");
+      } else {
+        expect(sweepButton()).toBeEnabled();
+      }
+      await advance(30_000);
+      expect(attempts).toBe(3);
+      expect(sweepButton()).toBeEnabled();
+      act(() => sweepButton().click());
+      await advance(50);
+      expect(attempts).toBe(15);
+      expect(screen.getByText("View 12 values")).toBeInTheDocument();
+      expect(screen.queryByText(/Request limit reached/)).toBeNull();
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+});
