@@ -157,7 +157,13 @@ cd "$PROJECT_ROOT"
 echo "=== Production SPA build (VITE_API_BASE=/api/v1, mocks off) ==="
 cd "$PROJECT_ROOT/web"
 [ -d node_modules ] || "${SAFE_ENV[@]}" npm ci --no-audit --no-fund --engine-strict=false
-"${SAFE_ENV[@]}" VITE_API_BASE=/api/v1 VITE_CLOSED_PILOT="$CLOSED_PILOT" npm run build > "$LOG_DIR/spa-build.log" 2>&1 \
+# Keep the local rehearsal's bundler pools small on shared developer machines.
+# Do not pass caller environment variables through the clean build environment.
+BUILD_ENV=("${SAFE_ENV[@]}")
+if [ "$PG_MODE" = native ]; then
+  BUILD_ENV+=(RAYON_NUM_THREADS=2 TOKIO_WORKER_THREADS=2)
+fi
+"${BUILD_ENV[@]}" VITE_API_BASE=/api/v1 VITE_CLOSED_PILOT="$CLOSED_PILOT" npm run build > "$LOG_DIR/spa-build.log" 2>&1 \
   || { tail -30 "$LOG_DIR/spa-build.log"; exit 1; }
 if grep -rqF --include='*.js' 'mockEvaluate' "$PROJECT_ROOT/app/static/spa/assets/"; then
   echo "ERROR: the SPA bundle is a mock build"; exit 1

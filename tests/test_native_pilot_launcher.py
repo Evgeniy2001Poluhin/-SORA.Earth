@@ -139,3 +139,28 @@ curl() {
         args = request.split()
         assert args[0] == "-q" and args[args.index("--noproxy") + 1] == "*"
         assert 0 < float(args[args.index("--max-time") + 1]) <= 5
+
+
+@pytest.mark.parametrize("mode,workers", [("native", "2"), ("docker", "unset")])
+def test_spa_build_bounds_native_workers_without_changing_the_pilot_flags(tmp_path, mode, workers):
+    script = LAUNCHER.read_text()
+    block = script[script.index('echo "=== Production SPA build'):script.index("if grep -rqF --include=")]
+    web = tmp_path / "web"
+    (web / "node_modules").mkdir(parents=True)
+    npm = tmp_path / "npm"
+    npm.write_text("""#!/bin/sh
+echo "$* $VITE_API_BASE $VITE_CLOSED_PILOT ${RAYON_NUM_THREADS-unset} ${TOKIO_WORKER_THREADS-unset}"
+""")
+    npm.chmod(0o700)
+    harness = """
+set -eu
+PROJECT_ROOT="$PWD"
+LOG_DIR="$PWD"
+CLOSED_PILOT=1
+SAFE_ENV=(env -i "PATH=$PWD")
+"""
+    subprocess.run(
+        [shutil.which("bash"), "-c", harness + block], cwd=tmp_path, check=True, timeout=5,
+        env={"PATH": os.defpath, "PG_MODE": mode, "RAYON_NUM_THREADS": "99", "TOKIO_WORKER_THREADS": "99"},
+    )
+    assert (tmp_path / "spa-build.log").read_text().strip() == f"run build /api/v1 1 {workers} {workers}"
