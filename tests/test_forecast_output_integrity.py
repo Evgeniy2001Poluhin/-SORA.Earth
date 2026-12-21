@@ -249,3 +249,47 @@ def test_linear_uses_measured_values_and_preserves_elapsed_calendar_time(monkeyp
     assert degree == 1
     assert [p.ds for p in result.forecast] == ["2026-04-05", "2026-04-06"]
     assert [p.yhat for p in result.forecast] == [35.0, 36.0]
+
+
+def _source_rows(metric, values):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    fields = {"score": "total_score", "prob": "success_probability", "co2_reduction": "co2_reduction"}
+    rows = [SimpleNamespace(created_at="2026-03-01 10:00:00", **{fields[metric]: value})
+            for value in values]
+    db = MagicMock()
+    db.query.return_value.filter.return_value.order_by.return_value.all.return_value = rows
+    return db
+
+
+@pytest.mark.parametrize(("metric", "values"), [
+    ("prob", [1.4, 0.1]),  # Looks like a perfectly plausible 75% after aggregation.
+    ("prob", [0.6, 74]),
+    ("prob", [0.6, float("nan")]),
+    ("score", [110, 30]),
+    ("co2_reduction", [-5, 25]),
+    ("co2_reduction", [float("inf")]),
+])
+def test_bad_public_input_cannot_hide_in_a_daily_mean(metric, values):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(forecast_api.forecast(
+            horizon=1, metric=metric, model="linear", country=None, db=_source_rows(metric, values),
+        ))
+    assert exc.value.status_code == 503
+    assert exc.value.detail["reason_code"] == "invalid_forecast_scale"
+
+
+@pytest.mark.parametrize(("metric", "values", "mean"), [
+    ("prob", [None, 0, 0.6, 0.8, 1], 0.6),
+    ("score", [None, 0, 100], 50),
+    ("co2_reduction", [None, 12, 24], 18),
+])
+def test_valid_shared_values_keep_their_own_units(metric, values, mean):
+    response = asyncio.run(forecast_api.forecast(
+        horizon=1, metric=metric, model="linear", country=None, db=_source_rows(metric, values),
+    ))
+    assert [(p.y, p.is_observed) for p in response.history] == [(mean, True)]
+    assert not response.forecast

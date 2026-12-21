@@ -721,6 +721,36 @@ def test_compare_periods_counts_public_rows_only(world):
     assert refused.value.detail == "Not enough data"
 
 
+def test_forecast_rejects_bad_public_scale_but_ignores_private_percentages(client, world, monkeypatch):
+    from app.api import forecast as forecast_api
+
+    path = "/api/v1/forecast?metric=prob&horizon=1&model=linear"
+    headers = H(world.people.a)
+    fitted = []
+
+    def known_line(x, y, degree):
+        fitted.append(list(y))
+        return [0.1, 0.4]
+
+    monkeypatch.setattr(forecast_api.np, "polyfit", known_line)
+    # This fixture starts with unscaled percentage values in its legacy rows.
+    refused = client.get(path, headers=headers)
+    assert refused.status_code == 503
+    assert refused.json()["detail"]["reason_code"] == "invalid_forecast_scale"
+    assert not fitted
+
+    with world.Session.begin() as s:
+        for record_id, fraction in zip(world.legacy, (0.4, 0.5, 0.6)):
+            s.get(Evaluation, record_id).success_probability = fraction
+
+    for actor in (world.people.a, world.people.admin):
+        response = client.get(path, headers=H(actor))
+        assert response.status_code == 200
+        assert [p["y"] for p in response.json()["history"]] == [0.4, 0.5, 0.6]
+        assert response.json()["forecast"][0]["yhat"] == 0.7
+    assert fitted == [[0.4, 0.5, 0.6]] * 2
+
+
 def test_the_forecast_series_is_built_from_public_rows(world):
     from app.services.forecasting.data_loader import load_time_series
 

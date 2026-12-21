@@ -1,6 +1,7 @@
 """Centralized data loading for forecast training."""
 
 import logging
+import math
 import pandas as pd
 from sqlalchemy.orm import Session
 from typing import Literal
@@ -8,10 +9,19 @@ from typing import Literal
 log = logging.getLogger(__name__)
 
 MetricType = Literal["score", "prob", "co2_reduction"]
+UPPER_LIMIT = {"score": 100.0, "prob": 1.0, "co2_reduction": float("inf")}
+
+
+class InvalidSeriesValue(ValueError):
+    """The selected public series cannot be interpreted on its declared scale."""
 
 
 def load_time_series(db: Session, metric: MetricType) -> pd.DataFrame:
     """Load evaluation history as a gap-free daily series.
+
+    The shared forecast uses scores in [0, 100], probability estimates as
+    fractions in [0, 1], and nonnegative tonnes/year. Reject a series with
+    out-of-scale values before aggregation. Missing (NULL) inputs are omitted.
 
     Pipeline, in order:
 
@@ -65,16 +75,19 @@ def load_time_series(db: Session, metric: MetricType) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame(columns=["ds", "y", "is_observed"])
 
-    # Extract metric values
-    if metric == "score":
-        recs = [{"ds": pd.to_datetime(str(r.created_at)[:19]), "y": float(r.total_score)}
-                for r in rows if r.total_score is not None]
-    elif metric == "co2_reduction":
-        recs = [{"ds": pd.to_datetime(str(r.created_at)[:19]), "y": float(r.co2_reduction)}
-                for r in rows if r.co2_reduction is not None]
-    else:  # prob
-        recs = [{"ds": pd.to_datetime(str(r.created_at)[:19]), "y": float(r.success_probability)}
-                for r in rows if r.success_probability is not None]
+    # A bad value can otherwise disappear into a plausible daily mean.
+    # Shared forecasts use fractions. Private project percentages are out
+    # of scope, and the magnitude of an individual row cannot prove its unit.
+    field = {"score": "total_score", "prob": "success_probability",
+             "co2_reduction": "co2_reduction"}[metric]
+    recs = []
+    for row in rows:
+        value = getattr(row, field)
+        if value is None:
+            continue
+        if not math.isfinite(value) or not 0 <= value <= UPPER_LIMIT[metric]:
+            raise InvalidSeriesValue(metric)
+        recs.append({"ds": pd.to_datetime(str(row.created_at)[:19]), "y": float(value)})
 
     # Naming the columns here is what keeps the empty result usable: `recs` is
     # already filtered by `is not None`, so rows-present/all-NULL arrives as an
@@ -92,6 +105,9 @@ def load_time_series(db: Session, metric: MetricType) -> pd.DataFrame:
 
     # Aggregate to daily mean
     df = df.set_index("ds").resample("D")["y"].mean().reset_index()
+
+    if not all(math.isfinite(v) for v in df["y"].dropna()):
+        raise InvalidSeriesValue(metric)
 
     # Fill ALL date gaps with interpolation (creates continuous time series)
     date_range = pd.date_range(start=df["ds"].min(), end=df["ds"].max(), freq="D")
