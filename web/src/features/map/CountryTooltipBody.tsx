@@ -102,9 +102,14 @@ export default function CountryTooltipBody({
             <div className="tip-score-num">{score}</div>
             <div className="tip-score-band">{c.band}</div>
           </div>
-          <div className="tip-bar">
-            <div className="tip-bar-fill" style={{ width: score + "%", background: color }} />
-          </div>
+          {score > 100 ? (
+            <div className="tip-missing">Index above the chart scale (0–100).</div>
+          ) : (
+            <div className="tip-scale" role="meter" aria-label="Country ESG score"
+              aria-valuenow={score} aria-valuemin={0} aria-valuemax={100}>
+              <div className="tip-fill" style={{ width: score + "%", background: color }} />
+            </div>
+          )}
         </>
       )}
 

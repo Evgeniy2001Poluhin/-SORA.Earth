@@ -95,6 +95,33 @@ describe("the country tooltip", () => {
     expect(co2).not.toHaveTextContent("World Bank");
   });
 
+  it.each([SWEDEN_OK, ZERO_OK])("ties the $name scale to the marker and visible score", country => {
+    const { container, getByRole } = renderBody(country);
+    const meter = getByRole("meter", { name: "Country ESG score" });
+    expect(meter).toHaveAttribute("aria-valuenow", String(country.esg));
+    expect(meter).toHaveAttribute("aria-valuemax", "100");
+    const fill = meter.querySelector<HTMLElement>(".tip-fill")!;
+    expect(fill.style.width).toBe(country.esg + "%");
+    expect(fill.style.backgroundColor).toBe(container.querySelector<HTMLElement>(".tip-flag")!.style.backgroundColor);
+  });
+
+  it.each([ICELAND_INCOMPLETE, { ...SWEDEN_OK, esg: 105 }])("omits a misleading meter for $esg", country => {
+    const { container, queryByRole } = renderBody(country);
+    expect(queryByRole("meter")).toBeNull();
+    expect(container.querySelector(".tip-score-num")).toHaveTextContent(String(country.esg ?? "incomplete"));
+    if (country.esg != null) expect(container).toHaveTextContent(/above the chart scale/i);
+  });
+
+  it.each([[58.26, true], [58.24, false]] as const)("checks the source of a rounded observation from %s", (value, matches) => {
+    const { container } = renderBody({
+      ...SWEDEN_OK, renewable_share_pct: 58.3,
+      inputs: { ...SWEDEN_INPUTS, renewable_share: { ...SWEDEN_INPUTS.renewable_share!, value } },
+    });
+    const row = container.querySelector(".tip-rows > div");
+    expect(row).toHaveTextContent("58.3%");
+    expect(row).toHaveTextContent(matches ? /2021 · World Bank/ : /Year and source unverified/);
+  });
+
   it("does not attribute a legacy or conflicting value to an unrelated input", () => {
     const { container } = renderBody({ ...SWEDEN_OK, renewable_share_pct: 21, co2_intensity_t_per_capita: 0 });
     const [renew, co2] = container.querySelectorAll(".tip-rows > div");

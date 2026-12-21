@@ -359,7 +359,9 @@
 .map-tools{flex-wrap:wrap}
 .map-tools label{font-size:13px;color:var(--muted)}
 .map-tools select,.map-tools button,.country-actions button{background:var(--bg-2);color:var(--text);border:1px solid var(--line-2);border-radius:8px;font:inherit;padding:8px 12px;min-height:40px}
-.map-tools select{max-width:60vw}
+.map-tools select{width:min(210px,60vw);min-width:0}
+:root[data-theme="light"] .map-tools select{padding-right:34px}
+@media (max-width:540px){.map-tools select{font-size:16px}}
 .map-tools button,.country-actions button{cursor:pointer;font-size:14px}
 .map-tools button:hover,.country-actions button:hover{border-color:var(--planet)}
 .map-coverage{color:var(--text);font-size:14px;margin:6px 0}
@@ -376,8 +378,8 @@
 .tip-score-num{font-size:18px;font-weight:600}
 .tip-score-band,.tip-cta{font-size:12px;color:#b8c5c3}
 .tip-cta{margin-top:7px}
-.tip-bar{height:4px;border-radius:2px;overflow:hidden;background:var(--line-2);margin-bottom:9px}
-.tip-bar-fill{height:100%}
+.tip-scale{height:5px;border-radius:2px;overflow:hidden;background:var(--line-2);margin-bottom:9px}
+.tip-fill{height:100%}
 .world-workspace .tip-rows>div{font-size:13px;line-height:1.55}
 .country-details{flex:0 0 min(340px,37%);max-height:var(--map-h);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line-2);border-radius:var(--r-lg);padding:16px 18px;background:var(--bg-2);overflow-wrap:anywhere;font-size:13px}
 .country-actions{margin-bottom:16px}
