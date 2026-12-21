@@ -2,6 +2,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import { jsonResponse, renderWithQuery, routeFetch } from "@/test/utils";
+import { esgColor } from "./regionScale";
 import RussiaMapModal from "./RussiaMapModal";
 
 vi.mock("./RussiaMap", () => ({ default: () => null }));
@@ -91,4 +92,33 @@ it("prefers an exact capital or region over substrings and never substitutes ano
   expect(screen.getByText("RU-OMS")).toBeVisible();
   look("Москва");
   await screen.findByText("82.6");
+});
+
+it("labels the discrete scale separately from missing scores and counts visible regions only", async () => {
+  routeFetch([["GET", path, () => jsonResponse(reply)]]);
+  renderWithQuery(ui(true));
+  expect(screen.queryByRole("group", {name:"Шкала ESG"})).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"ESG"}));
+  const scale = within(screen.getByRole("group", {name:"Шкала ESG"}));
+  await scale.findByText("С баллом 1 из 85");
+  expect(scale.getByText("Нет балла")).toBeVisible();
+  for (const boundary of [0, 50, 60, 70, 80, 100]) expect(scale.getByText(String(boundary))).toBeVisible();
+  selectMoscow();
+  expect(scale.getByText("С баллом 1 из 1")).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox"), { target: {value:"Омск"} });
+  expect(scale.getByText("С баллом 0 из 1")).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox"), { target: {value:"zzz"} });
+  expect(screen.queryByRole("group", {name:"Шкала ESG"})).toBeNull();
+  fireEvent.change(screen.getByRole("textbox"), { target: {value:""} });
+  fireEvent.click(screen.getByRole("button", {name:"Население"}));
+  expect(screen.queryByRole("group", {name:"Шкала ESG"})).toBeNull();
+});
+
+it.each([
+  [undefined, "#808890"], [-1, "#808890"], [101, "#808890"], [NaN, "#808890"],
+  [0, "#E4504A"], [49.99, "#E4504A"], [50, "#E4954A"], [59.99, "#E4954A"],
+  [60, "#E4C04A"], [69.99, "#E4C04A"], [70, "#7BC678"], [79.99, "#7BC678"],
+  [80, "#2FE0A6"], [100, "#2FE0A6"],
+] as const)("uses the correct colour at %s", (value, color) => {
+  expect(esgColor(value)).toBe(color);
 });

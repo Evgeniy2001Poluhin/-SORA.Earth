@@ -16,7 +16,7 @@
  * the confidence formula (F074).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -498,7 +498,7 @@ describe("Region data availability", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось загрузить данные");
     expect(screen.queryByText(/DB unavailable|101\.0/)).toBeNull();
     stubJson({ ...empty, esg: REGION_MOW_RESPONSE.esg });
-    screen.getByRole("button", { name: "Повторить" }).click();
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
     expect(await screen.findByText("89.3")).toBeTruthy();
   });
 });

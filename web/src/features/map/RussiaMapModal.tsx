@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import RussiaMap, { type MapMode } from "./RussiaMap";
 import { useRussiaMap } from "@/hooks/useRussiaMap";
 import { FD_COLORS, type RussianRegion } from "@/data/russia_regions";
+import { noRegionScore, regionBands } from "./regionScale";
 import RegionEsgCard from "./RegionEsgCard";
 import { enrichRegions, cardPropsOf } from "./enrichRegions";
 
@@ -215,6 +216,21 @@ export default function RussiaMapModal({
           })}
         </div>
 
+        {mode === "esg" && matches.length > 0 && (
+          <div className="ru-scale" role="group" aria-label="Шкала ESG">
+            <span>С баллом {matches.filter(r => r.esgScore != null).length} из {matches.length}</span>
+            <div className="ru-bands">
+              {regionBands.map(({ start, color }, i) => (
+                <span key={start} style={{
+                  width: ((regionBands[i + 1]?.start ?? 100) - start) + "%",
+                  borderColor: color,
+                }}>{start}</span>
+              ))}
+              <span>100</span>
+            </div>
+            <span><i style={{ backgroundColor: noRegionScore }} />Нет балла</span>
+          </div>
+        )}
         {notice && <div className="ru-availability">
           <span role="status">{notice}</span>
           {!offline && !loading && <button type="button" onClick={retry} style={btnBase}>Повторить загрузку ESG</button>}

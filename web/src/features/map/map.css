@@ -421,3 +421,15 @@
   .ru-canvas>div{min-height:240px}
   .ru-canvas aside{width:100%!important;max-height:46%;flex-shrink:0;border-top:1px solid #293331}
 }
+
+.ru-scale{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:9px 20px;border-bottom:1px solid var(--line);font-size:12px;font-variant-numeric:tabular-nums}
+.ru-scale i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.ru-bands{position:relative;display:flex;flex:0 1 420px;font-size:11px;color:var(--muted)}
+.ru-bands span{border-top:6px solid;padding-top:4px}
+.ru-bands span:first-child{border-top-left-radius:3px}
+.ru-bands span:nth-last-child(2){border-top-right-radius:3px}
+.ru-bands span:last-child{position:absolute;right:0;border-color:transparent}
+@media(max-width:740px){
+  .ru-scale{padding:8px 12px;justify-content:space-between}
+  .ru-bands{order:1;flex:1 1 100%}
+}
