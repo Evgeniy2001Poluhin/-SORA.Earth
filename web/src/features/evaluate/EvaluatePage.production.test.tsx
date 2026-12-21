@@ -444,14 +444,14 @@ describe("the hero reports the health answer, and nothing it was not given", () 
     vi.restoreAllMocks();
   });
 
-  it("names the loaded models and says Operational for a healthy service", async () => {
+  it("names the loaded models and says Core online for a healthy service", async () => {
     // The neural network is not loaded in production, so MLP must not appear.
     const stub = stubHealth(() => jsonResponse(HEALTHY));
     const { container, queryClient } = renderPage();
     await settleHealth(stub, queryClient);
 
     expect(heroValue(container, "Models")).toBe("RandomForest · XGBoost");
-    expect(heroValue(container, "Status")).toBe("Operational");
+    expect(heroValue(container, "Status")).toBe("Core online");
   });
 
   it("names MLP only when the service reports the network loaded", async () => {
@@ -467,14 +467,14 @@ describe("the hero reports the health answer, and nothing it was not given", () 
     expect(heroValue(container, "Models")).toBe("RandomForest · XGBoost · MLP");
   });
 
-  it("shows unknown, not Operational and not a default list, for an empty 200", async () => {
+  it("shows unknown, not Core online and not a default list, for an empty 200", async () => {
     const stub = stubHealth(() => jsonResponse({}));
     const { container, queryClient } = renderPage();
     await settleHealth(stub, queryClient);
 
     expect(heroValue(container, "Models")).toBe("unknown");
     expect(heroValue(container, "Status")).toBe("Unknown");
-    expect(heroText(container)).not.toMatch(/MLP|Operational/);
+    expect(heroText(container)).not.toMatch(/MLP|Core online/);
   });
 
   it("shows unknown, not a default list, when the models block reports no flags", async () => {
@@ -486,7 +486,7 @@ describe("the hero reports the health answer, and nothing it was not given", () 
     await settleHealth(stub, queryClient);
 
     expect(heroValue(container, "Models")).toBe("unknown");
-    expect(heroValue(container, "Status")).toBe("Operational");
+    expect(heroValue(container, "Status")).toBe("Core online");
     expect(heroText(container)).not.toMatch(/MLP|RandomForest|XGBoost/);
   });
 
@@ -497,7 +497,7 @@ describe("the hero reports the health answer, and nothing it was not given", () 
 
     expect(heroValue(container, "Models")).toBe("unknown");
     expect(heroValue(container, "Status")).toBe("Unknown");
-    expect(heroText(container)).not.toMatch(/MLP|Operational/);
+    expect(heroText(container)).not.toMatch(/MLP|Core online/);
   });
 
   it("shows Degraded for a status other than healthy", async () => {
@@ -506,7 +506,7 @@ describe("the hero reports the health answer, and nothing it was not given", () 
     await settleHealth(stub, queryClient);
 
     expect(heroValue(container, "Status")).toBe("Degraded");
-    expect(heroText(container)).not.toMatch(/Operational/);
+    expect(heroText(container)).not.toMatch(/Core online/);
   });
 
   it("has no AUC and none of the invented figures in the hero", async () => {
@@ -778,13 +778,13 @@ describe("a failed health refetch does not keep the last good answer", () => {
     vi.restoreAllMocks();
   });
 
-  it("reads Unknown after the refetch fails, and Operational again once it recovers", async () => {
+  it("reads Unknown after the refetch fails, and Core online again once it recovers", async () => {
     let answer: () => Response = () => jsonResponse(HEALTHY);
     const stub = stubHealth(() => answer());
     const { container, queryClient } = renderPage();
     await settleHealth(stub, queryClient);
 
-    expect(heroValue(container, "Status")).toBe("Operational");
+    expect(heroValue(container, "Status")).toBe("Core online");
     expect(heroValue(container, "Models")).toBe("RandomForest · XGBoost");
 
     // The service stops answering. The last good answer is still in the cache.
@@ -799,7 +799,7 @@ describe("a failed health refetch does not keep the last good answer", () => {
     // The service answers healthy again, and a later successful answer is trusted.
     answer = () => jsonResponse(HEALTHY);
     await queryClient.invalidateQueries({ queryKey: ["service-health"] });
-    await waitFor(() => expect(heroValue(container, "Status")).toBe("Operational"));
+    await waitFor(() => expect(heroValue(container, "Status")).toBe("Core online"));
     expect(heroValue(container, "Models")).toBe("RandomForest · XGBoost");
   });
 });
@@ -856,7 +856,7 @@ describe("an empty status is unknown, not degraded", () => {
     await settleHealth(stub, queryClient);
 
     expect(heroValue(container, "Status")).toBe("Unknown");
-    expect(heroText(container)).not.toMatch(/Degraded|Operational/);
+    expect(heroText(container)).not.toMatch(/Degraded|Core online/);
   });
 });
 

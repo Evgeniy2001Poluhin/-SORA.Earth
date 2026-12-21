@@ -1,9 +1,9 @@
 /**
  * The header pill reports the service's health (audit F001).
  *
- * It said "Operational" as a literal on every page, whatever the service was
+ * It said "Core online" as a literal on every page, whatever the service was
  * doing. It now reads GET /api/v1/health through the query the Evaluate hero
- * uses, and says Operational only for a healthy answer. A failed or empty answer
+ * uses, and says Core online only for a healthy answer. A failed or empty answer
  * reads Unknown, and so does a refetch that fails after an earlier success:
  * TanStack keeps the old data, so the pill must look at the error, not the data.
  */
@@ -97,12 +97,12 @@ describe("the header pill reports the service's health", () => {
     vi.restoreAllMocks();
   });
 
-  it("reads Operational for a healthy service, with the Operational class", async () => {
+  it("reads Core online for a healthy service, with the Operational class", async () => {
     healthSteps({ json: HEALTHY });
     const { queryClient } = renderShell();
     await settled(queryClient);
 
-    expect(headerPill().textContent).toBe("Operational");
+    expect(headerPill().textContent).toBe("Core online");
     expect(headerPill().className).toBe("status-pill");
   });
 
@@ -113,7 +113,7 @@ describe("the header pill reports the service's health", () => {
 
     expect(headerPill().textContent).toBe("Degraded");
     expect(headerPill().classList.contains("is-degraded")).toBe(true);
-    expect(screen.queryByText("Operational")).toBeNull();
+    expect(screen.queryByText("Core online")).toBeNull();
   });
 
   it("reads Unknown when the health request fails with a status", async () => {
@@ -142,7 +142,7 @@ describe("the header pill reports the service's health", () => {
       await settled(queryClient);
 
       expect(headerPill().textContent).toBe("Unknown");
-      expect(screen.queryByText("Operational")).toBeNull();
+      expect(screen.queryByText("Core online")).toBeNull();
     },
   );
 
@@ -150,7 +150,7 @@ describe("the header pill reports the service's health", () => {
     const stub = healthSteps({ json: HEALTHY }, { status: 500 });
     const { queryClient } = renderShell();
     await settled(queryClient);
-    expect(headerPill().textContent).toBe("Operational");
+    expect(headerPill().textContent).toBe("Core online");
 
     await queryClient.refetchQueries({ queryKey: HEALTH_KEY });
     await waitFor(() => expect(queryClient.getQueryState(HEALTH_KEY)?.status).toBe("error"));
@@ -159,10 +159,10 @@ describe("the header pill reports the service's health", () => {
     expect(queryClient.getQueryData(HEALTH_KEY)).toEqual(HEALTHY);
     expect(stub).toHaveBeenCalledTimes(2);
     expect(headerPill().textContent).toBe("Unknown");
-    expect(screen.queryByText("Operational")).toBeNull();
+    expect(screen.queryByText("Core online")).toBeNull();
   });
 
-  it("reads Operational again once the service recovers", async () => {
+  it("reads Core online again once the service recovers", async () => {
     healthSteps({ json: HEALTHY }, { status: 500 }, { json: HEALTHY });
     const { queryClient } = renderShell();
     await settled(queryClient);
@@ -171,7 +171,7 @@ describe("the header pill reports the service's health", () => {
     await waitFor(() => expect(headerPill().textContent).toBe("Unknown"));
 
     await queryClient.refetchQueries({ queryKey: HEALTH_KEY });
-    await waitFor(() => expect(headerPill().textContent).toBe("Operational"));
+    await waitFor(() => expect(headerPill().textContent).toBe("Core online"));
     expect(headerPill().classList.contains("is-unknown")).toBe(false);
   });
 
@@ -180,12 +180,12 @@ describe("the header pill reports the service's health", () => {
     ["a dropped connection", () => healthSteps({ error: new TypeError("Failed to fetch") })],
     ["an empty object", () => healthSteps({ json: {} })],
     ["a degraded status", () => healthSteps({ json: { ...HEALTHY, status: "degraded" } })],
-  ])("never shows a literal Operational for %s", async (_case, arrange) => {
+  ])("never shows a literal Core online for %s", async (_case, arrange) => {
     arrange();
     const { queryClient } = renderShell();
     await settled(queryClient);
 
-    expect(screen.queryByText("Operational")).toBeNull();
+    expect(screen.queryByText("Core online")).toBeNull();
   });
 });
 
@@ -209,6 +209,6 @@ describe("the header pill and the Evaluate hero share one health request", () =>
 
     const healthCalls = stub.mock.calls.filter(([input]) => String(input) === HEALTH_URL);
     expect(healthCalls).toHaveLength(1);
-    expect(screen.getAllByText("Operational")).toHaveLength(2);
+    expect(screen.getAllByText("Core online")).toHaveLength(2);
   });
 });

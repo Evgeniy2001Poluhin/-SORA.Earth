@@ -63,12 +63,17 @@ function headlineFor(data: Status | undefined, refreshFailed: boolean, checkedAt
   if (data.overall === "degraded" || data.components.some((c) => c.ok === false)) {
     return { text: "Degraded performance", tone: RED };
   }
-  if (data.overall === "operational" && data.components.every((c) => c.ok === true)) {
-    return { text: "All systems operational", tone: GREEN };
+  // status_summary covers the core only. A partial response, even one
+  // with four rows including duplicates, cannot confirm all four probes.
+  const seen = new Set(data.components.map(c => c.component));
+  if (data.overall === "operational" && seen.size === data.components.length &&
+      Object.keys(LABEL).every(name => seen.has(name)) &&
+      data.components.every(c => c.ok === true && Object.hasOwn(LABEL, c.component))) {
+    return { text: "All four core checks passed", tone: GREEN };
   }
   return {
     text: "Status incomplete",
-    detail: "Part of the status response could not be read, so this page does not claim every component is operational.",
+    detail: "The response did not confirm a complete set of core checks.",
     tone: GREY,
   };
 }
@@ -109,6 +114,8 @@ export default function StatusPage() {
     <div style={{padding:24, maxWidth:760}}>
       <div className="eyebrow">SYSTEM • PUBLIC STATUS</div>
       <h1>Service Status</h1>
+      <p className="muted">These checks cover the API, loaded models, database and external data.
+        Drift monitoring and the model registry have separate status indicators.</p>
       <div style={{display:"inline-flex",alignItems:"center",gap:8,padding:"8px 14px",borderRadius:10,
         background: head.tone.bg, color: head.tone.color, fontWeight:600, margin:"8px 0 8px"}}>
         <span style={{width:10,height:10,borderRadius:"50%",background:"currentColor"}}/>
@@ -126,7 +133,7 @@ export default function StatusPage() {
               const cell = cellFor(c.ok, refreshFailed);
               return (
                 <tr key={`${c.component}-${i}`} style={{borderTop:"1px solid var(--line-2,#222)"}}>
-                  <td style={{padding:"10px 0"}}>{LABEL[c.component] ?? c.component}</td>
+                  <td style={{padding:"10px 0"}}>{Object.hasOwn(LABEL, c.component) ? LABEL[c.component] : c.component}</td>
                   <td style={{color: cell.color}}>{cell.text}</td>
                 </tr>);
             })}

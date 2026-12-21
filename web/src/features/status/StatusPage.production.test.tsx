@@ -142,12 +142,12 @@ describe("StatusPage does not keep saying operational after a failed refresh (F0
     );
     const { getByText, queryByText, container } = renderWithQuery(<StatusPage />);
     await settle();
-    expect(getByText("All systems operational")).toBeTruthy();
+    expect(getByText("All four core checks passed")).toBeTruthy();
 
     await tickRefresh();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(queryByText("All systems operational")).toBeNull();
+    expect(queryByText("All four core checks passed")).toBeNull();
     expect(getByText("Current status unknown")).toBeTruthy();
     expect(container.textContent).toMatch(/Last successful check:/);
     // The last successful rows stay on the page, labelled, rather than vanishing.
@@ -167,7 +167,7 @@ describe("StatusPage does not keep saying operational after a failed refresh (F0
     expect(getByText("Current status unknown")).toBeTruthy();
 
     await tickRefresh();
-    expect(getByText("All systems operational")).toBeTruthy();
+    expect(getByText("All four core checks passed")).toBeTruthy();
     expect(queryByText("Current status unknown")).toBeNull();
   });
 
@@ -177,7 +177,7 @@ describe("StatusPage does not keep saying operational after a failed refresh (F0
     await settle();
 
     expect(getByText("Status temporarily unavailable")).toBeTruthy();
-    expect(queryByText("All systems operational")).toBeNull();
+    expect(queryByText("All four core checks passed")).toBeNull();
   });
 });
 
@@ -196,7 +196,7 @@ describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
     expect(await findByText("Database")).toBeTruthy();
     expect(getByText("● Unknown")).toBeTruthy();
     expect(queryByText("● Down")).toBeNull();
-    expect(queryByText("All systems operational")).toBeNull();
+    expect(queryByText("All four core checks passed")).toBeNull();
     expect(getByText("Status incomplete")).toBeTruthy();
   });
 
@@ -234,13 +234,27 @@ describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
     expect(queryByText("● Unknown")).toBeNull();
   });
 
+  it.each([
+    ["api"],
+    ["api", "database", "models", "models"],
+    ["api", "database", "models", "__proto__"],
+    ["api", "database", "models", "external_data", "api"],
+  ].map(names => ({ names })))("does not give a green headline for $names", async ({ names }) => {
+    stubJson({ overall: "operational", components: names.map(component => ({ component, ok: true })) });
+    const { findByText, queryByText } = renderWithQuery(<StatusPage />);
+    expect(await findByText("Status incomplete")).toBeTruthy();
+    expect(queryByText("All four core checks passed")).toBeNull();
+  });
+
   it("still renders real true values as Operational under the all-clear headline", async () => {
     stubJson(JSON.parse(ALL_UP));
 
     const { findAllByText, getByText, queryByText } = renderWithQuery(<StatusPage />);
 
     expect(await findAllByText("● Operational")).toHaveLength(4);
-    expect(getByText("All systems operational")).toBeTruthy();
+    expect(queryByText("All systems operational")).toBeNull();
+    expect(getByText(/Drift monitoring and the model registry/)).toBeTruthy();
+    expect(getByText("All four core checks passed")).toBeTruthy();
     expect(queryByText("● Unknown")).toBeNull();
   });
 });
