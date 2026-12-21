@@ -20,6 +20,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 });
 
 import { EvaluatePage } from "./EvaluatePage";
+import { createAppQueryClient } from "@/app/queryClient";
 import { isMock } from "@/api/mock";
 import { callsOf } from "@/test/http";
 import { ADMIN, ANALYST, SPECIALIST_A, deferred, jsonResponse, renderWithQuery, routeFetch, seedSession } from "@/test/utils";
@@ -1329,6 +1330,37 @@ describe("editing a project while the map country is being checked", () => {
     expect(screen.getByRole("button", { name: "Calculate" })).toBeDisabled();
     return stub;
   }
+
+  it.each([false, true])("waits for a stale selection to be checked before submitting (offline=%s)", async offline => {
+    const pending = deferred<Response>();
+    const stub = serve(() => jsonResponse(SAVED(7), 201), [["GET", "/api/v1/countries", () => pending.promise]]);
+    seedSession(SPECIALIST_A, "local-test");
+    const queryClient = createAppQueryClient();
+    queryClient.setQueryData(["countries"], { Germany: "Europe" }, { updatedAt: Date.now() - 31_000 });
+    try {
+      if (offline) onlineManager.setOnline(false);
+      renderWithQuery(<MemoryRouter initialEntries={["/evaluate?country=Germany"]}><EvaluatePage /></MemoryRouter>, { queryClient });
+      fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Local edit" } });
+      expect(saveButton()).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Calculate" })).toBeDisabled();
+      expect(screen.getByText(offline ? /Reconnect to check the selected country/ : /Waiting for the list/)).toBeVisible();
+      expect(screen.queryByRole("button", { name: /^Country Germany/ })).toBeNull();
+      if (offline) await act(async () => onlineManager.setOnline(true));
+      await waitFor(() => expect(callsOf(stub).filter(c => c.url === "/api/v1/countries")).toHaveLength(1));
+      expect(saveButton()).toBeDisabled();
+      pending.resolve(jsonResponse({ Sweden: "Europe" }));
+      await screen.findByText(/does not match a single supported country/);
+      expect(saveButton()).toBeDisabled();
+      await userEvent.click(screen.getByRole("button", { name: /^Country Select country/ }));
+      await userEvent.click(screen.getByText("Sweden"));
+      expect(saveButton()).toBeEnabled();
+      expect(screen.getByLabelText("Project name")).toHaveValue("Local edit");
+      expect(callsOf(stub).filter(c => c.method === "POST")).toHaveLength(0);
+    } finally {
+      pending.resolve(jsonResponse({}));
+      onlineManager.setOnline(true);
+    }
+  });
 
   it("keeps edits and requires a manual catalogue retry after a timeout", async () => {
     vi.useFakeTimers();

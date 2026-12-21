@@ -109,7 +109,13 @@ export function EvaluatePage() {
 }
 
 function EvaluationWorkspace({ requested }: { requested: string[] }) {
-  const { data: countries, isError: countryError, error: catalogueError, isPaused: countriesPaused, refetch: reloadCountries } = useQuery(evaluationCountriesQuery);
+  const {
+    data: catalogue, isError: countryError, error: catalogueError,
+    isPaused: countriesPaused, isFetching: checkingCountries, refetch: reloadCountries,
+  } = useQuery(evaluationCountriesQuery);
+  // A stale query still exposes its previous answer during a refresh. Don't
+  // use that list to select a map country or offer alternatives until checked.
+  const countries = checkingCountries || countriesPaused || countryError ? undefined : catalogue;
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
   const phase = useAuth((s) => s.phase);
@@ -122,7 +128,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
   // country, a preset or a saved record (including "") takes precedence.
   const [draft, setForm] = useState<Omit<EvaluateRequest, "country"> & {country: string | undefined}>(() =>
     fromMap ? { ...PRESETS[0].body, country: undefined } : PRESETS[0].body);
-  const picked = requested.length === 1 && !countryError && countries && Object.hasOwn(countries, requested[0])
+  const picked = requested.length === 1 && countries && Object.hasOwn(countries, requested[0])
     ? requested[0] : "";
   const form: EvaluateRequest = { ...draft, country: draft.country ?? picked };
   const [activePreset, setActivePreset] = useState(fromMap ? "" : "solar");
@@ -266,7 +272,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
   // answer, so both read "unknown" rather than a healthy default (#236). The
   // query is shared with the header pill (useServiceHealth.ts).
   const service = useServiceSnapshot();
-  const countryList = useMemo(() => countries && !countryError ? Object.keys(countries).sort() : [], [countries, countryError]);
+  const countryList = useMemo(() => countries ? Object.keys(countries).sort() : [], [countries]);
   const setField = <K extends keyof EvaluateRequest>(k: K, v: EvaluateRequest[K]) => {
     if (form[k] === v) return;
     setForm(current => ({ ...current, [k]: v }));
