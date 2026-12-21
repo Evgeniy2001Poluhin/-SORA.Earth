@@ -91,6 +91,13 @@ export function WhatIf({ form, lastRun }: Props) {
   const [sweepData, setSweepData] = useState<SweepPoint[]>([]);
   const [sweepLoading, setSweepLoading] = useState(false);
   const [sweepError, setSweepError] = useState<string | null>(null);
+  const [sweepPause, setSweepPause] = useState<number | null>(null);
+  useEffect(() => {
+    if (sweepPause === null) return;
+    // A server pause only unlocks the button. Never replay a project on a timer.
+    const timer = setTimeout(() => setSweepPause(null), sweepPause * 1000);
+    return () => clearTimeout(timer);
+  }, [sweepPause]);
   const sweepAbort = useRef<AbortController | null>(null);
   useEffect(() => {
     const unsubscribe = onlineManager.subscribe(online => {
@@ -169,6 +176,7 @@ export function WhatIf({ form, lastRun }: Props) {
   };
 
   const runSweep = async () => {
+    if (sweepPause !== null) return;
     sweepAbort.current?.abort();
     const ctrl = new AbortController();
     sweepAbort.current = ctrl;
@@ -218,6 +226,13 @@ export function WhatIf({ form, lastRun }: Props) {
         }
         if (e instanceof UnexpectedSaveError) {
           setSweepError("Sweep stopped. " + e.message);
+          return stop();
+        }
+        if (e instanceof ApiError && e.status === 429) {
+          setSweepPause(e.retryAfterSeconds);
+          setSweepError(e.retryAfterSeconds === null
+            ? "Request limit reached. Sweep stopped. Please wait before starting a new sweep."
+            : "Request limit reached. Sweep stopped. Select Run sweep to start again.");
           return stop();
         }
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
@@ -328,11 +343,17 @@ export function WhatIf({ form, lastRun }: Props) {
           </button>
         ))}
         <button className="ev-btn" style={{marginLeft:"auto",padding:"8px 16px",fontSize:12}}
-          onClick={runSweep} disabled={sweepLoading || !tornadoRequest}>
+          onClick={runSweep} disabled={sweepLoading || sweepPause !== null || !tornadoRequest}>
           {sweepLoading ? "Sweeping…" : "Run sweep"}
         </button>
       </div>
-      {sweepError && <div role="alert" style={{color:"#EF4444",fontSize:13,marginBottom:8}}>{sweepError}</div>}
+      {(sweepPause !== null || sweepError) && (
+        <div role="alert" className="wi-sweep-alert">
+          {sweepPause !== null
+            ? `Request limit reached. Sweep stopped. The server requested a pause of ${sweepPause} ${sweepPause === 1 ? "second" : "seconds"}.`
+            : sweepError}
+        </div>
+      )}
       {sweepScoredCount > 0 && sweepScoredCount < sweepData.length && (
         <div role="status" style={{ fontSize: 13, marginBottom: 8 }}>
           {sweepScoredCount} of {sweepData.length} points scored. Gaps mark unavailable scores.

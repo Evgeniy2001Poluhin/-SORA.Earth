@@ -61,13 +61,17 @@ export class ApiError extends Error {
   readonly body: unknown;
   /** A machine-readable branch selector, when the handler supplies one. */
   readonly reasonCode: string | null;
+  /** Our limiter returns delta seconds. Never pass an overflowing delay to setTimeout. */
+  readonly retryAfterSeconds: number | null;
 
-  constructor(status: number, message: string, body: unknown, reasonCode: string | null) {
+  constructor(status: number, message: string, body: unknown, reasonCode: string | null, retryAfter?: string | null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.body = body;
     this.reasonCode = reasonCode;
+    const seconds = status === 429 && retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : 0;
+    this.retryAfterSeconds = seconds > 0 && seconds * 1000 <= 2_147_483_647 ? seconds : null;
   }
 }
 
@@ -154,6 +158,7 @@ async function send(path: string, init: ApiInit = {}): Promise<Sent> {
       "API " + res.status + ": " + (t || res.statusText),
       body,
       reasonCodeOf(body),
+      res.status === 429 ? res.headers.get("Retry-After") : null,
     );
   }
   return { res, epoch };
