@@ -70,6 +70,32 @@ describe("CalibrationPage on the production path", () => {
     expect(callsOf(stub)[0].body).toMatchObject({ [key]: Number(valid) });
   });
 
+  it("discloses the fixed comparison inputs before any request and with the result", async () => {
+    const stub = stubJson(DISCREPANCY);
+    renderWithQuery(<CalibrationPage />);
+    const context = /Solar Energy · Europe.*base and calibrated models/i;
+    expect(screen.getByText("Solar Energy · Europe")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Compare models" })).toHaveAccessibleDescription(context);
+    expect(screen.getByRole("group", { name: "Example projects by budget" })).toHaveAccessibleDescription(context);
+    expect(callsOf(stub)).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "$5,000" }));
+    expect(await screen.findByRole("region", { name: "Comparison results" })).toHaveAccessibleDescription(context);
+  });
+
+  it("sends the displayed assumptions for every example and custom input", async () => {
+    const stub = stubJson(DISCREPANCY);
+    renderWithQuery(<CalibrationPage />);
+    const user = userEvent.setup();
+    for (const budget of [5000, 100000, 500000, 789.5]) {
+      const example = Number.isInteger(budget);
+      if (!example) fireEvent.change(screen.getByLabelText("Budget USD"), { target: { value: String(budget) } });
+      await user.click(screen.getByRole("button", { name: example ? "$" + budget.toLocaleString("en-US") : "Compare models" }));
+      await screen.findByText("71.8%");
+      expect(callsOf(stub).at(-1)?.body).toMatchObject({ budget, category: "Solar Energy", region: "Europe" });
+    }
+    expect(callsOf(stub)).toHaveLength(4);
+  });
+
   it("blocks CO2 above 10000 and accepts zero, decimals, and 10000", async () => {
     const stub = stubJson(DISCREPANCY);
     renderWithQuery(<CalibrationPage />);

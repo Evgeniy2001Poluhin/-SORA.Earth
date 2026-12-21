@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
 import { calibrationApi } from "@/api/endpoints/calibration";
-import type { DiscrepancyResponse, ExplainLocalRequest } from "@/api/types";
+import type { DiscrepancyResponse } from "@/api/types";
 import "./calibration.css";
 import { BrierReliabilityPanel } from "./BrierReliabilityPanel";
 import { SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
@@ -14,6 +14,9 @@ interface FormValues {
   social_impact: number;
   duration_months: number;
 }
+
+// Keep the comparison endpoint's historical defaults visible and explicit.
+const COMPARISON_CONTEXT = { category: "Solar Energy", region: "Europe" } as const;
 
 type PresetKey = "WEAK" | "MED" | "BIG";
 const PRESETS: Record<PresetKey, FormValues> = {
@@ -96,7 +99,7 @@ export function CalibrationPage() {
   });
   const mut = useMutation({
     ...immediateCalculationOptions,
-    mutationFn: (b: ExplainLocalRequest) => calibrationApi.discrepancy(b),
+    mutationFn: (b: FormValues) => calibrationApi.discrepancy({ ...b, ...COMPARISON_CONTEXT }),
   });
   const response = mut.data;
   const data = response && usableComparison(response) ? response : null;
@@ -116,7 +119,11 @@ export function CalibrationPage() {
         Compare estimates for the same project. A small spread does not establish forecast accuracy.
       </p>
 
-      <div className="calib-presets" role="group" aria-label="Example projects by budget">
+      <p className="calib-context" id="comparison-context">
+        <strong>{COMPARISON_CONTEXT.category} · {COMPARISON_CONTEXT.region}</strong>
+        <span>Fixed inputs for the base and calibrated models. Saved projects are not loaded here.</span>
+      </p>
+      <div className="calib-presets" role="group" aria-label="Example projects by budget" aria-describedby="comparison-context">
         <span>Try an example</span>
         {PRESET_KEYS.map((k) => (
           <button key={k} type="button" className="calib-example" onClick={() => applyPreset(k)}>
@@ -136,7 +143,7 @@ export function CalibrationPage() {
         </label>
         <label><span>Social (0-10)</span><input type="number" required min={0} max={10} step="any" {...register("social_impact", { valueAsNumber: true })} /></label>
         <label><span>Duration mo.</span><input type="number" required min={1} max={600} step="1" {...register("duration_months", { valueAsNumber: true })} /></label>
-        <button type="submit" className="primary-btn" disabled={mut.isPending}>
+        <button type="submit" aria-describedby="comparison-context" className="primary-btn" disabled={mut.isPending}>
           {mut.isPending ? "Computing..." : "Compare models"}
         </button>
       </form>
@@ -152,7 +159,7 @@ export function CalibrationPage() {
           : "Comparison unavailable. The model results are incomplete or inconsistent."}</p>
       )}
       {data && (
-        <section className="calib-result" aria-label="Comparison results">
+        <section className="calib-result" aria-label="Comparison results" aria-describedby="comparison-context">
           {level ? (
             <div className={"rec-banner " + level} role="status">
               <strong className="rec-label">{LEVELS[level]}</strong>
@@ -212,7 +219,7 @@ export function CalibrationPage() {
       )}
 
       {mut.isIdle && (
-        <p className="calib-idle">Choose an example or enter your project details to compare estimates.</p>
+        <p className="calib-idle">Choose an example or enter values for this scenario to compare estimates.</p>
       )}
       <BrierReliabilityPanel />
 

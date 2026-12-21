@@ -16,7 +16,7 @@ const UNC:UncertaintyResponse={
   uncertainty:{method:"RF tree variance",mean:72.3,std:3.1,ci_90:[67.2,77.4],n_trees:100},
   reliability:"high"};
 export const calibrationApi={
-  discrepancy:(b:ExplainLocalRequest)=>isMock?delay(DISC):postCalculation<DiscrepancyResponse>("/calibration/discrepancy", b),
+  discrepancy:(b:ExplainLocalRequest & { category: string; region: string })=>isMock?delay(DISC):postCalculation<DiscrepancyResponse>("/calibration/discrepancy", b),
   uncertainty:(b:ExplainLocalRequest)=>isMock?delay(UNC):postCalculation<UncertaintyResponse>("/predict/uncertainty", b),
 };
 export interface CalibrationDataset{probs:number[];labels:number[];n_bins?:number}

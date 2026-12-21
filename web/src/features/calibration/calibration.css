@@ -12,6 +12,8 @@
 .calibration-page .display { font-size: clamp(30px, 4vw, 40px); margin: 8px 0; line-height: 1.1; }
 .calib-intro, .calib-idle { margin: 10px 0 24px; color: var(--muted); font-size: 14px; }
 .calib-idle { margin-top: 20px; }
+.calib-context { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.calib-context strong { color: var(--text); font-weight: 600; }
 .calib-presets { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; font-size: 13px; color: var(--muted); }
 .calib-presets > span { margin-right: 6px; }
 .calib-example { background: var(--bg-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 8px; min-height: 36px; cursor: pointer; font: inherit; padding: 6px 12px; }
