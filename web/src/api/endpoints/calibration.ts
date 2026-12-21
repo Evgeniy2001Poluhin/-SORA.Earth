@@ -31,11 +31,14 @@ function sampleStats({ probs, labels, n_bins: bins = 10 }: CalibrationDataset) {
   }
   const groups = Array.from({ length: bins }, () => ({ n: 0, predicted: 0, observed: 0 }));
   let positives = 0, squaredError = 0;
-  const width = 1 / bins;
+  // Match bisect_right on the server's unrounded interior boundaries.
+  // Division by a bin width can put 0.3 to the left of the 30% boundary.
+  const edges = Array.from({ length: bins - 1 }, (_, i) => (i + 1) / bins);
   for (let i = 0; i < size; i++) {
     const p = probs[i], y = labels[i];
     if (!fraction(p) || (y !== 0 && y !== 1)) throw new IncompleteResponseError("Invalid observation");
-    const bin = groups[Math.min(Math.floor(p / width), bins - 1)];
+    const next = edges.findIndex(edge => p < edge);
+    const bin = groups[next === -1 ? bins - 1 : next];
     bin.n++;
     bin.predicted += p;
     bin.observed += y;

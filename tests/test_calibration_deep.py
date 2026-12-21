@@ -1,4 +1,5 @@
 """Deep tests for calibration module."""
+import pytest
 from starlette.testclient import TestClient
 from app.main import app
 
@@ -66,3 +67,39 @@ def test_calibration_reliability_matches_the_demo_contract():
         },
     }
     assert client.post(path, json={**data, "labels": [1]}).status_code == 422
+
+
+@pytest.mark.parametrize("method", ["brier", "reliability"])
+def test_calibration_exact_boundary(method):
+    response = client.post("/api/v1/calibration/" + method, json={
+        "probs": [0.29, 0.30, 0.31], "labels": [0, 1, 1], "n_bins": 10,
+    })
+    assert response.status_code == 200
+    data = response.json()
+    assert data["brier"] == .350067
+    # ECE = (.29 + 2 * (1 - .305)) / 3. The lower bin contains only .29.
+    assert data["ece"] == .56
+    if method == "reliability":
+        assert data["curve"]["count"][2:4] == [1, 2]
+        assert data["curve"]["mean_observed"][2:4] == [0, 1]
+        assert data["murphy"]["reliability"] == .35005
+
+
+@pytest.mark.parametrize("method", ["brier", "reliability"])
+@pytest.mark.parametrize("invalid", [
+    {"probs": [True]}, {"labels": [False]}, {"probs": ["0.5"]},
+    {"labels": ["1"]}, {"labels": [0.5]}, {"n_bins": "10"},
+])
+def test_calibration_bad_type(method, invalid):
+    endpoint = "/api/v1/calibration/" + method
+    response = client.post(endpoint, json={"probs": [.5], "labels": [1], **invalid})
+    assert response.status_code == 422
+
+
+def test_calibration_numeric_endpoints():
+    response = client.post("/api/v1/calibration/reliability", json={
+        "probs": [0, 1], "labels": [0.0, 1.0], "n_bins": 2,
+    })
+    assert response.status_code == 200
+    assert response.json()["curve"]["count"] == [1, 1]
+    assert response.json()["ece"] == 0

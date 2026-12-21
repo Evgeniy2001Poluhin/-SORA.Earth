@@ -468,6 +468,7 @@ def calibration_discrepancy(project: FlatProject, response: Response):
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field as _Field
 from app.calibration_metrics import (
+    binary_outcome,
     brier_score as _brier,
     reliability_curve as _rel,
     expected_calibration_error as _ece,
@@ -476,9 +477,13 @@ from app.calibration_metrics import (
 
 
 class CalibrationDataset(BaseModel):
-    probs:  List[float] = _Field(..., description="Predicted probabilities in [0,1]")
-    labels: List[int]   = _Field(..., description="Binary outcomes 0/1")
-    n_bins: int         = _Field(10, ge=2, le=50, description="Number of equal-width bins")
+    probs: List[Annotated[float, _Field(strict=True, ge=0, le=1)]] = _Field(
+        ..., description="Predicted probabilities in [0,1]"
+    )
+    labels: List[Annotated[int, BeforeValidator(binary_outcome)]] = _Field(
+        ..., description="Binary outcomes 0/1"
+    )
+    n_bins: int = _Field(10, strict=True, ge=2, le=50, description="Number of equal-width bins")
 
 
 @router.post("/calibration/brier", tags=["calibration"])
@@ -503,7 +508,7 @@ def calibration_brier(data: CalibrationDataset) -> Dict[str, Any]:
 
 @router.post("/calibration/reliability", tags=["calibration"])
 def calibration_reliability(data: CalibrationDataset) -> Dict[str, Any]:
-    """Reliability diagram + Murphy decomposition (Brier = Rel - Res + Unc)."""
+    """Reliability diagram and binned Murphy terms alongside the unbinned Brier score."""
     try:
         curve  = _rel(data.probs, data.labels, n_bins=data.n_bins)
         ece    = _ece(data.probs, data.labels, n_bins=data.n_bins)

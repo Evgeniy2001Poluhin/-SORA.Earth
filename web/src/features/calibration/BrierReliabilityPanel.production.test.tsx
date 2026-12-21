@@ -210,3 +210,23 @@ describe("BrierReliabilityPanel on the production path", () => {
     expect((first.body as { probs: unknown[] }).probs).toHaveLength(80);
   });
 });
+
+it("accepts the exact boundary in its right-hand bin and rejects a shifted result", async () => {
+  const request = {probs:[.29, .3, .31], labels:[0,1,1], n_bins:10};
+  const summary = {brier:.350067, ece:.56, n_samples:3, n_bins:10};
+  const result = {
+    ...summary, base_rate:.666667,
+    curve: {
+      ...RELIABILITY.curve, count:[0,0,1,2,0,0,0,0,0,0],
+      mean_predicted:[null,null,.29,.305,null,null,null,null,null,null],
+      mean_observed:[null,null,0,1,null,null,null,null,null,null],
+    },
+    murphy: {reliability:.35005, resolution:.222222, uncertainty:.222222},
+  };
+  stubJson(result);
+  await expect(calibrationQualityApi.reliability(request)).resolves.toEqual(result);
+  stubJson(summary);
+  await expect(calibrationQualityApi.brier(request)).resolves.toEqual(summary);
+  stubJson({...summary, ece:.366667});
+  await expect(calibrationQualityApi.brier(request)).rejects.toThrow();
+});
