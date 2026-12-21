@@ -9,6 +9,7 @@
  * reaches the next one.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -111,6 +112,41 @@ describe("a saved evaluation requires a complete response", () => {
 });
 
 describe("a failed load is said as a failure", () => {
+
+  it("pauses a saved evaluation offline without offering stale actions", async () => {
+    let reads = 0;
+    const fetches = routeFetch([
+      ["GET", "/api/v1/history/7", () => { reads++; return jsonResponse(ROW); }],
+    ], () => jsonResponse({}));
+    try {
+      onlineManager.setOnline(false);
+      renderAt("/evaluate?snapshot=7");
+      const saved = within(card());
+      expect(saved.getByRole("status")).toHaveTextContent(/Offline/);
+      expect(saved.queryByRole("button", { name: /Retry|PDF|inputs|variant/i })).toBeNull();
+      expect(reads).toBe(0);
+      await act(async () => { onlineManager.setOnline(true); });
+      expect(await saved.findByText(ROW.name)).toBeVisible();
+      expect(reads).toBe(1);
+      expect(callsOf(fetches).every(call => call.method === "GET")).toBe(true);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+  });
+
+  it.each([403, 404])("does not re-request a refused snapshot (%s) when the network returns", async status => {
+    let reads = 0;
+    routeFetch([
+      ["GET", "/api/v1/history/7", () => { reads++; return jsonResponse({}, status); }],
+    ], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const saved = within(card());
+    await saved.findByRole("alert");
+    await act(async () => { onlineManager.setOnline(false); });
+    await act(async () => { onlineManager.setOnline(true); });
+    expect(reads).toBe(1);
+    expect(saved.getByRole("alert")).toBeVisible();
+  });
 
   it.each(["503", "network"])("reloads the same saved ID on explicit retry after %s", async failure => {
     let reads = 0;

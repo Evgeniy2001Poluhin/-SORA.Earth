@@ -16,9 +16,10 @@
  * Measured with transport stubs, not deduced.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, waitFor, screen } from "@testing-library/react";
+import { act, fireEvent, waitFor, screen } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
+import { onlineManager } from "@tanstack/react-query";
 
 vi.mock("@/api/mock", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/mock")>();
@@ -109,10 +110,43 @@ describe("HistoryPage when the request fails", () => {
   });
 
   it.each([403, 422])("does not offer Retry history for HTTP %i", async status => {
-    stubStatus(status);
+    const requests = stubStatus(status);
     renderPage();
     await screen.findByRole("alert");
     expect(screen.queryByRole("button", { name: "Retry history" })).not.toBeInTheDocument();
+    await act(async () => { onlineManager.setOnline(false); });
+    await act(async () => { onlineManager.setOnline(true); });
+    expect(requests).toHaveBeenCalledOnce();
+  });
+});
+
+describe("HistoryPage when its first GET is paused offline", () => {
+  it("keeps the filtered request pending and sends it once after reconnect", async () => {
+    const stub = stubJson({ items: [row(3, 73)], total: 1, limit: 20, offset: 0 });
+    try {
+      await act(async () => { onlineManager.setOnline(false); });
+      const { container } = renderPage();
+      const region = screen.getByRole("textbox", { name: "Filter by region" });
+      fireEvent.change(region, { target: { value: "Europe" } });
+
+      expect(screen.getByRole("status")).toHaveTextContent("Offline");
+      expect(region).toHaveValue("Europe");
+      expect(stub).not.toHaveBeenCalled();
+      expect(container.querySelector(".cr-empty, .hist-skel, .hist-item")).toBeNull();
+      expect(screen.getByRole("button", { name: /Export CSV/ })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Retry history" })).toBeNull();
+
+      await act(async () => { onlineManager.setOnline(true); });
+      expect(await screen.findByText("Evaluation #3")).toBeVisible();
+      expect(region).toHaveValue("Europe");
+      expect(callsOf(stub).map(call => call.method)).toEqual(["GET"]);
+      expect(new URL(callsOf(stub)[0].url, "http://localhost").searchParams.get("region")).toBe("Europe");
+
+      expect(screen.getByRole("button", { name: /Export CSV/ })).toBeEnabled();
+      expect(screen.queryByText(/Offline/)).toBeNull();
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
   });
 });
 

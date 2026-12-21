@@ -166,6 +166,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
     enabled: phase === "ready" && user !== null && snapshotId != null,
     gcTime: 0,
     retry: false,
+    refetchOnReconnect: q => q.state.status !== "error",
   });
   const closeSnapshot = () => setSearchParams({}, { replace: true });
   const applySnapshotInputs = (it: HistoryItem, linked = false) => {
@@ -688,6 +689,9 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
     <p role="alert" className="ev-snapshot-error">
       <Link to="/login?next=%2Fhistory" replace>Sign in</Link> to open this evaluation.
     </p>
+  );
+  else if (query.fetchStatus === "paused") body = (
+    <p className="ev-snapshot-loading" role="status">Offline. The saved evaluation will load when you reconnect.</p>
   );
   else if (query.error) body = (
     <>

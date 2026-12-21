@@ -1,5 +1,5 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { onlineManager, useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "@/api/client";
 import { reportApi, UnconfirmedComparison } from "@/api/endpoints/report";
@@ -40,6 +40,10 @@ function RecordCard({ label, row }: { label: string; row: HistoryItem }) {
 
 type Review = "idle" | "loading" | "failed" | { note: string | null };
 
+function subscribeToConnection(changed: () => void) {
+  return onlineManager.subscribe(changed);
+}
+
 function ConclusionReview({ originalId, variantId, unconfirmed, resolve, reload }: {
   unconfirmed: boolean;
   originalId: number;
@@ -48,6 +52,8 @@ function ConclusionReview({ originalId, variantId, unconfirmed, resolve, reload 
   reload: () => void;
 }) {
   const [review, setReview] = useState<Review>("idle");
+  // Do not queue a refetch that would later unmount an edited draft.
+  const online = useSyncExternalStore(subscribeToConnection, () => onlineManager.isOnline());
   // Refetching the page query unmounts the editor. Read this snapshot only for
   // the current review and cancel it when the session or comparison changes.
   useEffect(() => {
@@ -84,12 +90,13 @@ function ConclusionReview({ originalId, variantId, unconfirmed, resolve, reload 
       : unconfirmed
         ? "Could not confirm the save. Your draft is still here. Review the saved version before trying again."
         : "The conclusion changed in another tab. Review the saved version before saving your draft."}</p>
+    {!online && <p role="status">Offline. Keep editing your draft. Reconnect to review or reload the saved conclusion.</p>}
     <div className="cmp-conclusion-actions">
-      <button type="button" className="btn-secondary" disabled={review === "loading"}
+      <button type="button" className="btn-secondary" disabled={!online || review === "loading"}
         onClick={() => setReview("loading")}>
         {review === "loading" ? "Loading saved conclusion…" : "Review saved conclusion"}
       </button>
-      <button type="button" className="btn-secondary" onClick={reload}>Discard draft and reload</button>
+      <button type="button" className="btn-secondary" disabled={!online} onClick={() => { if (onlineManager.isOnline()) reload(); }}>Discard draft and reload</button>
     </div>
   </>;
 }
@@ -321,6 +328,7 @@ export function SavedComparisonPage() {
       {!valid ? <p role="alert">{UNAVAILABLE}</p>
         : phase !== "ready" ? <p role="status">Loading saved comparison…</p>
         : !user ? <p role="alert"><Link to="/login">Sign in</Link> to open a saved comparison.</p>
+        : query.isPaused ? <p role="status">Offline. The saved comparison will load when you reconnect.</p>
         : query.isFetching || query.isPending ? <p role="status">Loading saved comparison…</p>
         : denied || (!query.isError && !query.data) ? <p role="alert">{UNAVAILABLE}</p>
         : query.isError ? <><p role="alert">Could not load the saved comparison.</p>

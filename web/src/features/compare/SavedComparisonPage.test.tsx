@@ -648,6 +648,77 @@ describe("saved comparison", () => {
     expect(callsOf(fetches).map(call => call.url)).toEqual([PATH, PATH + ".pdf", PATH]);
   });
 
+  it("waits offline and reads only the current account's pair once on reconnect", async () => {
+    const fetches = routeFetch([
+      ["GET", PATH, ({ init }) => new Headers(init?.headers).get("Authorization") === "Bearer tok-b"
+        ? jsonResponse({ ...PAIR, note: "Current account" }) : jsonResponse({}, 403)],
+    ]);
+    try {
+      onlineManager.setOnline(false);
+      openComparison();
+      expect(screen.getByRole("status")).toHaveTextContent(/Offline/);
+      act(() => seedSession(SPECIALIST_B, "tok-b"));
+      expect(screen.queryByRole("table")).toBeNull();
+      expect(fetches).not.toHaveBeenCalled();
+      await act(async () => { onlineManager.setOnline(true); });
+      expect(await screen.findByDisplayValue("Current account")).toBeVisible();
+      expect(callsOf(fetches).map(call => call.url)).toEqual([PATH]);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+  });
+
+  it("hides stale evidence during an offline reload after a PDF conflict", async () => {
+    let reads = 0;
+    const fetches = routeFetch([
+      ["GET", PATH, () => jsonResponse({ ...PAIR, note: ++reads === 1 ? "Stale" : "Verified" })],
+      ["GET", PATH + ".pdf", () => jsonResponse({}, 409)],
+    ]);
+    openComparison();
+    await screen.findByDisplayValue("Stale");
+    await userEvent.click(screen.getByRole("button", { name: "Download comparison PDF" }));
+    const reload = await screen.findByRole("button", { name: "Reload comparison" });
+    try {
+      await act(async () => { onlineManager.setOnline(false); });
+      await userEvent.click(reload);
+      expect(await screen.findByRole("status")).toHaveTextContent(/Offline/);
+      expect(screen.queryByDisplayValue("Stale")).toBeNull();
+      expect(screen.queryByRole("button", { name: /PDF|Reload comparison/ })).toBeNull();
+      expect(reads).toBe(1);
+      await act(async () => { onlineManager.setOnline(true); });
+      expect(await screen.findByDisplayValue("Verified")).toBeVisible();
+      expect(callsOf(fetches).map(call => call.url)).toEqual([PATH, PATH + ".pdf", PATH]);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+  });
+
+  it("does not queue a draft discard across an offline conflict", async () => {
+    const fetches = routeFetch([
+      ["GET", PATH, () => jsonResponse(PAIR)],
+      ["PUT", NOTE_PATH, () => jsonResponse({}, 409)],
+    ]);
+    openComparison();
+    const editor = await screen.findByLabelText("Specialist conclusion");
+    await userEvent.type(editor, "My draft");
+    await userEvent.click(screen.getByRole("button", { name: "Save conclusion" }));
+    const discard = await screen.findByRole("button", { name: "Discard draft and reload" });
+    try {
+      await act(async () => { onlineManager.setOnline(false); });
+      expect(discard).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Review saved conclusion" })).toBeDisabled();
+      expect(screen.getByRole("status")).toHaveTextContent(/Offline/);
+      await userEvent.click(discard);
+      await userEvent.type(editor, " plus a change");
+      await act(async () => { onlineManager.setOnline(true); });
+      expect(discard).toBeEnabled();
+      expect(editor).toHaveValue("My draft plus a change");
+      expect(callsOf(fetches).map(call => call.url)).toEqual([PATH, NOTE_PATH]);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+  });
+
   it("keeps the draft on a concurrent-write conflict and reloads only when asked", async () => {
     const user = userEvent.setup();
     let latest = "Initial note";

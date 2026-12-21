@@ -38,6 +38,7 @@ export default function HistoryPage() {
     queryFn: ({ signal }) => historyApi.list(params, { signal }),
     enabled: phase === "ready",
     retry: false,
+    refetchOnReconnect: q => q.state.status !== "error",
   });
   // Absent and empty are different answers (#236). `/history` answers 200 with
   // `items` and `total` every time; a failed request has no answer at all, and
@@ -54,8 +55,8 @@ export default function HistoryPage() {
   const err = invalidIds ? "Could not verify the evaluation IDs. Reload history."
     : query.error instanceof IncompleteHistoryError ? query.error.message
     : query.error ? "History is unavailable. Try again later." : null;
-  const data = err ? { items: [], total: undefined } : { items: items ?? [], total: query.data?.total };
-  const loading = query.isPending;
+  const data = err || query.isPaused ? { items: [], total: undefined } : { items: items ?? [], total: query.data?.total };
+  const loading = query.isPending || query.isPaused;
   const status = query.error instanceof ApiError ? query.error.status : null;
 
   const page = Math.floor((params.offset || 0) / PAGE) + 1;
@@ -168,7 +169,7 @@ export default function HistoryPage() {
           </div>
         </div>
         <button className="hist-reset" onClick={() => setParams({ limit: PAGE, offset: 0 })}>Reset</button>
-        <button className="hist-export" disabled={exporting} onClick={downloadCSV} title="Every evaluation you can read, not only the filtered page">
+        <button className="hist-export" disabled={exporting || query.isPaused} onClick={downloadCSV} title="Every evaluation you can read, not only the filtered page">
           {exporting ? "Exporting CSV…" : "Export CSV (all)"}
         </button>
       </div>
@@ -185,7 +186,10 @@ export default function HistoryPage() {
       </p>
 
       {csvError && <div className="hist-error" role="alert">{csvError}</div>}
-      {err && <div className="hist-error" role="alert">
+      {query.isPaused && <p role="status" className="hist-date-note">
+        Offline. History will load with the selected filters when you reconnect.
+      </p>}
+      {!query.isPaused && err && <div className="hist-error" role="alert">
         {status === 401
           ? "Sign in to view evaluation history"
           : status === 403
@@ -209,7 +213,7 @@ export default function HistoryPage() {
           <div>Budget</div>
           <div>Months</div>
         </div>
-        {loading &&
+        {loading && !query.isPaused &&
           Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="hist-row hist-skel">
               <div /><div /><div /><div /><div /><div /><div />
