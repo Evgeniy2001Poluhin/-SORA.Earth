@@ -164,7 +164,7 @@ describe("a webhook secret belongs to the session that created it", () => {
       [
         ["GET", "/api/v1/webhooks", () => jsonResponse([SUB])],
         ["GET", "/api/v1/webhooks/deliveries", () => jsonResponse([DEL])],
-        ["POST", "/api/v1/webhooks", () => jsonResponse({ id: 2, secret: "whsec_of_A" }, 201)],
+        ["POST", "/api/v1/webhooks", () => jsonResponse({ ...SUB, url: "https://hook.example.com/b", id: 2, secret: "whsec_of_A" }, 201)],
         ["POST", "/api/v1/auth/login-json", () => jsonResponse({ access_token: "tok-b", refresh_token: "r", token_type: "bearer", expires_in: 1 })],
         ["GET", "/api/v1/auth/me", () => jsonResponse(OTHER_ADMIN)],
       ],
