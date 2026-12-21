@@ -246,3 +246,56 @@ it("identifies each day individually, including legacy history and hidden bands"
   ui.rerender(tip(60));
   expect(ui.container.textContent).toBe("");
 });
+
+describe("display precision and units", () => {
+  it.each([[0.001, "Prophet 99.9% · LSTM 0.1%"], [0.00001, "Prophet >99.99% · LSTM <0.01%"]] as const)(
+    "preserves a positive contributor with weight %s", async (weight, label) => {
+      routeFetch([["GET", path, () => jsonResponse({...answer(), metadata: {
+        models_used: ["Prophet", "LSTM"], weights: {prophet: 1 - weight, lstm: weight}, total_weight: 1,
+      }})]]);
+      const ui = single();
+      await ui.findByText("+30d est");
+      expect(ui.container.querySelector(".forecast-weights b")?.textContent).toBe(label);
+    },
+  );
+
+  it("keeps sub-cent changes and bounds visible on a small carbon series", async () => {
+    const data = answer();
+    routeFetch([["GET", path, () => jsonResponse({...data, metric: "co2_reduction",
+      history: data.history.map(p => ({...p, y: 0.004})),
+      forecast: data.forecast.map(p => ({...p, yhat: 0.003, yhat_lower: 0.001, yhat_upper: 0.004})),
+    })]]);
+    const ui = single();
+    fireEvent.click(ui.getByRole("button", {name: "CO₂ Reduction"}));
+    const legend = await ui.findByRole("list", {name: "Chart legend"});
+    expect(legend).toHaveTextContent("0.004 t/yr");
+    expect(legend).toHaveTextContent("0.003 t/yr");
+    expect(ui.getByText("Δ 30d").parentElement).toHaveTextContent("-0.001 t/yr");
+  });
+
+  it("expresses probability deltas, slopes and widths in percentage points", async () => {
+    const data = answer("linear-trend");
+    routeFetch([["GET", path, () => jsonResponse({...data, metric: "prob",
+      history: data.history.map(p => ({...p, y: 0.534})),
+      forecast: data.forecast.map(p => ({...p, yhat: 0.535, yhat_lower: 0.48, yhat_upper: 0.58})),
+      metadata: {avg_ci_width: 0.1, slope_per_day: 0.00003},
+    })]]);
+    const ui = single();
+    fireEvent.click(ui.getByRole("button", {name: "Success Prob · unvalidated"}));
+    await ui.findByText("+30d est");
+    expect(ui.getByText("Δ 30d").parentElement).toHaveTextContent("+0.1 pp");
+    expect(ui.container.querySelector(".forecast-details")).toHaveTextContent("10.000 pp");
+    expect(ui.container.querySelector(".forecast-details")).toHaveTextContent("Daily slope 0.0030 pp");
+    expect(ui.container.textContent).toContain("percentage points");
+  });
+
+  it("rejects a shifted forecast date even when the histories agree", async () => {
+    const ui = compare(model => {
+      const data = answer(model);
+      if (model === "prophet") data.forecast.forEach((p, i) => { p.ds = day(i + 5); });
+      return data;
+    });
+    expect(await ui.findByRole("alert")).toHaveTextContent("could not be verified");
+    expect(ui.queryByRole("list", {name: "Chart legend"})).toBeNull();
+  });
+});

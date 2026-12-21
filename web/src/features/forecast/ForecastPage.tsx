@@ -1,4 +1,4 @@
-import { activeWeights, eligibilityNote, forecastQuery, modelKey, valueLabel } from "./forecastData";
+import { activeWeights, changeLabel, eligibilityNote, forecastQuery, modelKey, valueLabel } from "./forecastData";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -9,7 +9,7 @@ import {
 import "../map/map.css";
 import "./forecast.css";
 import { ForecastLegend, ForecastTooltip } from "./ForecastLegend";
-import { bandLabel, historySpan } from "./forecastLabels";
+import { axisLabel, bandLabel, historySpan } from "./forecastLabels";
 
 const MODELS = ["ensemble", "prophet", "lstm", "linear"] as const;
 const METRICS = [
@@ -68,6 +68,7 @@ export default function ForecastPage() {
           <p className="muted">
             Daily averages across shared evaluations. Individual project outcomes are outside this forecast.
             {data && <> {historySpan(data.history)}</>}
+            {hasForecast && metric === "prob" && " Changes and interval widths are in percentage points (pp)."}
           </p>
           {fallback && <p className="forecast-note" role="status">Requested {model}. Showing {data.model} as a fallback.{eligibilityNote(data)}</p>}
           <p className="forecast-caption">
@@ -86,7 +87,7 @@ export default function ForecastPage() {
             </div>
             {delta !== null && (
               <div className="stat">
-                <b>{delta >= 0 ? "+" : ""}{metric === "prob" ? (delta * 100).toFixed(1) + " pp" : valueLabel(delta, metric)}</b>
+                <b>{delta >= 0 ? "+" : ""}{changeLabel(delta, metric)}</b>
                 <em>Δ {horizon}d</em>
               </div>
             )}
@@ -196,7 +197,7 @@ export default function ForecastPage() {
               <YAxis
                 domain={yDomain}
                 tick={{ fontSize: 11, fill: "#9aa" }}
-                tickFormatter={(v: number) => metric === "prob" ? `${(v * 100).toFixed(0)}%` : String(v)}
+                tickFormatter={(v: number) => axisLabel(v, metric)}
               />
               <Tooltip isAnimationActive={false} content={({active, label, coordinate}) => active
                 ? <ForecastTooltip cursorY={coordinate?.y} day={label} series={[{name: data.model, data}]} /> : null} />
@@ -252,9 +253,9 @@ export default function ForecastPage() {
               the full width, and not symmetric about yhat for lstm's percentile band,
               so it is shown as a width, not as a plus-or-minus. */}
           {data.metadata.avg_ci_width != null && (
-            <span>Avg interval width before adjustments (upper − lower) {data.metadata.avg_ci_width.toFixed(3)}</span>
+            <span>Avg interval width before adjustments (upper − lower) {changeLabel(data.metadata.avg_ci_width, metric, 3)}</span>
           )}
-          {data.metadata.slope_per_day != null && <span>Daily slope {data.metadata.slope_per_day.toFixed(4)}</span>}
+          {data.metadata.slope_per_day != null && <span>Daily slope {changeLabel(data.metadata.slope_per_day, metric, 4)}</span>}
           {!weights && data.metadata.models_used?.length ? <span>Models used · {data.metadata.models_used.join(", ")}</span> : null}
           {data.metadata.autoregressive === true && <span>Autoregressive</span>}
         </div>

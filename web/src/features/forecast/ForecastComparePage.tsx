@@ -8,7 +8,7 @@ import {
 import "../map/map.css";
 import "./forecast.css";
 import { ForecastLegend, ForecastTooltip } from "./ForecastLegend";
-import { bandLabel, historySpan, type IntervalLevel } from "./forecastLabels";
+import { axisLabel, bandLabel, historySpan, type IntervalLevel } from "./forecastLabels";
 
 type MetricsResponse = {
   [metric: string]: {
@@ -223,7 +223,7 @@ export default function ForecastComparePage() {
               <YAxis
                 domain={yDomain}
                 tick={{ fontSize: 11, fill: "#9aa" }}
-                tickFormatter={(v: number) => metric === "prob" ? `${(v * 100).toFixed(0)}%` : String(v)}
+                tickFormatter={(v: number) => axisLabel(v, metric)}
               />
               <Tooltip isAnimationActive={false} content={({active, label, coordinate}) => active
                 ? <ForecastTooltip cursorY={coordinate?.y} day={label} showBands={showBands}

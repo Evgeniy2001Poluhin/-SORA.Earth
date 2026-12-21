@@ -1,4 +1,5 @@
 import { apiStream, IncompleteResponseError } from "@/api/client";
+import { modelShare } from "@/lib/format";
 import { session } from "@/lib/session";
 
 export type ForecastResponse = {
@@ -129,10 +130,29 @@ export function activeWeights(meta: ForecastResponse["metadata"]) {
   const total = keys.reduce((sum, key) => sum + weights[key], 0);
   if (meta.total_weight == null || !Number.isFinite(meta.total_weight) || meta.total_weight <= 0
     || Math.abs(meta.total_weight - total) > total * 1e-9) return null;
-  return models.map((name, i) => name + " " + (100 * weights[keys[i]] / total).toFixed(0) + "%").join(" · ");
+  return models.map((name, i) => {
+    const fraction = weights[keys[i]] / total;
+    // The sum can round to the largest weight when the other one is tiny.
+    const share = fraction === 1 && keys.length > 1 ? ">99.99%" : modelShare(fraction);
+    return name + " " + share;
+  }).join(" · ");
+}
+
+// The API sends daily values to three decimals. Do not lose that third
+// digit in a change, or turn a nonzero measurement into positive/negative zero.
+export function preciseNumber(value: number, digits = 2) {
+  const rounded = value.toFixed(digits);
+  if (value !== 0 && Number(rounded) === 0) return Number(value.toPrecision(3)).toString();
+  return rounded;
+}
+
+export function changeLabel(value: number, metric: string, digits?: number) {
+  if (metric === "prob") return preciseNumber(value * 100, digits ?? 1) + " pp";
+  return valueLabel(value, metric, digits);
 }
 
 export function valueLabel(value: number, metric: string, digits = 2) {
   if (metric === "prob") return (value * 100).toFixed(1) + "%";
-  return value.toFixed(digits) + (metric === "co2_reduction" ? " t/yr" : "");
+  const precision = digits === 2 && value.toFixed(3).at(-1) !== "0" ? 3 : digits;
+  return preciseNumber(value, precision) + (metric === "co2_reduction" ? " t/yr" : "");
 }

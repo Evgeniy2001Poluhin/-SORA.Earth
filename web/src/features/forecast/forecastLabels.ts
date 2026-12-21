@@ -46,3 +46,13 @@ export function historySpan(history: ReadonlyArray<{ ds: string; is_observed?: b
   const observed = history.filter(p => p.is_observed).length;
   return `${span} · ${observed} observed · ${n - observed} interpolated`;
 }
+
+const compactTick = new Intl.NumberFormat("en-US", {notation: "compact", maximumSignificantDigits: 3});
+
+// Only abbreviate axis ticks. Keep the underlying units in the legend and tooltip.
+export function axisLabel(value: number, metric: string) {
+  if (metric === "prob") return (value * 100).toFixed(0) + "%";
+  if (String(value).length <= 6) return String(value);
+  const short = compactTick.format(value);
+  return short.length <= 6 ? short : value.toExponential(1);
+}

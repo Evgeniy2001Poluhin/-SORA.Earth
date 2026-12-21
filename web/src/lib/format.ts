@@ -18,3 +18,11 @@ export function recordedScore(value: unknown): string {
   if (value == null) return "—";
   return isEsgScore(value) ? value.toFixed(1) : "Invalid score";
 }
+
+export function modelShare(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) return "unknown";
+  // A positive weight means participation. Reserve 0% and 100% for exact endpoints.
+  if (value > 0 && value < 0.0001) return "<0.01%";
+  if (value < 1 && value > 0.9999) return ">99.99%";
+  return `${Number((value * 100).toFixed(2))}%`;
+}
