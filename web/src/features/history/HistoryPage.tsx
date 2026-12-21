@@ -148,18 +148,24 @@ export default function HistoryPage() {
             </button>
           ))}
         </div>
-        <label className="hist-date">
-          Saved from (UTC)
-          <input type="date" className="hist-input" aria-describedby="history-date-note"
-            value={params.date_from || ""}
-            onChange={(e) => set({ date_from: e.target.value || undefined })} />
-        </label>
-        <label className="hist-date">
-          Saved through (UTC)
-          <input type="date" className="hist-input" aria-describedby="history-date-note"
-            value={params.date_to || ""}
-            onChange={(e) => set({ date_to: e.target.value || undefined })} />
-        </label>
+        <div className="hist-date">
+          <label htmlFor="history-date-from">Saved from (UTC)</label>
+          <div className="hist-calendar">
+            <input id="history-date-from" type="date" className="hist-input" aria-describedby="history-date-note"
+              value={params.date_from || ""}
+              onChange={(e) => set({ date_from: e.target.value || undefined })} />
+            {!params.date_from && <span aria-hidden="true">Any date</span>}
+          </div>
+        </div>
+        <div className="hist-date">
+          <label htmlFor="history-date-to">Saved through (UTC)</label>
+          <div className="hist-calendar">
+            <input id="history-date-to" type="date" className="hist-input" aria-describedby="history-date-note"
+              value={params.date_to || ""}
+              onChange={(e) => set({ date_to: e.target.value || undefined })} />
+            {!params.date_to && <span aria-hidden="true">Any date</span>}
+          </div>
+        </div>
         <button className="hist-reset" onClick={() => setParams({ limit: PAGE, offset: 0 })}>Reset</button>
         <button className="hist-export" disabled={exporting} onClick={downloadCSV} title="Every evaluation you can read, not only the filtered page">
           {exporting ? "Exporting CSV…" : "Export CSV (all)"}
@@ -167,6 +173,13 @@ export default function HistoryPage() {
       </div>
 
       <p id="history-date-note" className="hist-date-note">
+        <strong aria-live="polite">
+          {params.date_from && params.date_to
+            ? `Selected dates · ${params.date_from} to ${params.date_to} (UTC)`
+            : params.date_from ? `From ${params.date_from} (UTC) · no end date`
+            : params.date_to ? `Through ${params.date_to} (UTC) · no start date`
+            : "All dates · no date filter"}
+        </strong>
         Dates include the whole UTC day. Older records with an unknown save time appear when date filters are cleared.
       </p>
 

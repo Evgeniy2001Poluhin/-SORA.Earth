@@ -27,6 +27,27 @@ describe("UTC history calendar filters", () => {
     return () => new URL(callsOf(fetch).at(-1)?.url ?? "", "http://localhost").searchParams;
   }
 
+  it("distinguishes browser date hints from a real one-sided or two-sided filter after Reset", async () => {
+    renderHistory(3);
+    await screen.findByText("3 evaluations");
+    expect(screen.getByText("All dates · no date filter")).toBeVisible();
+    expect(screen.getAllByText("Any date")).toHaveLength(2);
+    const from = screen.getByLabelText("Saved from (UTC)");
+    const through = screen.getByLabelText("Saved through (UTC)");
+    fireEvent.change(through, { target: { value: "2026-12-03" } });
+    expect(screen.getByText("Through 2026-12-03 (UTC) · no start date")).toBeVisible();
+    expect(screen.getByText("Any date")).toBeVisible();
+    await screen.findByText("1 evaluation");
+    fireEvent.change(from, { target: { value: "2026-12-01" } });
+    expect(screen.getByText("Selected dates · 2026-12-01 to 2026-12-03 (UTC)")).toBeVisible();
+    expect(screen.queryByText("Any date")).toBeNull();
+    fireEvent.change(through, { target: { value: "" } });
+    expect(screen.getByText("From 2026-12-01 (UTC) · no end date")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("All dates · no date filter")).toBeVisible();
+    expect(await screen.findByText("3 evaluations")).toBeVisible();
+  });
+
   it("starts at the first page when a date is applied on the second page", async () => {
     const params = renderHistory(21);
     await screen.findByText("Page 1 / 2");

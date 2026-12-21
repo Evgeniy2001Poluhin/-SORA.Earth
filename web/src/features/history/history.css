@@ -27,7 +27,18 @@
 .hist-project small { display:block; color:var(--muted); margin-top:3px; }
 
 .hist-date { display:flex; flex-direction:column; gap:4px; min-width:0; max-width:100%; font-size:12px; color:var(--muted); }
-.hist-date .hist-input { box-sizing:border-box; max-width:100%; }
+.hist-calendar{position:relative}
+.hist-date .hist-input{box-sizing:border-box;width:100%;max-width:100%;display:block}
+.hist-calendar span{
+  position:absolute;inset:1px;display:flex;align-items:center;pointer-events:none;
+  background:var(--bg-1);border-radius:5px;padding:0 10px;color:var(--muted);font-size:13px
+}
+.hist-calendar:focus-within span{display:none}
+.hist-calendar span::after{
+  content:"";width:12px;height:10px;margin-left:auto;border:1px solid currentColor;
+  border-radius:2px;box-shadow:inset 0 3px var(--bg-1),inset 0 4px currentColor
+}
+.hist-date-note strong{display:block;color:var(--text);font-weight:500;margin-bottom:4px}
 .hist-date-note { margin:0 0 16px; color:var(--muted); font-size:12px; line-height:1.5; }
 
 .hist-page .ev-meta{flex-wrap:wrap;font:inherit;font-size:13px;letter-spacing:normal;text-transform:none;line-height:1.55;gap:4px 10px}
@@ -41,7 +52,6 @@
   .hist-page .ev-meta>span[aria-hidden]{display:none}
   .hist-filters{gap:12px}
   .hist-input,.hist-date{flex:1 1 152px;min-width:0}
-  .hist-date .hist-input{flex:none}
   .hist-pills{flex-wrap:wrap}
   .hist-pills .ev-tab{padding:9px 12px}
   .hist-reset,.hist-export,.hist-pager button{min-height:40px}
