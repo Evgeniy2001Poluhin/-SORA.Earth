@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { postCalculation } from "@/api/client";
@@ -75,7 +75,7 @@ const PRESETS = [
   },
   {
     id: "tiny",
-    label: "Low-quality (gap demo)",
+    label: "Small pilot",
     body: {
       project_name: "Small Pilot",
       country: "Germany",
@@ -148,7 +148,11 @@ export function CompliancePage() {
   const [form, setForm] = useState(PRESETS[0].body);
   const [active, setActive] = useState("solar");
 
-  const ready = validProjectNumbers(form);
+  const draft = useRef<HTMLFormElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const missingName = !form.project_name.trim();
+  const missingCountry = !form.country.trim();
+  const ready = !missingName && !missingCountry && validProjectNumbers(form);
 
   const mut = useMutation({
     ...immediateCalculationOptions,
@@ -164,6 +168,13 @@ export function CompliancePage() {
   // only to the immutable object submitted by that click.
   const changed = mut.variables != null && mut.variables !== form;
   const verdict = !changed && mut.data ? screeningVerdict(mut.data) : null;
+
+  useEffect(() => {
+    // Don't take focus back from a user who has moved on during the request.
+    if (!changed && mut.data && (document.activeElement === document.body || draft.current?.contains(document.activeElement))) {
+      heading.current?.focus();
+    }
+  }, [changed, mut.data]);
 
   const verifiedWeights = verdict === null ? undefined : mut.data?.weights;
 
@@ -190,41 +201,47 @@ export function CompliancePage() {
         </p>
       </header>
 
-      <section className="cmp-presets">
+      <h2 id="cmp-samples">Examples with synthetic data</h2>
+      <div className="cmp-presets" role="group" aria-labelledby="cmp-samples">
         {PRESETS.map((p) => (
           <button
             key={p.id}
-            className={`preset ${active === p.id ? "on" : ""}`}
+            className="preset"
+            type="button"
+            aria-pressed={active === p.id}
             onClick={() => applyPreset(p.id)}
           >
             {p.label}
           </button>
         ))}
-      </section>
+      </div>
 
-      <section className="cmp-form">
+      <form className="cmp-form" ref={draft} noValidate onSubmit={event => {
+        event.preventDefault();
+        if (ready && !mut.isPending) mut.mutate(form);
+      }}>
         <div className="row">
-          <label>
-            Project name
-            <input
-              value={form.project_name}
-              onChange={(e) => update("project_name", e.target.value)}
-            />
-          </label>
-          <label>
-            Country
-            <input
-              value={form.country}
-              onChange={(e) => update("country", e.target.value)}
-            />
-          </label>
+          <div className="cmp-field">
+            <label htmlFor="csrd-name">Project name</label>
+            <input id="csrd-name" required value={form.project_name}
+              aria-invalid={missingName} aria-describedby={missingName ? "csrd-name-error" : undefined}
+              onChange={e => update("project_name", e.target.value)} />
+            {missingName && <small id="csrd-name-error" role="alert">Enter the project name.</small>}
+          </div>
+          <div className="cmp-field">
+            <label htmlFor="csrd-country">Country</label>
+            <input id="csrd-country" required value={form.country}
+              aria-invalid={missingCountry} aria-describedby={missingCountry ? "csrd-country-error" : undefined}
+              onChange={e => update("country", e.target.value)} />
+            {missingCountry && <small id="csrd-country-error" role="alert">Enter a country, e.g. France.</small>}
+          </div>
           <label>
             Category
             <input
               value={form.category}
               onChange={(e) => update("category", e.target.value)}
             />
-         </label>
+          </label>
         </div>
         <div className="row">
           <ProjectNumberFields form={form} onChange={update} prefix="csrd" className="cmp-number" />
@@ -232,11 +249,11 @@ export function CompliancePage() {
         <button
           className="primary"
           disabled={mut.isPending || !ready}
-          onClick={() => { if (ready && !mut.isPending) mut.mutate(form); }}
+          type="submit"
         >
           {mut.isPending ? "Assessing…" : "Run CSRD/ESRS check"}
         </button>
-      </section>
+      </form>
 
       {changed && <p role="status">Inputs changed. Run the check again to see results for this draft.</p>}
       {!changed && mut.data && (
@@ -246,15 +263,14 @@ export function CompliancePage() {
           animate={{ opacity: 1, y: 0 }}
           key={mut.data.project_name + mut.data.overall_readiness}
         >
+          <h2 ref={heading} tabIndex={-1}>Screening result</h2>
           <div className="overall">
             <div className={`big-score s-${verdict === null ? "unknown" : verdict ? "ready" : "partial"}`}>
               {mut.data.overall_readiness}
               <span>/100</span>
             </div>
             <div className="meta">
-              <div>
-                <b>Framework:</b> {mut.data.framework_version}
-              </div>
+              <div><b>Project:</b> {mut.data.project_name}</div>
               <div>
                 <b>Internal threshold:</b>{" "}
                 {verdict === null ? "Unverified" : verdict ? "Met" : "Below threshold"}
@@ -265,9 +281,7 @@ export function CompliancePage() {
                   ? "Incomplete or inconsistent details. Verify the result before using it."
                   : "The overall score is the weighted sum of category scores, rounded to one decimal."}
               </div>
-              <div>
-                <b>Project:</b> {mut.data.project_name}
-              </div>
+              <div><b>Framework:</b> {mut.data.framework_version}</div>
             </div>
           </div>
 
@@ -303,7 +317,10 @@ export function CompliancePage() {
                 {mut.data.recommended_actions.map((a, i) => (
                   <li key={i} className={`prio-${a.priority}`}>
                     <span className="prio-tag">{a.priority}</span>
-                    <b>[{a.category}]</b> {a.action}
+                    <div className="cmp-action-detail">
+                      <b>{CATEGORY_LABELS[a.category]}</b>
+                      <span>{a.action}</span>
+                    </div>
                   </li>
                 ))}
               </ol>

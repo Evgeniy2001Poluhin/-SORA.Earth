@@ -313,3 +313,40 @@ describe("internal screening", () => {
     expect(screen.getByRole("button", { name: /Run CSRD/ })).toBeEnabled();
   });
 });
+
+describe("screening form controls", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("announces the chosen example and clears the choice when edited", async () => {
+    renderWithQuery(<CompliancePage />);
+    const user = userEvent.setup();
+    const solar = screen.getByRole("button", { name: "Solar Farm" });
+    const forest = screen.getByRole("button", { name: "Reforestation" });
+    expect(solar).toHaveAttribute("aria-pressed", "true");
+    await user.click(forest);
+    expect(solar).toHaveAttribute("aria-pressed", "false");
+    expect(forest).toHaveAttribute("aria-pressed", "true");
+    await user.type(screen.getByLabelText("Project name"), "2");
+    expect(forest).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it.each(["Project name", "Country"])("blocks a blank %s and submits once by Enter after correction", async label => {
+    const stub = stubJson({ ...forest, recommended_actions: [waterAction] });
+    renderWithQuery(<CompliancePage />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText(label);
+    await user.clear(input);
+    await user.type(input, "   {Enter}");
+    expect(screen.getByRole("button", { name: /Run CSRD/ })).toBeDisabled();
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(/enter/i);
+    expect(callsOf(stub)).toHaveLength(0);
+    await user.clear(input);
+    await user.type(input, (label === "Country" ? "France" : "Solar Farm France") + "{Enter}");
+    const result = await screen.findByRole("heading", { name: "Screening result" });
+    await waitFor(() => expect(result).toHaveFocus());
+    expect(callsOf(stub)).toHaveLength(1);
+    expect(screen.getByText("medium").closest("li")).toHaveTextContent("E3 · Water & Marine");
+    expect(screen.queryByText(/E3_Water/)).toBeNull();
+  });
+});
