@@ -434,6 +434,11 @@
 .ru-dialog{--text:#f4f6f8;--muted:#a9b5b9;--line:#25312f;--bg-1:#0c1112;--bg-2:#151c1c;--bg-3:#202927;color:var(--text)}
 .ru-note{font-size:12px;color:#aab8b6;margin:6px 0}
 .ru-dialog button{min-height:32px}
+.ru-shell{overflow:auto;overscroll-behavior:contain}
+.ru-shell> :not(.ru-canvas){flex:none}
+.ru-canvas{display:flex;flex:1 0 300px}
+.ru-canvas aside{overflow:auto}
+.ru-canvas aside:focus-visible{outline:2px solid var(--planet);outline-offset:-2px}
 /* Leaflet explicitly exempts only its default overlay from page-wide SVG
    size limits. The polygon and selected marker panes use the same viewBox. */
 .ru-dialog .leaflet-pane > svg { max-width: none !important; max-height: none !important; }
@@ -445,11 +450,16 @@
   .ru-dialog header,.ru-dialog header>div+div{flex-wrap:wrap;gap:6px!important}
   .ru-dialog header{padding:10px 12px!important}
   .ru-dialog header>div+div{width:100%}
-  .ru-dialog input{flex:1 1 155px;min-width:0;width:100%!important}
-  .ru-dialog header+div{padding:8px 12px!important;gap:6px!important;flex-wrap:nowrap!important;overflow-x:auto}
-  .ru-canvas{flex-direction:column;overflow:auto}
-  .ru-canvas>div{min-height:240px}
-  .ru-canvas aside{width:100%!important;max-height:46%;flex-shrink:0;border-top:1px solid #293331}
+  .ru-dialog input{font-size:16px!important;flex:1 1 155px;min-width:0;width:100%!important}
+  .ru-dialog header+div{padding:8px 12px!important;gap:6px!important}
+  .ru-dialog header+div button{justify-content:center;padding-inline:4px!important;flex:1}
+  .ru-canvas{flex-direction:column;flex:1 0 auto}
+  .ru-canvas>div{flex:1 0 clamp(275px,42dvh,410px)!important;min-height:275px}
+  .ru-canvas aside{width:100%!important;flex:none;border-top:1px solid #293331;overflow:visible}
+}
+@media(max-width:600px){
+  .ru-dialog header+div{display:grid!important;grid-template-columns:repeat(4, minmax(0,1fr))}
+  .ru-dialog header+div button{font-size:11px!important;gap:3px!important}
 }
 
 .ru-scale{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:9px 20px;border-bottom:1px solid var(--line);font-size:12px;font-variant-numeric:tabular-nums}

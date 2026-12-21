@@ -158,3 +158,35 @@ it("recovers both Tab directions if the focused control disappears inside the di
   fireEvent.keyDown(first, {key:"Tab", shiftKey:true});
   expect(last).toHaveFocus();
 });
+
+it("finds a capital with and without ё and resets an empty district filter", async () => {
+  routeFetch([["GET", path, () => jsonResponse(reply)]]);
+  renderWithQuery(ui(true));
+  const search = screen.getByRole("textbox");
+  for (const value of ["Орёл", " ОРЕЛ "]) {
+    fireEvent.change(search, {target:{value}});
+    fireEvent.keyDown(search, {key:"Enter"});
+    expect(screen.getByText("RU-ORL")).toBeVisible();
+  }
+  fireEvent.click(screen.getByRole("button", {name:"ЦФО"}));
+  expect(screen.queryByRole("complementary")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"Сбросить фильтры"}));
+  expect(search).toHaveValue("");
+  expect(search).toHaveFocus();
+  expect(screen.getByText("Показано 85 из 85")).toBeVisible();
+  expect(screen.queryByRole("complementary")).toBeNull();
+});
+
+it("recovers from all districts disabled without clearing the chosen scale or reloading scores", async () => {
+  const request = routeFetch([["GET", path, () => jsonResponse(reply)]]);
+  renderWithQuery(ui(true));
+  fireEvent.click(screen.getByRole("button", {name:"ESG"}));
+  await screen.findByText("С баллом 1 из 85");
+  for (const district of ["ЦФО", "СЗФО", "ЮФО", "СКФО", "ПФО", "УФО", "СФО", "ДФО"]) {
+    fireEvent.click(screen.getByRole("button", {name:district}));
+  }
+  expect(screen.getByText("Нет совпадений")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:"Сбросить фильтры"}));
+  expect(screen.getByText("С баллом 1 из 85")).toBeVisible();
+  expect(request).toHaveBeenCalledTimes(1);
+});

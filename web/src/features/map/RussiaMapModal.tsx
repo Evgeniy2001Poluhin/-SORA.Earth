@@ -10,6 +10,8 @@ import { enrichRegions, cardPropsOf } from "./enrichRegions";
 type FD = RussianRegion["district"];
 const ALL_FD: FD[] = ["ЦФО", "СЗФО", "ЮФО", "СКФО", "ПФО", "УФО", "СФО", "ДФО"];
 
+const searchKey = (label: string) => label.trim().toLowerCase().replaceAll("ё", "е");
+
 const btnBase = {
   background: "transparent",
   border: "1px solid #2a2e33",
@@ -38,12 +40,22 @@ export default function RussiaMapModal({
   const [activeFD, setActiveFD] = useState<Set<FD>>(new Set(ALL_FD));
   const modal = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const card = useRef<HTMLElement>(null);
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState<MapMode>(initialMode);
   const [selectedCode, setSelectedCode] = useState<string | null>(initialCode ?? null);
   function select(code: string | null) {
     setSelectedCode(code);
     onSelection?.(code, mode);
+    // The card follows the map on compact screens. Bring it into view
+    // only on explicit selection, never when the score finishes loading.
+    if (code && window.matchMedia?.("(max-width: 850px), (max-height: 570px)").matches) {
+      requestAnimationFrame(() => {
+        if (card.current?.dataset.region !== code) return;
+        card.current.focus({ preventScroll: true });
+        card.current.scrollIntoView({ block: "start" });
+      });
+    }
   }
 
   const { data: apiRegions, loading, offline, error, demo, retry } = useRussiaMap(open);
@@ -57,11 +69,11 @@ export default function RussiaMapModal({
   // Match before filtering districts: disabling Siberia must not turn
   // an exact search for Омск into a selection of Костромская область.
   const matches = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query = searchKey(search);
     const exact = query && enrichedRegions.some(r =>
-      r.name.toLowerCase() === query || r.capital.toLowerCase() === query);
+      searchKey(r.name) === query || searchKey(r.capital) === query);
     return enrichedRegions.filter(r => activeFD.has(r.district) && [r.name, r.capital].some(label =>
-      exact ? label.toLowerCase() === query : label.toLowerCase().includes(query)));
+      exact ? searchKey(label) === query : searchKey(label).includes(query)));
   }, [activeFD, enrichedRegions, search]);
   const selected = matches.find(r => r.code === selectedCode);
 
@@ -129,6 +141,7 @@ export default function RussiaMapModal({
       }}
     >
       <div
+        className="ru-shell"
         onClick={e => e.stopPropagation()}
         style={{
           width: "min(1400px,96vw)",
@@ -136,7 +149,6 @@ export default function RussiaMapModal({
           background: "#0b0d0f",
           border: "1px solid #1f2225",
           borderRadius: 12,
-          overflow: "hidden",
           display: "flex",
           flexDirection: "column",
         }}
@@ -166,7 +178,7 @@ export default function RussiaMapModal({
               placeholder="Поиск региона или столицы"
               value={search}
               onKeyDown={event => {
-                if (event.key === "Enter" && matches.length === 1) select(matches[0].code);
+                if (event.key === "Enter" && !event.nativeEvent.isComposing && matches.length === 1) select(matches[0].code);
               }}
               onChange={e => setSearch(e.target.value)}
               style={{
@@ -223,7 +235,7 @@ export default function RussiaMapModal({
                 style={{
                   ...btnBase,
                   opacity: active ? 1 : 0.4,
-         display: "flex",
+                  display: "flex",
                   alignItems: "center",
                   gap: 6,
                 }}
@@ -243,6 +255,17 @@ export default function RussiaMapModal({
           })}
         </div>
 
+        {matches.length === 0 && (
+          <div className="ru-availability">
+            <span>{activeFD.size === 0 ? "Все округа отключены." : "Проверьте название и выбранные округа."}</span>
+            <button type="button" style={btnBase} onClick={() => {
+              setActiveFD(new Set(ALL_FD));
+              setSearch("");
+              select(null);
+              searchInput.current?.focus();
+            }}>Сбросить фильтры</button>
+          </div>
+        )}
         {mode === "esg" && matches.length > 0 && (
           <div className="ru-scale" role="group" aria-label="Шкала ESG">
             <span>С баллом {matches.filter(r => r.esgScore != null).length} из {matches.length}</span>
@@ -263,7 +286,7 @@ export default function RussiaMapModal({
           {!offline && !loading && <button type="button" onClick={retry} style={btnBase}>Повторить загрузку ESG</button>}
         </div>}
 
-        <div className="ru-canvas" style={{ flex: 1, minHeight: 0, display: "flex" }}>
+        <div className="ru-canvas">
           <div style={{ flex: 1, minWidth: 0 }}>
             <RussiaMap
               height="100%"
@@ -274,14 +297,13 @@ export default function RussiaMapModal({
             />
           </div>
           {selected && (
-            <aside
+            <aside ref={card} data-region={selected.code} aria-label={selected.name} tabIndex={-1}
               style={{
                 width: 320,
                 borderLeft: "1px solid #1f2225",
                 padding: 20,
                 color: "var(--text)",
                 fontSize: 13,
-                overflow: "auto",
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
