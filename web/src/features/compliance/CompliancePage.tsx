@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import { ApiError, postCalculation } from "@/api/client";
+import { ApiError, postCalculation, ReadTimeoutError, withReadDeadline } from "@/api/client";
 import { evaluationCountriesQuery } from "@/api/endpoints/evaluate";
 import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
 import { ProjectNumberFields } from "@/components/ProjectNumberFields";
@@ -211,9 +211,8 @@ export function CompliancePage() {
   const mut = useMutation({
     ...immediateCalculationOptions,
     mutationFn: async (body: typeof form) => {
-      const result = await postCalculation<CSRDResult>("/compliance/csrd", {
-        ...body, name: body.project_name,
-      });
+      const result = await withReadDeadline(undefined, "Screening timed out.", signal =>
+        postCalculation<CSRDResult>("/compliance/csrd", { ...body, name: body.project_name }, signal));
       checkDisplayFields(result, body);
       return result;
     },
@@ -222,6 +221,7 @@ export function CompliancePage() {
   // only to the immutable object submitted by that click.
   const changed = mut.variables != null && mut.variables !== form;
   const rejected = !changed && countryRejected(mut.error);
+  const timedOut = mut.error instanceof ReadTimeoutError;
   const verdict = !changed && mut.data ? screeningVerdict(mut.data) : null;
 
   useEffect(() => {
@@ -320,7 +320,15 @@ export function CompliancePage() {
         </button>
       </form>
 
-      {changed && <p role="status">Inputs changed. Run the check again to see results for this draft.</p>}
+      {changed && !timedOut && <p role="status">
+        {mut.isPending
+          ? "Checking the previous inputs. This draft has not been submitted."
+          : "Inputs changed. Run the check again to see results for this draft."}
+      </p>}
+      {timedOut && <div className="err" role="alert">
+        {changed ? "The previous check timed out. Run the check for this draft."
+          : "Screening timed out. Your inputs are still here. Run the check again."}
+      </div>}
       {!changed && mut.data && (
         <motion.section
           className="csrd-result"
@@ -401,7 +409,7 @@ export function CompliancePage() {
         </motion.section>
       )}
 
-      {!changed && !rejected && mut.error && (
+      {!changed && !rejected && !timedOut && mut.error && (
         <div className="err" role="alert">
           {mut.error instanceof OfflineCalculationError ? mut.error.message
             : "Could not confirm the screening result. Check the project inputs and try again."}

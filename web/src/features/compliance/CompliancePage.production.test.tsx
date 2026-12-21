@@ -6,7 +6,7 @@
  * empty 200.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 
@@ -93,6 +93,61 @@ describe("readiness request boundaries", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm");
     expect(container.querySelector(".csrd-result")).toBeNull();
     expect(callsOf(stub)).toHaveLength(1);
+  });
+
+  it.each(["headers", "body"])("bounds stalled screening %s and submits only the current draft on request", async stage => {
+    vi.useFakeTimers();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    const attempts: RequestInit[] = [];
+    const fetches = routeFetch([["POST", "/api/v1/compliance/csrd", ({ init }) => {
+      if (attempts.push(init) > 1) return jsonResponse({ ...forest, project_name: "Revised project" });
+      if (stage === "headers") return headers.promise;
+      const response = jsonResponse({});
+      vi.spyOn(response, "json").mockReturnValue(json.promise);
+      return response;
+    }]]);
+    const { container, unmount } = renderWithQuery(<CompliancePage />);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const button = screen.getByRole("button", { name: /Run CSRD/ });
+    const project = screen.getByLabelText("Project name");
+    try {
+      fireEvent.click(button);
+      await advance(9_999);
+      expect(attempts[0].signal?.aborted).toBe(false);
+      expect(button).toBeDisabled();
+      if (stage === "body") {
+        fireEvent.change(project, { target: { value: "Revised project" } });
+        expect(screen.getByRole("status")).toHaveTextContent("Checking the previous inputs");
+        expect(screen.queryByText(/Run the check again/)).toBeNull();
+      }
+      await advance(51);
+      expect(button).toBeEnabled();
+      expect(attempts[0].signal?.aborted).toBe(true);
+      expect(screen.getByRole("alert")).toHaveTextContent(/timed out/);
+      expect(container.querySelector(".csrd-result")).toBeNull();
+      if (stage === "headers") fireEvent.change(project, { target: { value: "Revised project" } });
+      await advance(30_000);
+      expect(fetches).toHaveBeenCalledOnce();
+      expect(project).toHaveValue("Revised project");
+      fireEvent.click(button);
+      await advance(100);
+      expect(container.querySelector(".meta")).toHaveTextContent("Revised project");
+      headers.resolve(jsonResponse(SCREEN));
+      json.resolve(SCREEN);
+      await advance(100);
+      expect(container.querySelector(".meta")).toHaveTextContent("Revised project");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(callsOf(fetches).map(call => call.body)).toEqual([
+        expect.objectContaining({ name: "Solar Farm France" }),
+        expect.objectContaining({ name: "Revised project" }),
+      ]);
+    } finally {
+      unmount();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      vi.useRealTimers();
+    }
   });
 
   it("does not submit a queued project after reconnect", async () => {
