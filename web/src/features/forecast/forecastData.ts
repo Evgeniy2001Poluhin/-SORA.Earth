@@ -79,7 +79,9 @@ function checkedSeries(data: ForecastResponse, horizon: number, model: string, m
     || !data.forecast.every(p => p && next(p.ds) && [p.yhat, p.yhat_lower, p.yhat_upper].every(inRange) && p.yhat_lower <= p.yhat_upper)
     || (data.confidence != null && !["low", "medium", "high"].includes(data.confidence))
     || (meta != null && (typeof meta !== "object" || Array.isArray(meta)))
-    || (meta?.models_used != null && (!Array.isArray(meta.models_used) || !meta.models_used.every(v => typeof v === "string")))
+    || (meta?.models_used != null && (modelKey(data.model) !== "ensemble" || !Array.isArray(meta.models_used)
+      || !meta.models_used.every(v => typeof v === "string") || !activeWeights(meta)))
+    || (meta?.total_weight != null && meta.models_used == null)
     || (meta?.avg_ci_width != null && (!Number.isFinite(meta.avg_ci_width) || meta.avg_ci_width < 0))
     || (meta?.slope_per_day != null && !Number.isFinite(meta.slope_per_day))
     || (meta?.mc_samples != null && (!Number.isSafeInteger(meta.mc_samples) || meta.mc_samples < 1))) {
@@ -100,13 +102,17 @@ export function sameHistory(a: ForecastResponse, b: ForecastResponse) {
 export function activeWeights(meta: ForecastResponse["metadata"]) {
   const models = meta?.models_used;
   const weights = meta?.weights;
-  if (!models?.length || !weights) return null;
+  if (!models?.length || !weights || typeof weights !== "object" || Array.isArray(weights)) return null;
+  if (!Object.entries(weights).every(([key, weight]) =>
+    ["prophet", "linear", "lstm"].includes(key) && Number.isFinite(weight) && weight >= 0 && weight <= 1
+  ) || Object.values(weights).reduce((sum, w) => sum + w, 0) > 1 + 1e-9) return null;
   const keys = models.map(modelKey);
   if (new Set(keys).size !== models.length || !keys.every(key =>
     ["prophet", "linear", "lstm"].includes(key) && Number.isFinite(weights[key]) && weights[key] > 0 && weights[key] <= 1
   )) return null;
   const total = keys.reduce((sum, key) => sum + weights[key], 0);
-  if (!meta.total_weight || !Number.isFinite(meta.total_weight) || Math.abs(meta.total_weight - total) > 1e-6) return null;
+  if (meta.total_weight == null || !Number.isFinite(meta.total_weight) || meta.total_weight <= 0
+    || Math.abs(meta.total_weight - total) > total * 1e-9) return null;
   return models.map((name, i) => name + " " + (100 * weights[keys[i]] / total).toFixed(0) + "%").join(" · ");
 }
 

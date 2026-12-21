@@ -126,6 +126,46 @@ it("retains two real forecasts but omits the model which fell back", async () =>
   expect(legend).not.toHaveTextContent("LSTM");
 });
 
+it("does not present a Prophet-only ensemble as a separate projection when LSTM falls back", async () => {
+  const ui = compare(model => {
+    const result = answer(model === "lstm" ? "Prophet" : model);
+    return model === "ensemble" ? {...result, metadata: {
+      models_used: ["Prophet"], weights: {prophet: 1}, total_weight: 1,
+    }} : result;
+  });
+  expect(await ui.findByRole("alert")).toHaveTextContent("LSTM returned Prophet");
+  expect(ui.getByRole("alert")).toHaveTextContent(/only Prophet/i);
+  expect(ui.container.querySelector(".recharts-wrapper")).toBeNull();
+  expect(ui.queryByRole("list", {name: "Chart legend"})).toBeNull();
+});
+
+it("keeps independent Prophet and LSTM curves while omitting a Prophet-only ensemble", async () => {
+  const ui = compare(model => {
+    const result = answer(model === "lstm" ? "LSTM" : model);
+    return model === "ensemble" ? {...result, metadata: {
+      models_used: ["Prophet"], weights: {prophet: 1}, total_weight: 1,
+    }} : result;
+  });
+  await waitFor(() => expect(ui.container.querySelector(".recharts-wrapper")).not.toBeNull());
+  const legend = ui.getByRole("list", {name: "Chart legend"});
+  expect(legend).toHaveTextContent("Prophet");
+  expect(legend).toHaveTextContent("LSTM");
+  expect(legend).not.toHaveTextContent("Ensemble");
+});
+
+it.each([
+  ["unsupported contributor", {models_used: ["Prophet", "Other"], weights: {prophet: 0.6, other: 0.4}, total_weight: 1}],
+  ["duplicate contributor", {models_used: ["Prophet", "prophet"], weights: {prophet: 0.5}, total_weight: 1}],
+  ["invalid total", {models_used: ["Prophet", "LSTM"], weights: {prophet: 0.9, lstm: 0.9}, total_weight: 1.8}],
+  ["inconsistent total weight", {models_used: ["Prophet"], weights: {prophet: 0.6}, total_weight: 1}],
+] as const)("does not claim unsupported contributor weights for a single forecast (%s)", async (_, metadata) => {
+  routeFetch([["GET", path, () => jsonResponse({...answer(), metadata})]]);
+  const ui = single();
+  expect(await ui.findByRole("alert")).toHaveTextContent("Forecast unavailable");
+  expect(ui.queryByText("+30d est")).toBeNull();
+  expect(ui.container.textContent).not.toContain("Models used");
+});
+
 it("reports a statistics outage separately and retries only statistics", async () => {
   stubChartLayout();
   let requests = 0;

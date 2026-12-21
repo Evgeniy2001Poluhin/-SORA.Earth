@@ -99,11 +99,16 @@ export default function ForecastComparePage() {
   const inconsistent = first && queries.some(q => !q.data || !sameHistory(first, q.data));
   const history = inconsistent ? undefined : first?.history;
   const lastHistoryDate = history?.at(-1)?.ds;
-  const forecasts = MODELS.flatMap((model, idx) => {
+  const direct = MODELS.flatMap((model, idx) => {
     const data = queries[idx].data;
     if (!history || !data?.forecast.length || modelKey(data.model) !== model) return [];
     return [{model, data}];
   });
+  // A single contributor is not another independent model to compare.
+  const contributors = direct.find(f => f.model === "ensemble")?.data.metadata?.models_used;
+  const repeated = contributors?.length === 1
+    ? direct.find(f => f.model === modelKey(contributors[0]))?.model : undefined;
+  const forecasts = repeated ? direct.filter(f => f.model !== "ensemble") : direct;
   const substitutions = MODELS.flatMap((model, idx) => {
     const data = queries[idx].data;
     if (!history || !data?.forecast.length || modelKey(data.model) === model) return [];
@@ -189,8 +194,9 @@ export default function ForecastComparePage() {
         <button type="button" className="theme-toggle" disabled={queries.some(q => q.isFetching)}
           onClick={() => queries.forEach(q => void q.refetch())}>Refresh all forecasts</button>
       </div>}
-      {substitutions.length > 0 && <p role="alert" className="forecast-note">
-        {substitutions.join(" · ")}. Fallbacks are excluded from comparison.
+      {(substitutions.length > 0 || repeated) && <p role="alert" className="forecast-note">
+        {substitutions.length > 0 && <>{substitutions.join(" · ")}. Fallbacks are excluded from comparison.{" "}</>}
+        {repeated && <>The ensemble used only {MODEL_NAMES[repeated]}, so it is not shown separately.</>}
         {forecasts.length < 2 && " At least two distinct results are needed."}
       </p>}
       {isLoading && <p className="muted" role="status">Loading forecasts…</p>}
