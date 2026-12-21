@@ -230,7 +230,8 @@ export const evaluateApi = {
     : withReadDeadline(undefined, "Country ranking timed out.", signal =>
         completedCalculation<EvaluateRankingResponse>("/evaluate/ranking", b, "Country ranking not confirmed", signal)),
   monteCarlo: (b: EvaluateProjectRequest & { n?: number }) => isMock ? delay(mockMonteCarlo(b))
-    : completedCalculation<MonteCarloResponse>("/evaluate/monte-carlo", b, "Simulation result not confirmed"),
+    : withReadDeadline(undefined, "Simulation timed out.", signal =>
+        completedCalculation<MonteCarloResponse>("/evaluate/monte-carlo", b, "Simulation result not confirmed", signal)),
   whatIf: (b: WhatIfRequest, signal?: AbortSignal) => isMock ? delay(mockWhatIf(b))
     : withReadDeadline(signal, "Sensitivity timed out", request =>
         completedCalculation<WhatIfResponse>("/what-if", b, "Sensitivity result not confirmed", request)),

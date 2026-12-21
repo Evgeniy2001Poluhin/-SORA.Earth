@@ -12,7 +12,7 @@ type Props = {
   loading: boolean;
   expectedRuns?: number;
   /** Only a matching service response establishes that every simulation failed. */
-  failure?: "no_scores" | "unconfirmed";
+  failure?: "no_scores" | "unconfirmed" | "timeout";
   onRun: (n: number) => void;
 };
 
@@ -74,7 +74,9 @@ function visibleBins(data: MCData) {
 export default function MonteCarlo(props: Props) {
   const { data: raw, loading, failure, onRun } = props;
   const data = !loading && !failure && isUsableDistribution(raw, props.expectedRuns) ? raw : undefined;
-  const problem = failure === "no_scores" ? "Simulation failed — no run produced a score."
+  const runs = props.expectedRuns ? `${props.expectedRuns} simulations` : "simulations";
+  const problem = failure === "timeout" ? `Timed out waiting for ${runs}. Run again to retry the last calculation.`
+    : failure === "no_scores" ? "Simulation failed — no run produced a score."
     : failure === "unconfirmed" ? "Simulation results could not be confirmed."
     : raw !== undefined && !data ? "No usable simulation distribution was returned."
     : null;
@@ -89,15 +91,16 @@ export default function MonteCarlo(props: Props) {
       <div className="mc-controls">
         <span className="eyebrow">SIMULATIONS</span>
         {[100, 500, 1000, 2000].map(n => (
-          <button key={n} className="mc-btn" disabled={loading} onClick={() => onRun(n)}>
-            {loading ? "..." : "Run " + n}
+          <button key={n} type="button" className="mc-btn" disabled={loading}
+            aria-busy={loading && props.expectedRuns === n} onClick={() => onRun(n)}>
+            Run {n}
           </button>
         ))}
       </div>
 
       {!data ? (
-        <div className="mc-empty" role={!loading && problem ? "alert" : undefined}>
-          {loading ? "Running simulations..." : problem ?? (isMock
+        <div className="mc-empty" role={loading ? "status" : problem ? "alert" : undefined}>
+          {loading ? `Running ${runs}…` : problem ?? (isMock
             ? "Choose a sample size to display the demo."
             : "Click \"Run\" to simulate input uncertainty (+/- 15% triangular noise on budget, CO2, social impact and duration).")}
         </div>

@@ -33,6 +33,7 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
     ]);
     expect(response.status()).toBe(200);
     const run = await response.json();
+    expect(response.request().postDataJSON()).toEqual({ ...saved.request().postDataJSON(), n: 100 });
     expect(run).toMatchObject({ requested: 100, n: 100, failed: 0 });
     expect(run.min).toBeGreaterThanOrEqual(0);
     expect(run.max).toBeLessThanOrEqual(100);
@@ -54,6 +55,27 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
       expect(nonzero.at(-1)).toContain(run.max.toFixed(2));
       await expect(page.locator('.mc-bar.in').first()).toBeVisible();
     });
+    expect(await getHistoryIds(baseURL!, (await sessionToken(page))!)).toEqual([assessment.evaluation_id]);
+  });
+
+  await test.step('larger simulation sizes use the saved inputs and leave history unchanged', async () => {
+    const initial = saved.request().postDataJSON();
+    for (const n of [500, 1000, 2000]) {
+      await test.step(`Run ${n} and compare the distribution with the server`, async () => {
+        const [response] = await Promise.all([
+          page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/evaluate/monte-carlo'),
+          page.getByRole('button', { name: 'Run ' + n, exact: true }).click(),
+        ]);
+        expect(response.request().postDataJSON()).toEqual({ ...initial, n });
+        expect(response.status()).toBe(200);
+        const run = await response.json();
+        expect(run).toMatchObject({ requested: n, n, failed: 0 });
+        expect(run.histogram.counts.reduce((sum: number, count: number) => sum + count, 0)).toBe(n);
+        await expect(page.locator('.mc-stats .val')).toHaveText([
+          String(n), run.mean.toFixed(1), run.stdev.toFixed(2), run.p10.toFixed(1), run.p50.toFixed(1), run.p90.toFixed(1),
+        ]);
+      });
+    }
     expect(await getHistoryIds(baseURL!, (await sessionToken(page))!)).toEqual([assessment.evaluation_id]);
   });
 

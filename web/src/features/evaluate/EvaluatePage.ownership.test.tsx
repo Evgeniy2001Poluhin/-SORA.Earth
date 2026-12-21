@@ -57,6 +57,32 @@ function serve(save: () => Response | Promise<Response>, extra: Parameters<typeo
   );
 }
 
+// Hold either transport stage even after abort, then deliver an old answer
+// after the explicit retry. The stalled request must never create a save.
+function stalledAnalysis(url: string, stage: string, retry: unknown) {
+  const headers = deferred<Response>();
+  const json = deferred<unknown>();
+  let signal: AbortSignal | undefined;
+  let attempts = 0;
+  const stub = serve(() => jsonResponse({}), [["POST", url, ({ init }) => {
+    if (++attempts > 1) return jsonResponse(retry);
+    signal = init.signal ?? undefined;
+    if (stage === "headers") return headers.promise;
+    const response = jsonResponse({});
+    vi.spyOn(response, "json").mockReturnValue(json.promise);
+    return response;
+  }]]);
+  return {
+    stub,
+    get signal() { return signal; },
+    get attempts() { return attempts; },
+    release(body: unknown, status = 200) {
+      headers.resolve(jsonResponse(body, status));
+      json.resolve(body);
+    },
+  };
+}
+
 // The live health probe subscribes to both connectivity transitions.
 // Flush its React updates before clicking or inspecting a request.
 async function setConnection(online: boolean) {
@@ -405,6 +431,52 @@ describe("analysis uses the submitted evaluation", () => {
     expect(saves(stub)).toHaveLength(1);
   });
 
+  it.each(["headers", "body"])("bounds Monte Carlo %s without asserting zero scores or resubmitting", async stage => {
+    vi.useFakeTimers();
+    const pending = stalledAnalysis(SIM_URL, stage, partialSample);
+    const view = renderAs(SPECIALIST_A);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const button = (name: string) => screen.getByRole("button", { name });
+    try {
+      fireEvent.click(button("Calculate"));
+      await advance(50);
+      fireEvent.click(button("Monte Carlo"));
+      fireEvent.click(button("Run 100"));
+      await advance(9_999);
+      expect(pending.signal?.aborted).toBe(false);
+      for (const n of [100, 500, 1000, 2000]) expect(button("Run " + n)).toBeDisabled();
+      expect(screen.getByText("Running 100 simulations…")).toHaveAttribute("role", "status");
+      await advance(51);
+      expect(pending.signal?.aborted).toBe(true);
+      expect(screen.getByText(/Timed out waiting for 100 simulations/)).toHaveAttribute("role", "alert");
+      expect(screen.queryByText(/no run produced a score/i)).toBeNull();
+      fireEvent.click(button("Project"));
+      fireEvent.click(button("Wind Farm"));
+      fireEvent.click(button("Monte Carlo"));
+      await setConnection(false);
+      await setConnection(true);
+      await advance(30_000);
+      expect(pending.attempts).toBe(1);
+      expect(button("Run 100")).toBeEnabled();
+      fireEvent.click(button("Run 100"));
+      await advance(50);
+      pending.release(noScores, 503);
+      await advance(50);
+      expect(screen.getByText("90 / 100")).toBeVisible();
+      expect(screen.queryByText(/no run produced|Timed out/i)).toBeNull();
+      const calls = callsOf(pending.stub).filter(call => call.url === SIM_URL);
+      expect(calls).toHaveLength(2);
+      expect(calls[0].body).toMatchObject({ country: "Sweden", budget_usd: 150000, n: 100 });
+      expect(calls[1].body).toEqual(calls[0].body);
+      expect(saves(pending.stub)).toHaveLength(0);
+    } finally {
+      view.unmount();
+      pending.release({});
+      onlineManager.setOnline(true);
+      vi.useRealTimers();
+    }
+  });
+
   it("confirms zero successful simulations only on a matching 503 and recovers on manual retry", async () => {
     let calls = 0;
     const stub = serve(() => jsonResponse(SAVED(42), 201), [
@@ -649,20 +721,10 @@ describe("country ranking failures", () => {
   it.each(["headers", "body"])("bounds ranking %s and retries only the last calculation on demand", async stage => {
     vi.useFakeTimers();
     const url = "/api/v1/evaluate/ranking";
-    const headers = deferred<Response>();
-    const json = deferred<unknown>();
-    let signal: AbortSignal | undefined;
-    let attempts = 0;
-    const stub = serve(() => jsonResponse({}), [["POST", url, ({ init }) => {
-      if (++attempts > 1) return jsonResponse({
-        ranking: [{ country: "Germany", total_score: 78 }, { country: "Sweden", error: "No score" }],
-      });
-      signal = init.signal ?? undefined;
-      if (stage === "headers") return headers.promise;
-      const response = jsonResponse({});
-      vi.spyOn(response, "json").mockReturnValue(json.promise);
-      return response;
-    }]]);
+    const pending = stalledAnalysis(url, stage, {
+      ranking: [{ country: "Germany", total_score: 78 }, { country: "Sweden", error: "No score" }],
+    });
+    const { stub } = pending;
     const view = renderAs(SPECIALIST_A);
     const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
     const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
@@ -672,9 +734,9 @@ describe("country ranking failures", () => {
       click("Country Ranking");
       await advance(9_999);
       expect(screen.getByText("Scoring countries...")).toBeVisible();
-      expect(signal?.aborted).toBe(false);
+      expect(pending.signal?.aborted).toBe(false);
       await advance(51);
-      expect(signal?.aborted).toBe(true);
+      expect(pending.signal?.aborted).toBe(true);
       expect(screen.getByText(/Country ranking timed out/)).toHaveAttribute("role", "alert");
       click("Project");
       click("Wind Farm");
@@ -682,13 +744,12 @@ describe("country ranking failures", () => {
       await setConnection(false);
       await setConnection(true);
       await advance(30_000);
-      expect(attempts).toBe(1);
+      expect(pending.attempts).toBe(1);
       click("Retry country ranking");
       await advance(50);
       expect(screen.getByText("1 of 2 countries scored.")).toBeVisible();
       const late = { ranking: [{ country: "Sweden", total_score: 54 }, { country: "Germany", error: "None" }] };
-      headers.resolve(jsonResponse(late));
-      json.resolve(late);
+      pending.release(late);
       await advance(50);
       expect(screen.getByRole("button", { name: /Germany.*78\.0/ })).toBeVisible();
       const ranks = callsOf(stub).filter(c => c.url === url);
@@ -699,8 +760,7 @@ describe("country ranking failures", () => {
       expect(saves(stub)).toHaveLength(0);
     } finally {
       view.unmount();
-      headers.resolve(jsonResponse({}));
-      json.resolve({});
+      pending.release({});
       onlineManager.setOnline(true);
       vi.useRealTimers();
     }
