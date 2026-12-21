@@ -1,6 +1,6 @@
 """Co-Pilot API with smart template-based explanations, RAG + Compliance Sentinel."""
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 import logging
 from app.auth import require_auth
@@ -24,7 +24,7 @@ router = APIRouter()
 log = logging.getLogger(__name__)
 
 class CopilotRequest(BaseModel):
-    probability: float
+    probability: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False)
     features: Dict[str, Any]
     shap_values: Optional[List[Dict[str, Any]]] = None
     project: Optional[Dict[str, Any]] = None
@@ -34,17 +34,17 @@ class CopilotRequest(BaseModel):
 
 def _build_rag_query(probability, features):
     parts = []
-    co2 = features.get("co2_reduction")
-    bud = features.get("budget")
-    soc = features.get("social_impact")
-    dur = features.get("duration_months")
-    cpd = features.get("co2_per_dollar")
-    if co2: parts.append(f"CO2 reduction {int(co2)} t/yr")
-    if bud: parts.append(f"budget {int(bud)/1000000:.1f}M USD")
-    if soc is not None: parts.append(f"social impact {int(soc)}")
-    if dur: parts.append(f"{int(dur)} month duration")
-    if cpd: parts.append(f"CO2 efficiency {cpd:.2f}")
-    parts.append(f"ML probability {probability:.2f}")
+    for key, label, unit in (
+        ("co2_reduction", "CO2 reduction", "t/yr"),
+        ("budget", "budget", "USD"),
+        ("social_impact", "social impact", ""),
+        ("duration_months", "duration", "months"),
+        ("co2_per_dollar", "annual CO2 reduction", "t per USD 1,000"),
+    ):
+        value = features.get(key)
+        if type(value) in (float, int):
+            parts.append(f"{label} {value} {unit}".rstrip())
+    parts.append(f"Scenario assumption {probability:g}")
     return ", ".join(parts)
 
 def _retrieve_sources(query, k=4):
