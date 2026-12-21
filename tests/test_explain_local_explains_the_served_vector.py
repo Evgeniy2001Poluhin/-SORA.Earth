@@ -180,3 +180,28 @@ def test_local_explanation_preserves_boundaries_and_fractional_inputs(co2):
     assert raw["co2_reduction"] == co2
     assert raw["social_impact"] == 0
     assert raw["duration_months"] == 2.5
+
+
+def test_explain_local_marks_zero_contributions_as_neutral(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    from app.api import explainability
+
+    def effects(rows, **kwargs):
+        values = np.zeros_like(rows, dtype=float)
+        values[0, :3] = [.0001, -.0002, -0.0]
+        return values
+
+    explainer = SimpleNamespace(shap_values=effects, expected_value=.99999)
+    model = SimpleNamespace(predict_proba=lambda _x: [[.00011, .99989]])
+    scaler = SimpleNamespace(transform=lambda frame: frame.to_numpy())
+    monkeypatch.setattr(explainability, "_get_explainer", lambda: (explainer, "test", None))
+    monkeypatch.setattr(explainability, "_resolve_state", lambda: (model, scaler))
+    response = client.post("/api/v1/explain/local", params={"top_n": 12}, json=REF_PROJECT)
+    assert response.status_code == 200
+    rows = response.json()["top_contributions"]
+    assert len(rows) == 12
+    assert [(r["shap_value"], r["direction"]) for r in rows[:2]] == [
+        (-.0002, "down"), (.0001, "up")
+    ]
+    assert all(r["shap_value"] == 0 and r["direction"] == "neutral" for r in rows[2:])

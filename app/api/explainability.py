@@ -192,7 +192,7 @@ def explain_local(
                 "raw_value": float(df_raw.iloc[0, i]),
                 "shap": float(contrib[i]),
                 "shap_value": float(contrib[i]),
-                "direction": "up" if contrib[i] > 0 else "down",
+                "direction": "neutral" if contrib[i] == 0 else ("up" if contrib[i] > 0 else "down"),
             }
             for i in order
         ],

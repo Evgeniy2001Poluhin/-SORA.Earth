@@ -255,6 +255,37 @@ describe("ExplainPage: what the numbers and labels claim", () => {
   });
 
   // F027: a SHAP value the server did not send is unknown, not zero; a real zero is zero.
+  it.each([
+    [0.99989, 0.99999, ["0.99989", "0.99999", "-0.0001"]],
+    [0.0002, 0.0001, ["0.0002", "0.0001", "+0.0001"]],
+    [0.50111, 0.50112, ["0.50111", "0.50112", "-0.00001"]],
+    [0.0000001, 0, ["<0.000001", "0.000", "+1.0e-7"]],
+    [0.9999999, 1, [">0.999999", "1.000", "-1.0e-7"]],
+    [0.4, 0.4, ["0.400", "0.400", "0.000"]],
+  ] as const)("distinguishes a small effect from a zero at %s", async (prediction, baseline, expected) => {
+    stubExplainEndpoints({
+      prediction, base_value: baseline,
+      top_contributions: [
+        { feature: "tiny_gain", shap_value: 0.0001 },
+        { feature: "tiny_loss", shap_value: -0.0002 },
+        { feature: "no_effect", shap_value: 0 },
+        { feature: "unknown", shap_value: null },
+      ],
+    });
+    const { container } = renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await screen.findByText("tiny_gain");
+    expect([...container.querySelectorAll(".kpi-val")].map(el => el.textContent)).toEqual(expected);
+    expect(valueFor("tiny_gain")).toBe("+0.0001");
+    expect(valueFor("tiny_loss")).toBe("-0.0002");
+    expect(valueFor("no_effect")).toBe("0.000");
+    expect(valueFor("unknown")).toBe("—");
+    const color = (feature: string) => screen.getByText(feature).closest(".contrib-row")!
+      .querySelector<HTMLElement>(".contrib-val")!.style.color;
+    expect(color("no_effect")).not.toBe(color("tiny_gain"));
+    expect(color("no_effect")).not.toBe(color("tiny_loss"));
+  });
+
   it("shows a missing SHAP value as a dash, never as 0.000, and keeps a real 0", async () => {
     stubExplainEndpoints({
       prediction: 0.611,

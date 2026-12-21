@@ -36,6 +36,28 @@ const PRESET_KEYS: PresetKey[] = ["WEAK", "MED", "BIG"];
 const shapOf = (c: ExplainLocalContribution): number | null =>
   typeof c.shap_value === "number" && Number.isFinite(c.shap_value) ? c.shap_value : null;
 
+// Retain the sign of a small effect, and reserve 0.000 for a genuine zero.
+const detailed = new Intl.NumberFormat("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 6, useGrouping: false });
+
+function probabilityText(value: number, other: number) {
+  if (value > 0 && value < 0.000001) return "<0.000001";
+  if (value < 1 && value > 0.999999) return ">0.999999";
+  const close = other !== value && other.toFixed(3) === value.toFixed(3);
+  return close || value < 0.001 || value > 0.999 ? detailed.format(value) : value.toFixed(3);
+}
+
+function effectText(value: number) {
+  if (value === 0) return "0.000";
+  const magnitude = Math.abs(value);
+  const number = magnitude < 0.000001 ? magnitude.toExponential(1)
+    : magnitude < 0.001 ? detailed.format(magnitude) : magnitude.toFixed(3);
+  return (value > 0 ? "+" : "-") + number;
+}
+
+function effectColor(value: number | null) {
+  return value == null || value === 0 ? "var(--muted)" : value > 0 ? "var(--planet)" : "var(--coral)";
+}
+
 // Own the URL for exactly the time this response is on screen.
 function WaterfallImage({ blob }: { blob: Blob }) {
   const image = useRef<HTMLImageElement>(null);
@@ -75,6 +97,7 @@ export function ExplainPage() {
   const result = current && mut.data && session.isCurrent(mut.data.epoch) ? mut.data : null;
   const json = result?.j;
   const elapsed = result?.ms ?? null;
+  const change = json ? json.prediction - json.base_value : null;
 
   const submit = (v: FormValues) => {
     const inputs = { ...v };
@@ -128,9 +151,9 @@ export function ExplainPage() {
 
       {json && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))", gap: 16, marginTop: 28, marginBottom: 24 }}>
-          <div className="kpi"><div className="kpi-lbl">Ensemble v2 probability (0–1)</div><div className="kpi-val tabular">{json.prediction != null ? json.prediction.toFixed(3) : "—"}</div></div>
-          <div className="kpi"><div className="kpi-lbl">Ensemble v2 baseline</div><div className="kpi-val tabular">{json.base_value != null ? json.base_value.toFixed(3) : "—"}</div></div>
-          <div className="kpi"><div className="kpi-lbl">Change from baseline</div><div className="kpi-val tabular" style={{ color: (json.prediction ?? 0) >= (json.base_value ?? 0) ? "#2FE0A6" : "#EF4444" }}>{json.prediction != null && json.base_value != null ? ((json.prediction - json.base_value >= 0 ? "+" : "") + (json.prediction - json.base_value).toFixed(3)) : "—"}</div></div>
+          <div className="kpi"><div className="kpi-lbl">Ensemble v2 probability (0–1)</div><div className="kpi-val tabular">{probabilityText(json.prediction, json.base_value)}</div></div>
+          <div className="kpi"><div className="kpi-lbl">Ensemble v2 baseline</div><div className="kpi-val tabular">{probabilityText(json.base_value, json.prediction)}</div></div>
+          <div className="kpi"><div className="kpi-lbl">Change from baseline</div><div className="kpi-val tabular" style={{ color: effectColor(change) }}>{change === null ? "—" : effectText(change)}</div></div>
         </div>
       )}
 
@@ -142,7 +165,7 @@ export function ExplainPage() {
         <div>
           <div className="eyebrow" style={{ marginBottom: 8 }}>Ensemble v2 · Top contributions</div>
           {json && <p className="muted">The baseline uses simulated values from training statistics.
-            Each bar shows the size of one contribution relative to the largest shown. A dash means unknown.</p>}
+            Each bar shows the size of one contribution relative to the largest shown. A dash means unknown. Zero means no contribution.</p>}
           {contribs.length === 0 ? (
             <div className="placeholder small">No data yet</div>
           ) : (
@@ -150,8 +173,8 @@ export function ExplainPage() {
               {contribs.slice(0, 10).map((c) => {
                 const shap = shapOf(c);
                 const pct = shap === null ? 0 : (Math.abs(shap) / maxAbs) * 100;
-                const color = shap === null ? "var(--muted)" : shap >= 0 ? "#2FE0A6" : "#EF4444";
-                const text = shap === null ? "—" : (shap > 0 ? "+" : "") + shap.toFixed(3);
+                const color = effectColor(shap);
+                const text = shap === null ? "—" : effectText(shap);
                 return (
                   <div key={c.feature} className="contrib-row">
                     <div className="mono contrib-name">{c.feature}</div>
