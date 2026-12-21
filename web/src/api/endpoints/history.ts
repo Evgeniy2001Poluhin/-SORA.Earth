@@ -240,6 +240,21 @@ export function canRetryHistoryRead(error: unknown): boolean {
     (error instanceof ApiError && (error.status === 408 || error.status >= 500));
 }
 
+// Validate the record before React renders it or offers to reuse its inputs.
+// Legacy rows may omit fields. Scores and probabilities retain their own
+// explicit invalid/missing labels and ID checks remain specific to each view.
+function validRecordedFields(row: HistoryItem): boolean {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return false;
+  const { duration_months: months, variant_of_evaluation_id: original } = row;
+  return [row.name, row.region, row.risk_level, row.created_at, row.saved_at_utc]
+    .every(value => value == null || typeof value === "string")
+    && [row.budget, row.co2_reduction, row.social_impact]
+      .every(value => value == null || Number.isFinite(value))
+    && (months == null || (Number.isSafeInteger(months) && months > 0))
+    && (original == null || (Number.isSafeInteger(original) && original > 0 && original !== row.id))
+    && (row.risk_advice_conflict == null || typeof row.risk_advice_conflict === "boolean");
+}
+
 // Even a well-formed partial response can carry the expected ID or note.
 // Only a complete response may enter the cache or confirm a write.
 async function historyJson<T>(path: string, init: RequestInit): Promise<T> {
@@ -319,7 +334,8 @@ export const historyApi = {
       if (!Number.isSafeInteger(page?.total) || page.total < 0 ||
           page.offset !== offset || page.limit !== limit ||
           (offset > 0 && offset >= page.total) || !Array.isArray(page.items) ||
-          page.items.length !== Math.min(limit, page.total - offset)) {
+          page.items.length !== Math.min(limit, page.total - offset) ||
+          !page.items.every(validRecordedFields)) {
         throw new IncompleteHistoryError();
       }
       return page;
@@ -332,8 +348,12 @@ export const historyApi = {
     const off = p.offset || 0, lim = p.limit || 20;
     return delay({ items: f.slice(off, off + lim), total: f.length, limit: lim, offset: off });
   },
-  getById: (id: number, opts: { signal?: AbortSignal } = {}): Promise<HistoryItem> => {
-    if (!isMock) return historyJson<HistoryItem>("/history/" + id, opts);
+  async getById(id: number, opts: { signal?: AbortSignal } = {}): Promise<HistoryItem> {
+    if (!isMock) {
+      const row = await historyJson<HistoryItem>("/history/" + id, opts);
+      if (!validRecordedFields(row)) throw new IncompleteHistoryError();
+      return row;
+    }
     const found = ITEMS.find((x) => x.id === id);
     return found ? delay(found) : Promise.reject(new Error("API 404: Evaluation not found"));
   },

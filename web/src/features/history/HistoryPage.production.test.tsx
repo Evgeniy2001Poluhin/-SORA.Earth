@@ -233,6 +233,24 @@ describe("HistoryPage with real rows", () => {
     expect(stub).toHaveBeenCalledTimes(3);
   });
 
+  it.each([
+    { name: { text: "hidden" } }, { risk_level: [] }, { created_at: 12 }, { region: ["Europe"] },
+    { budget: "100000" }, { duration_months: 1.5 }, { variant_of_evaluation_id: {} },
+  ])("rejects malformed rows %j without averaging a partial list", async patch => {
+    const page = { items: [row(3, 73), row(4, 25)], total: 2, limit: 20, offset: 0 };
+    const stub = stubJson(page);
+    stub.mockResolvedValueOnce(Response.json({ ...page, items: [row(3, 73), { ...row(4, 25), ...patch }] }));
+    const { container } = renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/incomplete|unreadable/i);
+    expect(container.querySelector(".hist-item")).toBeNull();
+    expect(header(container)).toContain("page average score —");
+    expect(screen.queryByText(/No evaluations match/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Retry history" }));
+    expect(await screen.findByText("Evaluation #4")).toBeVisible();
+    expect(header(container)).toContain("page average score 49.0");
+    expect(stub).toHaveBeenCalledTimes(2);
+  });
+
   it("preserves fractional dollars in the budget on each history row", async () => {
     stubJson({ items: [{ ...row(1, 73), budget: 12345.6789 }], total: 1, limit: 20, offset: 0 });
     renderPage();

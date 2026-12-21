@@ -133,6 +133,26 @@ describe("a failed load is said as a failure", () => {
     expect(callsOf(fetches).every(call => call.method === "GET")).toBe(true);
   });
 
+  it.each([
+    { name: [] }, { risk_level: {} }, { created_at: 11 }, { saved_at_utc: ["2026-01-01"] },
+    { region: {} }, { budget: "900k" }, { co2_reduction: false }, { social_impact: "7" },
+    { duration_months: 2.5 }, { variant_of_evaluation_id: {} },
+  ])("keeps malformed stored fields %j out of the editor and report actions", async patch => {
+    let calls = 0;
+    const fetches = routeFetch([
+      ["GET", "/api/v1/history/7", () => jsonResponse(++calls === 1 ? { ...ROW, ...patch } : ROW)],
+    ], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const saved = within(card());
+    expect(await saved.findByRole("alert")).toHaveTextContent(/incomplete|unreadable/i);
+    expect(saved.queryByRole("button", { name: /PDF|inputs|variant/i })).toBeNull();
+    expect(saved.queryByText(ROW.name)).toBeNull();
+    await userEvent.click(saved.getByRole("button", { name: "Retry saved evaluation" }));
+    expect(await saved.findByText(ROW.name)).toBeVisible();
+    expect(calls).toBe(2);
+    expect(callsOf(fetches).every(call => call.method === "GET")).toBe(true);
+  });
+
   it.each([8, "7", null, undefined])("rejects a history response with a mismatched or unverified id (%s)", async id => {
     const fetches = routeFetch([
       ["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, id, name: "Unrelated assessment" })],
