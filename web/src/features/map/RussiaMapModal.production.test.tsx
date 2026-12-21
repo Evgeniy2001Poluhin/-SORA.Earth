@@ -122,3 +122,39 @@ it.each([
 ] as const)("uses the correct colour at %s", (value, color) => {
   expect(esgColor(value)).toBe(color);
 });
+
+it("returns to the same search after the focused region card closes without ESG data", async () => {
+  routeFetch([["GET", path, () => jsonResponse({}, 503)]]);
+  renderWithQuery(ui(true));
+  await screen.findByRole("button", {name:"Повторить загрузку ESG"});
+  const card = selectMoscow();
+  const close = card.getByRole("button", {name:"Закрыть карточку региона"});
+  close.focus();
+  fireEvent.click(close);
+  expect(screen.queryByRole("complementary")).toBeNull();
+  const input = screen.getByRole("textbox");
+  expect(input).toHaveValue("Москва");
+  expect(input).toHaveFocus();
+  expect(screen.getByRole("dialog")).toBeVisible();
+});
+
+it("recovers both Tab directions if the focused control disappears inside the dialog", async () => {
+  routeFetch([["GET", path, () => jsonResponse(reply)]]);
+  renderWithQuery(ui(true));
+  const first = screen.getByRole("textbox");
+  const last = screen.getByRole("button", {name:"ДФО"});
+  // jsdom has no layout. Model two visible tab stops.
+  for (const control of [first, last]) {
+    Object.defineProperty(control, "getClientRects", {value: () => [control.getBoundingClientRect()]});
+  }
+  first.blur();
+  fireEvent.keyDown(document.body, {key:"Tab"});
+  expect(first).toHaveFocus();
+  first.blur();
+  fireEvent.keyDown(document.body, {key:"Tab", shiftKey:true});
+  expect(last).toHaveFocus();
+  fireEvent.keyDown(last, {key:"Tab"});
+  expect(first).toHaveFocus();
+  fireEvent.keyDown(first, {key:"Tab", shiftKey:true});
+  expect(last).toHaveFocus();
+});

@@ -72,6 +72,7 @@ export default function MapPage() {
   // Keep the code, never a copy of the country. Open cards must expire too.
   const [selectedCode, selectCode] = useState("");
   const picker = useRef<HTMLSelectElement>(null);
+  const regionOpener = useRef<HTMLButtonElement>(null);
   const details = useRef<HTMLElement>(null);
   const rankTrigger = useRef<HTMLButtonElement | null>(null);
   const catalogue = useQuery({ ...evaluationCountriesQuery, enabled: Boolean(selectedCode) });
@@ -134,8 +135,20 @@ export default function MapPage() {
       ? null
       : expiryNoticeText(data.earliest_expiry, nowMs, data.expiry_notice_days, impact?.impact);
 
+  function closeCountry() {
+    selectCode("");
+    setHover(null);
+    (rankTrigger.current?.isConnected ? rankTrigger.current : picker.current)?.focus();
+    rankTrigger.current = null;
+  }
+
   return (
-    <div className="map-page">
+    <div className="map-page" onKeyDown={event => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.repeat ||
+          event.nativeEvent.isComposing || ruOpen || !selected) return;
+      event.preventDefault();
+      closeCountry();
+    }}>
       <header className="map-header">
         <div>
           <h1>Global ESG Map</h1>
@@ -187,7 +200,7 @@ export default function MapPage() {
               )}
             </select>
           </label>
-          <button type="button" onClick={() => setRuOpen(true)}>
+          <button ref={regionOpener} type="button" aria-haspopup="dialog" onClick={() => setRuOpen(true)}>
             🇷🇺 Россия — карта регионов
           </button>
         </div>
@@ -293,11 +306,7 @@ export default function MapPage() {
                   ? <Link to={"/evaluate?country=" + encodeURIComponent(selected.name)}>Evaluate project →</Link>
                   : <>Map only. Project evaluation is not available for {selected.name}.</>}
             </div>
-            <button type="button" aria-label="Close country details" onClick={() => {
-              selectCode("");
-              (rankTrigger.current?.isConnected ? rankTrigger.current : picker.current)?.focus();
-              rankTrigger.current = null;
-            }}>×</button>
+            <button type="button" aria-label="Close country details" onClick={closeCountry}>×</button>
           </div>
           <CountryTooltipBody country={selected} nowMs={nowMs} meanings={data.esg_source_meanings} />
         </aside>
@@ -334,7 +343,7 @@ export default function MapPage() {
           ))}
         </ol>
       </section>
-      {ruOpen && <RussiaMapModal open onClose={closeRussia} onSelection={remember}
+      {ruOpen && <RussiaMapModal open returnFocus={regionOpener} onClose={closeRussia} onSelection={remember}
         initialCode={restored?.code} initialMode={restored && state?.regionMode === "esg" ? "esg" : "population"} />}
     </div>
   );

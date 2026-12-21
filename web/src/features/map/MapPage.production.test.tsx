@@ -462,6 +462,7 @@ describe("returning from regional sources", () => {
 
   function show(state?: unknown) {
     routeFetch([
+      ["GET", "/api/v1/countries", () => jsonResponse({ Sweden:"Europe" })],
       ["GET", "/api/v1/map/countries", () => jsonResponse({total_countries:1, countries:[SWEDEN_OK], bands:{}})],
       ["GET", "/api/v1/map/russia", () => jsonResponse({count:1, source:"db-esg-v1-asyncpg",
         regions:[{code:"RU-MOW", score_kind:"structural", score_vintage:"2024",
@@ -478,6 +479,45 @@ describe("returning from regional sources", () => {
       </Routes>
     </MemoryRouter>);
   }
+
+  it("only closes the active map layer on Escape and returns to its opener", async () => {
+    show();
+    const rank = await screen.findByRole("button", {name: "View details for Sweden"});
+    fireEvent.click(rank);
+    const panel = screen.getByRole("complementary", {name: "Country details"});
+    await waitFor(() => expect(panel).toHaveFocus());
+    const open = screen.getByRole("button", {name:/Россия — карта регионов/});
+    // A pointer click need not focus the button in WebKit.
+    fireEvent.click(open);
+    const input = screen.getByRole("textbox", {name:"Поиск региона или столицы"});
+    expect(input).toHaveFocus();
+    fireEvent.change(input, {target:{value:"Москва"}});
+    fireEvent.keyDown(input, {key:"Enter"});
+    await screen.findByText("82.6");
+    fireEvent.keyDown(input, {key:"Escape"});
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(panel).toBeVisible();
+    expect(open).toHaveFocus();
+    fireEvent.keyDown(open, {key:"Escape", repeat:true});
+    expect(panel).toBeVisible();
+    fireEvent.keyDown(open, {key:"Escape"});
+    expect(panel).not.toBeInTheDocument();
+    expect(rank).toHaveFocus();
+  });
+
+  it("returns from the country panel to the country picker when there was no ranking trigger", async () => {
+    show();
+    const picker = await screen.findByRole("combobox", {name:/Country/});
+    fireEvent.change(picker, {target:{value:"SE"}});
+    const close = screen.getByRole("button", {name:"Close country details"});
+    close.focus();
+    fireEvent.keyDown(close, {key:"Escape", isComposing:true});
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, {key:"Escape"});
+    expect(picker).toHaveFocus();
+    expect(picker).toHaveValue("");
+    expect(close).not.toBeInTheDocument();
+  });
 
   it.each([
     ["Москва","RU-MOW","К карте",true],

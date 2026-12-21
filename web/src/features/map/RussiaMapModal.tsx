@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import RussiaMap, { type MapMode } from "./RussiaMap";
 import { useRussiaMap } from "@/hooks/useRussiaMap";
@@ -26,8 +26,10 @@ export default function RussiaMapModal({
   initialCode,
   initialMode = "population",
   onSelection,
+  returnFocus,
 }: {
   open: boolean;
+  returnFocus?: RefObject<HTMLElement | null>;
   onClose: () => void;
   initialCode?: string;
   initialMode?: MapMode;
@@ -35,6 +37,7 @@ export default function RussiaMapModal({
 }) {
   const [activeFD, setActiveFD] = useState<Set<FD>>(new Set(ALL_FD));
   const modal = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState<MapMode>(initialMode);
   const [selectedCode, setSelectedCode] = useState<string | null>(initialCode ?? null);
@@ -64,25 +67,35 @@ export default function RussiaMapModal({
 
   useEffect(() => {
     if (!open) return;
-    const previous = document.activeElement;
+    // Pointer activation in WebKit need not focus the button that opened us.
+    const previous = returnFocus?.current ?? document.activeElement;
     const overflow = document.body.style.overflow;
-    modal.current?.querySelector("input")?.focus({ preventScroll: true });
+    searchInput.current?.focus({ preventScroll: true });
     const k = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.defaultPrevented || e.isComposing) return;
+      if (e.key === "Escape" && !e.repeat) {
+        e.preventDefault();
+        onClose();
+        return;
+      }
       if (e.key !== "Tab" || !modal.current) return;
       const stops = Array.from(modal.current.querySelectorAll<HTMLElement>("input,button:not(:disabled),a[href],[tabindex]"))
         .filter(el => el.tabIndex >= 0 && el.getClientRects().length > 0);
-      if (e.shiftKey && stops[0] === document.activeElement) { e.preventDefault(); stops.at(-1)?.focus(); }
-      else if (!e.shiftKey && stops.at(-1) === document.activeElement) { e.preventDefault(); stops[0]?.focus(); }
+      // A closed card or a disappearing retry button can leave focus on body.
+      const active = document.activeElement;
+      if (!modal.current.contains(active) || active === (e.shiftKey ? stops[0] : stops.at(-1))) {
+        e.preventDefault();
+        (e.shiftKey ? stops.at(-1) : stops[0])?.focus();
+      }
     };
     document.addEventListener("keydown", k);
     document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", k);
       document.body.style.overflow = overflow;
-      if (previous instanceof HTMLElement) previous.focus({preventScroll:true});
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true});
     };
-  }, [open, onClose]);
+  }, [open, onClose, returnFocus]);
 
   const toggleFD = (fd: FD) => {
     setActiveFD(prev => {
@@ -148,6 +161,7 @@ export default function RussiaMapModal({
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <input
+              ref={searchInput}
               aria-label="Поиск региона или столицы"
               placeholder="Поиск региона или столицы"
               value={search}
@@ -272,7 +286,10 @@ export default function RussiaMapModal({
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                 <div style={{ fontSize: 15, fontWeight: 600 }}>{selected.name}</div>
-                <button aria-label="Закрыть карточку региона" onClick={() => select(null)} style={btnBase}>x</button>
+                <button aria-label="Закрыть карточку региона" onClick={() => {
+                  select(null);
+                  searchInput.current?.focus();
+                }} style={btnBase}>×</button>
               </div>
               <div style={{ opacity: 0.7, marginBottom: 12 }}>Столица: {selected.capital}</div>
               <Row k="Код" v={selected.code} />
