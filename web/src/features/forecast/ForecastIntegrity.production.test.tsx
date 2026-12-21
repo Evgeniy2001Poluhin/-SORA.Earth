@@ -3,6 +3,7 @@ import { fireEvent, waitFor, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { deferred, jsonResponse, renderWithQuery, routeFetch, stubChartLayout } from "@/test/utils";
 import ForecastPage from "./ForecastPage";
+import { ForecastTooltip } from "./ForecastLegend";
 import ForecastComparePage from "./ForecastComparePage";
 
 vi.mock("@/api/mock", async importOriginal => ({
@@ -12,7 +13,7 @@ vi.mock("@/api/mock", async importOriginal => ({
 const day = (i: number) => new Date(Date.UTC(2026, 8, i)).toISOString().slice(0, 10);
 function answer(model = "Ensemble", horizon = 30) {
   return {
-    metric: "score", model, confidence: "medium",
+    metric: "score", model, confidence: "medium" as const,
     history: [1, 2, 3].map(i => ({ds: day(i), y: 40 + i})),
     forecast: Array.from({length: horizon}, (_, i) =>
       ({ds: day(4 + i), yhat: 51, yhat_lower: 45, yhat_upper: 56})),
@@ -224,4 +225,24 @@ it("explains the observed-day requirement when LSTM falls back", async () => {
   ui.unmount();
   const comparison = compare(model => model === "lstm" ? data : sparse(model, 32));
   expect(await comparison.findByRole("alert")).toHaveTextContent("LSTM requires 33 observed days");
+});
+
+it("identifies each day individually, including legacy history and hidden bands", () => {
+  const values = answer();
+  const data = {...values, history: values.history.map((p, i) => ({...p, is_observed: [true, false, null][i]}))};
+  const tip = (i: number, bands = true) => <ForecastTooltip day={day(i)} series={[{name: "Ensemble", data}]} showBands={bands} />;
+  const ui = renderWithQuery(tip(1));
+  expect(ui.container.textContent).toContain("Observed daily mean");
+  ui.rerender(tip(2));
+  expect(ui.container.textContent).toContain("Interpolated value");
+  expect(ui.container.textContent).toContain("42.000");
+  ui.rerender(tip(3));
+  expect(ui.container.textContent).toContain("Source unknown");
+  ui.rerender(tip(4));
+  expect(ui.container.textContent).toContain("45.00 – 56.00");
+  ui.rerender(tip(4, false));
+  expect(ui.container.textContent).toContain("51.000");
+  expect(ui.container.textContent).not.toContain("45.00");
+  ui.rerender(tip(60));
+  expect(ui.container.textContent).toBe("");
 });

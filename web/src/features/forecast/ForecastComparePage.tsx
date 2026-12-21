@@ -1,4 +1,4 @@
-import { eligibilityNote, forecastQuery, modelKey, readForecastJson, sameHistory, validDay, valueLabel } from "./forecastData";
+import { eligibilityNote, forecastQuery, modelKey, readForecastJson, sameHistory, validDay } from "./forecastData";
 import { useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
@@ -7,7 +7,7 @@ import {
 } from "recharts";
 import "../map/map.css";
 import "./forecast.css";
-import { ForecastLegend } from "./ForecastLegend";
+import { ForecastLegend, ForecastTooltip } from "./ForecastLegend";
 import { bandLabel, historySpan, type IntervalLevel } from "./forecastLabels";
 
 type MetricsResponse = {
@@ -225,17 +225,10 @@ export default function ForecastComparePage() {
                 tick={{ fontSize: 11, fill: "#9aa" }}
                 tickFormatter={(v: number) => metric === "prob" ? `${(v * 100).toFixed(0)}%` : String(v)}
               />
-              <Tooltip
-                contentStyle={{ background: "#15181b", border: "1px solid #2a2e33", borderRadius: 8 }}
-                labelFormatter={(l) => `Date: ${l}`}
-                formatter={(value: unknown, name: unknown) => {
-                  const label = String(name ?? "");
-                  if (Array.isArray(value))
-                    return [`${valueLabel(Number(value[0]), metric)} — ${valueLabel(Number(value[1]), metric)}`, label];
-                  if (typeof value === "number") return [valueLabel(value, metric, 3), label];
-                  return [String(value ?? ""), label];
-                }}
-              />
+              <Tooltip isAnimationActive={false} content={({active, label, coordinate}) => active
+                ? <ForecastTooltip cursorY={coordinate?.y} day={label} showBands={showBands}
+                    series={forecasts.map(({model, data}) => ({name: MODEL_NAMES[model], data}))} />
+                : null} />
               {lastHistoryDate && (
                 <ReferenceLine
                   x={lastHistoryDate}

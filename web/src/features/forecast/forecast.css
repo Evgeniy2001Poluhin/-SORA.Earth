@@ -11,10 +11,24 @@
   overflow-wrap: anywhere;
 }
 .forecast-page button[aria-pressed] { min-height: 36px; }
-.forecast-page .recharts-tooltip-wrapper { max-width: min(300px, 72vw); }
-.forecast-page .recharts-default-tooltip { white-space: normal !important; }
-.forecast-page .recharts-tooltip-item { color: #e4ecf7 !important; }
-.forecast-page .recharts-tooltip-label { color: #fff; }
+.forecast-page .recharts-tooltip-wrapper { max-width: min(260px, 100%); pointer-events: none; }
+.forecast-tip {
+  padding: 10px 12px; background: #10191f; color: #f3f8fa; border: 1px solid #485961;
+  box-shadow: 0 3px 14px #0003; border-radius: 10px; white-space: normal; overflow-wrap: anywhere;
+  font: 13px/1.35 var(--f-sans); font-variant-numeric: tabular-nums;
+}
+.forecast-tip time { color: #a4e7d2; font-weight: 600; }
+.forecast-tip > div { display: flex; flex-wrap: wrap; column-gap: 12px; justify-content: space-between; margin-block: 4px; }
+.forecast-tip small { display: block; font-size: 12px; color: #c3d1db; }
+.forecast-tip div small { flex-basis: 100%; text-align: right; }
+@media (max-width: 640px) {
+  /* No room to flip a multi-model tooltip near the middle of a narrow chart. */
+  .forecast-page .recharts-tooltip-wrapper { transform: none !important; inset: 0 auto auto 0 !important; }
+  .forecast-page .recharts-tooltip-wrapper:has(.forecast-tip[data-dock="bottom"]) { inset: auto auto 0 0 !important; }
+  .forecast-tip { padding: 6px 9px; font-size: 12px; line-height: 1.25; }
+  .forecast-tip > div { margin-block: 2px; }
+  .forecast-tip small { font-size: 11px; }
+}
 .forecast-metrics { overflow-x: auto; margin-block: 12px; border: 1px solid var(--line); border-radius: var(--r-md); }
 .forecast-metrics table { width: 100%; font-size: 13px; border-collapse: collapse; background: var(--bg-2); font-variant-numeric: tabular-nums; }
 .forecast-metrics :is(th,td) { text-align: right; padding: 11px 14px; white-space: nowrap; }
