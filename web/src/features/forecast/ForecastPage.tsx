@@ -1,5 +1,5 @@
 import { activeWeights, changeLabel, eligibilityNote, forecastQuery, modelKey, scaleProblem, valueLabel } from "./forecastData";
-import { useState } from "react";
+import { HORIZONS, METRICS, MODELS, useForecastSelection } from "./useForecastSelection";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
@@ -11,13 +11,6 @@ import "./forecast.css";
 import { ForecastLegend, ForecastTooltip } from "./ForecastLegend";
 import { axisLabel, bandLabel, historySpan, SERIES_SCOPE } from "./forecastLabels";
 
-const MODELS = ["ensemble", "prophet", "lstm", "linear"] as const;
-const METRICS = [
-  { value: "score", label: "ESG Score" },
-  { value: "prob", label: "Success Prob · unvalidated" },
-  { value: "co2_reduction", label: "CO₂ Reduction" },
-] as const;
-
 const CONFIDENCE_COLOR: Record<string, string> = {
   high: "var(--fc-prediction)",
   medium: "var(--fc-amber)",
@@ -25,10 +18,7 @@ const CONFIDENCE_COLOR: Record<string, string> = {
 };
 
 export default function ForecastPage() {
-  const [horizon, setHorizon] = useState(30);
-  const [model, setModel] = useState<string>("ensemble");
-  const [metric, setMetric] = useState<string>("score");
-
+  const {horizon, metric, model, update} = useForecastSelection("single");
   const query = useQuery(forecastQuery(horizon, model, metric));
   const { isLoading, error, isFetching, refetch } = query;
   const data = error || query.isPaused ? undefined : query.data;
@@ -109,8 +99,8 @@ export default function ForecastPage() {
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
         {/* Horizon */}
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-          {[14, 30, 60, 90, 180].map(h => (
-            <button type="button" key={h} aria-pressed={h === horizon} onClick={() => setHorizon(h)}
+          {HORIZONS.map(h => (
+            <button type="button" key={h} aria-pressed={h === horizon} onClick={() => update({horizon: h})}
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
                 background: h === horizon ? "var(--planet)" : "var(--bg-2)",
@@ -124,7 +114,7 @@ export default function ForecastPage() {
         {/* Model */}
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {MODELS.map(m => (
-            <button type="button" key={m} aria-pressed={m === model} onClick={() => setModel(m)}
+            <button type="button" key={m} aria-pressed={m === model} onClick={() => update({model: m})}
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
                 background: m === model ? "var(--planet)" : "var(--bg-2)",
@@ -139,7 +129,7 @@ export default function ForecastPage() {
         {/* Metric */}
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {METRICS.map(mt => (
-            <button type="button" key={mt.value} aria-pressed={mt.value === metric} onClick={() => setMetric(mt.value)}
+            <button type="button" key={mt.value} aria-pressed={mt.value === metric} onClick={() => update({metric: mt.value})}
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
                 background: mt.value === metric ? "var(--planet)" : "var(--bg-2)",

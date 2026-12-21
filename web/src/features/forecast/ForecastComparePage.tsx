@@ -1,6 +1,6 @@
 import { eligibilityNote, forecastQuery, modelKey, preciseNumber, readForecastJson, sameHistory, scaleProblem } from "./forecastData";
 import { isUtcTimestamp } from "@/lib/formatSavedAt";
-import { useState } from "react";
+import { HORIZONS, METRICS, useForecastSelection } from "./useForecastSelection";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   ComposedChart, Area, Line, XAxis, YAxis, CartesianGrid,
@@ -30,11 +30,6 @@ type MetricsResponse = {
 };
 
 const MODELS = ["ensemble", "prophet", "lstm"] as const;
-const METRICS = [
-  { value: "score", label: "ESG Score" },
-  { value: "prob", label: "Success Prob · unvalidated" },
-  { value: "co2_reduction", label: "CO₂ Reduction" },
-] as const;
 
 const MODEL_COLORS: Record<string, string> = {
   ensemble: "var(--fc-blue)",
@@ -53,7 +48,6 @@ const MODEL_COLORS: Record<string, string> = {
 const bandName = (model: string, level: IntervalLevel) => `${model}: ${bandLabel(level)}`;
 
 const MODEL_NAMES = {ensemble: "Ensemble", prophet: "Prophet", lstm: "LSTM"};
-const HORIZONS = [14, 30, 60, 90, 180];
 const HEADERS = ["Model", "MAE", "RMSE", "MAPE (%)", "R²", "Train / Test", "Run date (UTC)"];
 
 // The scheduler writes datetime.utcnow() without a suffix. Honor explicit
@@ -85,11 +79,7 @@ function usable(row?: MetricsResponse[string][string]) {
 }
 
 export default function ForecastComparePage() {
-  const search = new URLSearchParams(window.location.search);
-  const initialHorizon = Number(search.get("horizon"));
-  const [horizon, setHorizon] = useState(HORIZONS.includes(initialHorizon) ? initialHorizon : 30);
-  const [metric, setMetric] = useState<string>(METRICS.find(m => m.value === search.get("metric"))?.value ?? "score");
-  const [showBands, setShowBands] = useState(true);
+  const {horizon, metric, showBands, update} = useForecastSelection("compare");
   const queries = useQueries({
     queries: MODELS.map(model => ({
       ...forecastQuery(horizon, model, metric),
@@ -168,7 +158,7 @@ export default function ForecastComparePage() {
         {/* Horizon */}
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {HORIZONS.map(h => (
-            <button type="button" key={h} aria-pressed={h === horizon} onClick={() => setHorizon(h)}
+            <button type="button" key={h} aria-pressed={h === horizon} onClick={() => update({horizon: h})}
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
                 background: h === horizon ? "var(--planet)" : "var(--bg-2)",
@@ -182,7 +172,7 @@ export default function ForecastComparePage() {
         {/* Metric */}
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
           {METRICS.map(mt => (
-            <button type="button" key={mt.value} aria-pressed={mt.value === metric} onClick={() => setMetric(mt.value)}
+            <button type="button" key={mt.value} aria-pressed={mt.value === metric} onClick={() => update({metric: mt.value})}
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
                 background: mt.value === metric ? "var(--planet)" : "var(--bg-2)",
@@ -195,7 +185,7 @@ export default function ForecastComparePage() {
 
         {/* Toggle the nominal model bands */}
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}>
-          <input type="checkbox" checked={showBands} onChange={e => setShowBands(e.target.checked)} />
+          <input type="checkbox" checked={showBands} onChange={e => update({showBands: e.target.checked})} />
           Show {bandLabel(null)}
         </label>
       </div>

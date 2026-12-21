@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, waitFor, act } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { deferred, jsonResponse, renderWithQuery, routeFetch, stubChartLayout } from "@/test/utils";
 import ForecastPage from "./ForecastPage";
 import { ForecastTooltip } from "./ForecastLegend";
@@ -30,7 +30,7 @@ function compare(body: (model: string) => unknown, metrics: unknown = {}) {
     ["GET", path, ({url}) => jsonResponse(body(new URL(url, "http://local").searchParams.get("model")!))],
     ["GET", "/api/v1/forecast/metrics/latest", () => jsonResponse(metrics)],
   ]);
-  return renderWithQuery(<ForecastComparePage />);
+  return renderWithQuery(<MemoryRouter><ForecastComparePage /></MemoryRouter>);
 }
 
 describe("selected series and the actual response", () => {
@@ -180,7 +180,7 @@ it("reports a statistics outage separately and retries only statistics", async (
     }],
     ["GET", "/api/v1/forecast/metrics/latest", () => jsonResponse(++metrics === 1 ? {score: null} : {})],
   ]);
-  const ui = renderWithQuery(<ForecastComparePage />);
+  const ui = renderWithQuery(<MemoryRouter><ForecastComparePage /></MemoryRouter>);
   const refresh = await ui.findByRole("button", {name: "Retry statistics"});
   fireEvent.click(refresh);
   await ui.findByText(/No historical checks/);
@@ -350,4 +350,55 @@ it.each(["single", "compare"])("explains an unsupported input scale on %s and le
   await ui.findByRole("list", {name: "Chart legend"});
   expect(ui.queryByRole("alert")).toBeNull();
   expect(ui.container.textContent).toContain("may include synthetic examples");
+});
+
+it("restores each screen's selection without creating a history entry for every switch", async () => {
+  function LocationCheck() {
+    const {pathname, search} = useLocation();
+    const go = useNavigate();
+    return <><output data-testid="route">{pathname}{search}</output>
+      <button onClick={() => go(-1)}>Back</button>
+      <button onClick={() => go(1)}>Forward</button></>;
+  }
+  stubChartLayout();
+  routeFetch([
+    ["GET", path, ({url}) => {
+      const q = new URL(url, "http://local").searchParams;
+      return jsonResponse({...answer(q.get("model")!, Number(q.get("horizon"))), metric: q.get("metric")});
+    }],
+    ["GET", "/api/v1/forecast/metrics/latest", () => jsonResponse({})],
+  ]);
+  const ui = renderWithQuery(
+    <MemoryRouter initialEntries={["/forecast?model=__proto__&horizon=999&metric=unknown&other=omit"]}>
+      <LocationCheck />
+      <Routes>
+        <Route path="/forecast" element={<ForecastPage />} />
+        <Route path="/forecast/compare" element={<ForecastComparePage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  const control = (name: string) => ui.getByRole("button", {name});
+  const select = (name: string) => fireEvent.click(control(name));
+  await ui.findByText("+30d est");
+  expect(control("ensemble")).toHaveAttribute("aria-pressed", "true");
+  select("180d");
+  select("prophet");
+  select("CO₂ Reduction");
+  await ui.findByText("+180d est");
+  expect(ui.getByTestId("route")).not.toHaveTextContent(/other|omit/);
+  fireEvent.click(ui.getByRole("link", {name: "Compare Models"}));
+  expect(control("180d")).toHaveAttribute("aria-pressed", "true");
+  select("14d");
+  select("ESG Score");
+  fireEvent.click(ui.getByRole("checkbox"));
+  await ui.findByRole("list", {name: "Chart legend"});
+  const url = new URL(ui.getByTestId("route").textContent!, "http://local");
+  expect(Object.fromEntries(url.searchParams)).toEqual({metric: "score", horizon: "14", bands: "off"});
+  select("Back");
+  await ui.findByText("+180d est");
+  expect(control("prophet")).toHaveAttribute("aria-pressed", "true");
+  expect(control("CO₂ Reduction")).toHaveAttribute("aria-pressed", "true");
+  select("Forward");
+  expect(control("14d")).toHaveAttribute("aria-pressed", "true");
+  expect(ui.getByRole("checkbox")).not.toBeChecked();
 });
