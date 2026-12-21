@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { onlineManager, useMutation } from "@tanstack/react-query";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceDot, ResponsiveContainer } from "recharts";
 import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateProjectRequest, WhatIfRequest } from "@/api/types";
 import { immediateCalculationOptions } from "@/app/queryClient";
-import { ApiError, ReadTimeoutError } from "@/api/client";
+import { ApiError, ReadTimeoutError, withReadDeadline } from "@/api/client";
 import { isEsgScore } from "@/lib/format";
 import { projectNumberError, type ProjectNumber } from "@/lib/projectNumbers";
 import { isSessionEnded, session } from "@/lib/session";
@@ -12,6 +12,8 @@ import { isSessionEnded, session } from "@/lib/session";
 /** The evaluate form and the last scored run, both possibly incomplete. */
 type EvalInput = Partial<EvaluateRequest> & { total_score?: number };
 type Props = { form: EvalInput; lastRun: EvalInput | null };
+
+const SWEEP_OFFLINE = "Offline. Sweep stopped. Reconnect and select Run sweep to start again.";
 
 /** Sweepable numeric fields of the evaluate request. */
 type SweepPoint = { x: number; total: number | null };
@@ -74,7 +76,21 @@ export function WhatIf({ form, lastRun }: Props) {
   const [sweepLoading, setSweepLoading] = useState(false);
   const [sweepError, setSweepError] = useState<string | null>(null);
   const sweepAbort = useRef<AbortController | null>(null);
-  useEffect(() => () => sweepAbort.current?.abort(), []);
+  useEffect(() => {
+    const unsubscribe = onlineManager.subscribe(online => {
+      const current = sweepAbort.current;
+      if (online || !current) return;
+      sweepAbort.current = null;
+      current.abort();
+      setSweepError(SWEEP_OFFLINE);
+      setSweepLoading(false);
+    });
+    return () => {
+      unsubscribe();
+      sweepAbort.current?.abort();
+      sweepAbort.current = null;
+    };
+  }, []);
 
   const param = PARAMS.find(p=>p.key===paramKey)!;
 
@@ -143,15 +159,20 @@ export function WhatIf({ form, lastRun }: Props) {
     const epoch = session.epoch();
     const live = () => !ctrl.signal.aborted && session.isCurrent(epoch);
     // A stopped sweep shows none of its points; only the newest sweep owns the spinner.
-    const stop = () => { if (sweepAbort.current === ctrl) setSweepLoading(false); };
+    const stop = () => {
+      if (sweepAbort.current !== ctrl) return;
+      sweepAbort.current = null;
+      setSweepLoading(false);
+    };
     setSweepError(null);
     setSweepData([]);
     setSweepLoading(true);
     const points: SweepPoint[] = [];
     const xs = sweepXs;
-    if (!tornadoRequest || !country) {
-      setSweepLoading(false);
-      return;
+    if (!tornadoRequest || !country) return stop();
+    if (!onlineManager.isOnline()) {
+      setSweepError(SWEEP_OFFLINE);
+      return stop();
     }
     const sweepBase: EvaluateProjectRequest = {
       project_name: base?.project_name ?? "Project",
@@ -168,10 +189,17 @@ export function WhatIf({ form, lastRun }: Props) {
       const override: Partial<EvaluateRequest> = { [param.key]: x };
       let score: number | undefined;
       try {
-        const response = await evaluateApi.evaluate({ ...sweepBase, ...override }, { signal: ctrl.signal });
+        // Bound each point, including its response body. Never queue the rest
+        // of a stalled sweep or let an old answer complete a newer series.
+        const response = await withReadDeadline(ctrl.signal, "Sweep point timed out", signal =>
+          evaluateApi.evaluate({ ...sweepBase, ...override }, { signal }));
         score = response?.total_score;
       } catch (e) {
         if (!live() || isSessionEnded(e)) return stop();
+        if (e instanceof ReadTimeoutError) {
+          setSweepError(`Point ${points.length + 1} of ${xs.length} timed out. Select Run sweep to start again.`);
+          return stop();
+        }
         if (e instanceof UnexpectedSaveError) {
           setSweepError("Sweep stopped. " + e.message);
           return stop();
@@ -189,7 +217,7 @@ export function WhatIf({ form, lastRun }: Props) {
     }
     setSweepData(points);
     if (points.every(point => point.total === null)) setSweepError("No valid scores were returned for this sweep.");
-    setSweepLoading(false);
+    stop();
   };
 
   const sweepScoredCount = sweepData.filter(point => point.total !== null).length;

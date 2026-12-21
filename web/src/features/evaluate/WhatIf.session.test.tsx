@@ -13,6 +13,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { onlineManager } from "@tanstack/react-query";
 
 vi.mock("@/api/mock", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/mock")>();
@@ -242,5 +243,107 @@ describe("a sweep that is not interrupted", () => {
     await waitFor(() => expect(sweepButton()).toHaveTextContent("Run sweep"));
     expect(sweepCalls()).toHaveLength(12);
     expect(useAuth.getState().user).toEqual(SPECIALIST_A);
+  });
+});
+
+describe("a stalled sweep", () => {
+  it.each(["headers", "body"])("stops at point five on stalled %s and accepts only a fresh run", async stage => {
+    vi.useFakeTimers();
+    const held = deferred<Response>();
+    const json = deferred<unknown>();
+    const inits: RequestInit[] = [];
+    routeFetch([["POST", EVALUATE, ({ init }) => {
+      const n = inits.push(init);
+      if (n !== 5) return scored(n);
+      if (stage === "headers") return held.promise;
+      const response = scored(n);
+      vi.spyOn(response, "json").mockReturnValue(json.promise);
+      return response;
+    }]], () => jsonResponse({}));
+    const { container, unmount } = renderWhatIf();
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      act(() => sweepButton().click());
+      await advance(9_999);
+      expect(inits).toHaveLength(5);
+      expect(inits[4].signal?.aborted).toBe(false);
+      expect(sweepButton()).toBeDisabled();
+      await advance(51);
+      expect(inits[4].signal?.aborted).toBe(true);
+      expect(screen.getByText(/Point 5 of 12 timed out/)).toHaveAttribute("role", "alert");
+      expect(sweepButton()).toBeEnabled();
+      expect(container.querySelector(".wi-sweep")).toBeNull();
+      await advance(30_000);
+      expect(inits).toHaveLength(5);
+      act(() => sweepButton().click());
+      await advance(50);
+      expect(inits).toHaveLength(17);
+      expect(inits[5].body).toEqual(inits[0].body);
+      expect(screen.queryByText(/timed out/)).toBeNull();
+      held.resolve(scored(5));
+      json.resolve({ total_score: 55 });
+      await advance(10_050);
+      expect(inits).toHaveLength(17);
+      expect(inits.every(init => init.cache === "no-store")).toBe(true);
+      expect(Array.from(container.querySelectorAll(".wi-sweep td"), cell => cell.textContent))
+        .toEqual(Array.from({ length: 12 }, (_, i) => String(56 + i)));
+    } finally {
+      unmount();
+      held.resolve(scored(5));
+      json.resolve({});
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a sweep during an outage", () => {
+  it("sends no points offline or automatically on reconnect", async () => {
+    const { held, sweepCalls } = serveSweep();
+    const { unmount } = renderWhatIf();
+    try {
+      act(() => onlineManager.setOnline(false));
+      await userEvent.click(sweepButton());
+      expect(sweepCalls()).toHaveLength(0);
+      expect(screen.getByText(/Offline.*Run sweep/)).toHaveAttribute("role", "alert");
+      act(() => onlineManager.setOnline(true));
+      await settle();
+      expect(sweepCalls()).toHaveLength(0);
+      await userEvent.click(sweepButton());
+      held.resolve(scored(2));
+      await waitFor(() => expect(sweepCalls()).toHaveLength(12));
+      expect(screen.queryByText(/Offline.*Run sweep/)).toBeNull();
+      act(() => onlineManager.setOnline(false));
+      expect(screen.getByText("View 12 values")).toBeVisible();
+      expect(screen.queryByText(/Offline.*Run sweep/)).toBeNull();
+    } finally {
+      unmount();
+      held.resolve(scored(2));
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it("aborts at disconnect even when reconnected before the old reply", async () => {
+    const { held, inits, sweepCalls } = serveSweep();
+    const { container, unmount } = renderWhatIf();
+    try {
+      await userEvent.click(sweepButton());
+      await waitFor(() => expect(sweepCalls()).toHaveLength(2));
+      act(() => onlineManager.setOnline(false));
+      expect(inits[1].signal?.aborted).toBe(true);
+      expect(sweepButton()).toBeEnabled();
+      act(() => onlineManager.setOnline(true));
+      held.resolve(scored(2));
+      await settle();
+      expect(sweepCalls()).toHaveLength(2);
+      expect(screen.getByText(/Offline.*Run sweep/)).toHaveAttribute("role", "alert");
+      expect(container.querySelector(".wi-sweep")).toBeNull();
+      await userEvent.click(sweepButton());
+      await waitFor(() => expect(sweepCalls()).toHaveLength(14));
+      expect(screen.getByText("View 12 values")).toBeVisible();
+    } finally {
+      unmount();
+      held.resolve(scored(2));
+      onlineManager.setOnline(true);
+    }
   });
 });
