@@ -6,7 +6,7 @@ import "leaflet/dist/leaflet.css";
 import "./map.css";
 import { ResizeMap } from "./ResizeMap";
 import { TILE_URL, TILE_ATTRIBUTION, TILE_MAX_NATIVE_ZOOM } from "./tiles";
-import { RUSSIA_REGIONS, FD_COLORS, type RussianRegion, type EnrichedRussianRegion } from "@/data/russia_regions";
+import { FD_COLORS, type RussianRegion, type EnrichedRussianRegion } from "@/data/russia_regions";
 import RegionTooltipBody from "./RegionTooltipBody";
 
 /** /geo/russia.geo.json keys each polygon by the same region code as RUSSIA_REGIONS. */
@@ -40,43 +40,35 @@ export type MapMode = "population" | "esg";
 
 interface Props {
   height?: number | string;
-  activeFD: Set<RussianRegion["district"]>;
-  search: string;
   mode: MapMode;
   onSelect: (r: RussianRegion) => void;
-  regions?: EnrichedRussianRegion[];
+  visible: EnrichedRussianRegion[];
   selectedCode?: string;
 }
 
-export default function RussiaMap({ height = 560, activeFD, search, mode, onSelect, regions, selectedCode }: Props) {
-  const source: EnrichedRussianRegion[] = regions ?? RUSSIA_REGIONS;
-  const q = search.trim().toLowerCase();
-  const visible = source.filter(r =>
-    activeFD.has(r.district) &&
-    (q === "" || r.name.toLowerCase().includes(q) || r.capital.toLowerCase().includes(q))
-  );
-
+export default function RussiaMap({ height = 560, mode, onSelect, visible, selectedCode }: Props) {
   const [geo, setGeo] = useState<FeatureCollection<Geometry, { code: string }> | null>(null);
   useEffect(() => {
     fetch("/geo/russia.geo.json").then(r => r.json()).then(setGeo).catch(() => setGeo(null));
   }, []);
 
-  const byCode = useMemo(() => new Map(source.map(r => [r.code, r])), [source]);
+  const byCode = useMemo(() => new Map(visible.map(r => [r.code, r])), [visible]);
+  // Leaflet binds polygon hover and click handlers once per layer. Rebind
+  // when the visible set or the colour after a data retry changes.
+  const layerKey = mode + visible.map(r => r.code + (mode === "esg" ? esgColor(r.esgScore) : "")).join(",");
 
   const geoStyle = (feat?: RegionFeature): PathOptions => {
     const r = feat && byCode.get(feat.properties.code);
-    const on = r && activeFD.has(r.district) &&
-      (q === "" || r.name.toLowerCase().includes(q) || r.capital.toLowerCase().includes(q));
     const fill = !r ? "#5A6068" : mode === "esg" ? esgColor(r.esgScore) : FD_FILL[r.district];
     return { fillColor: fill, color: "rgba(255,255,255,0.22)", weight: 0.75,
-             fillOpacity: on ? 0.18 : 0.03, opacity: on ? 0.5 : 0.08 };
+             fillOpacity: r ? 0.18 : 0.03, opacity: r ? 0.5 : 0.08 };
   };
 
   const onEachFeature = (feat: RegionFeature, layer: Layer) => {
     const r = byCode.get(feat.properties.code);
     // Only Path layers carry setStyle; GeoJSON polygons always are, but narrow
     // rather than assert so a non-path layer cannot throw at runtime.
-    if (!r || !visible.includes(r) || !(layer instanceof Path)) return;
+    if (!r || !(layer instanceof Path)) return;
     layer.on({
       mouseover: () => layer.setStyle({ weight: 1.5, color: "#fff", fillOpacity: 0.32 }),
       mouseout:  () => layer.setStyle(geoStyle(feat)),
@@ -117,7 +109,7 @@ export default function RussiaMap({ height = 560, activeFD, search, mode, onSele
           maxNativeZoom={TILE_MAX_NATIVE_ZOOM}
         />
         {geo && (
-          <GeoJSON key={`${mode}-${q}-${[...activeFD].join()}`} data={geo} style={geoStyle} onEachFeature={onEachFeature} />
+          <GeoJSON key={layerKey} data={geo} style={geoStyle} onEachFeature={onEachFeature} />
         )}
         {visible.map(r => {
           const fill = mode === "esg" ? esgColor(r.esgScore) : FD_COLORS[r.district];

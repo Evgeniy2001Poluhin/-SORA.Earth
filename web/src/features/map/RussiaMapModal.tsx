@@ -40,8 +40,16 @@ export default function RussiaMapModal({
     : null;
   const enrichedRegions = useMemo(() => enrichRegions(apiRegions), [apiRegions]);
 
-  const selected = enrichedRegions.find(r => r.code === selectedCode && activeFD.has(r.district)
-    && [r.name, r.capital].some(label => label.toLowerCase().includes(search.trim().toLowerCase())));
+  // Match before filtering districts: disabling Siberia must not turn
+  // an exact search for Омск into a selection of Костромская область.
+  const matches = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const exact = query && enrichedRegions.some(r =>
+      r.name.toLowerCase() === query || r.capital.toLowerCase() === query);
+    return enrichedRegions.filter(r => activeFD.has(r.district) && [r.name, r.capital].some(label =>
+      exact ? label.toLowerCase() === query : label.toLowerCase().includes(query)));
+  }, [activeFD, enrichedRegions, search]);
+  const selected = matches.find(r => r.code === selectedCode);
 
   useEffect(() => {
     if (!open) return;
@@ -73,9 +81,6 @@ export default function RussiaMapModal({
       return next;
     });
   };
-
-  const matches = enrichedRegions.filter(r => activeFD.has(r.district)
-    && [r.name, r.capital].some(label => label.toLowerCase().includes(search.trim().toLowerCase())));
 
   if (!open) return null;
 
@@ -219,11 +224,9 @@ export default function RussiaMapModal({
           <div style={{ flex: 1, minWidth: 0 }}>
             <RussiaMap
               height="100%"
-              activeFD={activeFD}
-              search={search}
               mode={mode}
               onSelect={(r) => setSelectedCode(r.code)}
-              regions={enrichedRegions}
+              visible={matches}
               selectedCode={selected?.code}
             />
           </div>

@@ -65,3 +65,30 @@ it("does not paint or present fallback numbers as regional measurements", async 
   expect(card.queryByText("82.6")).toBeNull();
   expect(card.getByText("RU-MOW")).toBeVisible();
 });
+
+it("prefers an exact capital or region over substrings and never substitutes another district", async () => {
+  routeFetch([["GET", path, () => jsonResponse(reply)]]);
+  renderWithQuery(ui(true));
+  const search = screen.getByRole("textbox", {name:"Поиск региона или столицы"});
+  const look = (value: string) => {
+    fireEvent.change(search, {target:{value}});
+    fireEvent.keyDown(search, {key:"Enter"});
+  };
+  look("омск");
+  expect(screen.getByText("RU-OMS")).toBeVisible();
+  expect(screen.getByText("Показано 1 из 85")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:"СФО"}));
+  look(" Омская область ");
+  expect(screen.getByText("Нет совпадений")).toBeVisible();
+  expect(screen.queryByRole("complementary")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"СФО"}));
+  look("ТОМСК");
+  expect(screen.getByText("RU-TOM")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:"Закрыть карточку региона"}));
+  look("омс");
+  expect(screen.queryByRole("complementary")).toBeNull();
+  look("Омская область");
+  expect(screen.getByText("RU-OMS")).toBeVisible();
+  look("Москва");
+  await screen.findByText("82.6");
+});
