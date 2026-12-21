@@ -1,147 +1,133 @@
-"""A/B model comparison — v1 vs v2 vs v2_calibrated."""
+"""Descriptive model comparisons on a deterministic training sample."""
 import io
+import os
+import pickle
 
-from fastapi import Response
-import os, pickle, json
 import numpy as np
-import pandas as pd
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
-from sklearn.metrics import accuracy_score, f1_score, roc_auc_score, brier_score_loss, log_loss
-from sklearn.model_selection import train_test_split
+from fastapi import APIRouter, HTTPException, Response
+from sklearn.metrics import accuracy_score, brier_score_loss, f1_score, log_loss, roc_auc_score
 
-from app.paths import data_dir, models_dir
+from app.api.calibration import _comparison_pair, _serving_forest, chart_predictions, training_sample
+from app.api.evaluate import NO_STORE
+from app.paths import data_dir, seed_dir
 
 router = APIRouter(prefix="/model", tags=["ab-comparison"])
 
-# Maximum rows to evaluate (performance bound: each endpoint <15s)
 MAX_AB_COMPARISON_ROWS = 200
+_STYLE = {
+    "rf_v1": ("RF v1", "#195b92"),
+    "stacking_v2": ("Base v2", "#ac5608"),
+    "rf_v1_calibrated": ("Calibrated RF v1", "#007957"),
+}
+
+
+def _seed_calibrator(current):
+    # The optional seed artifact cannot be paired with an activated run's scaler.
+    if getattr(getattr(current, "source", None), "source", None) != "seed":
+        return None
+    try:
+        try:
+            stream = open(os.path.join(seed_dir(), "rf_model_cal.pkl"), "rb")
+        except FileNotFoundError:
+            return None
+        with stream:
+            model = pickle.load(stream)
+        if not callable(getattr(model, "predict_proba", None)):
+            raise ValueError
+        return model
+    except (AttributeError, LookupError, TypeError, ValueError, ArithmeticError, RuntimeError,
+            ImportError, OSError, EOFError, pickle.UnpicklingError):
+        raise HTTPException(503, "Model comparison unavailable", headers=NO_STORE) from None
+
+
+def _comparison():
+    import app.main as m
+    from app.api.predict import _snapshot_threshold
+
+    current = m.champion
+    forest, scaler = _serving_forest(current)
+    threshold = _snapshot_threshold(current)
+    ensemble = m.ensemble_model_v2
+    # Compare the pre-calibration predictor. This chart has no calibrated-v2 series.
+    base = _comparison_pair(ensemble)[0] if hasattr(ensemble, "calibrated_classifiers_") else ensemble
+    calibrated = _seed_calibrator(current)
+    sample = training_sample(m, data_dir(), MAX_AB_COMPARISON_ROWS, scaler, use_v2=base is not None)
+    predictions = chart_predictions(sample, {
+        "rf_v1": (forest, sample.rf_inputs),
+        "stacking_v2": (base, sample.v2_inputs),
+        "rf_v1_calibrated": (calibrated, sample.rf_inputs),
+    })
+
+    y = sample.labels
+    comparison = {}
+    for name, probs in predictions.items():
+        cutoff = .5 if name == "stacking_v2" else threshold
+        preds = (probs >= cutoff).astype(int)
+        comparison[name] = {
+            "accuracy": round(float(accuracy_score(y, preds)), 4),
+            "f1_score": round(float(f1_score(y, preds, zero_division=0)), 4),
+            "auc_roc": round(float(roc_auc_score(y, probs)), 4),
+            "brier_score": round(float(brier_score_loss(y, probs)), 4),
+            "log_loss": round(float(log_loss(y, probs)), 4),
+            "threshold": cutoff,
+            "n_samples": len(y),
+        }
+    return sample, comparison, [key for key in _STYLE if key not in comparison]
 
 
 @router.get("/ab-comparison")
-def ab_comparison():
-    """Compare RF v1, Stacking v2, Calibrated v2 on a deterministic sample of the training data (not held out)."""
-    import app.main as m
-
-    csv_path = os.path.join(data_dir(), "projects.csv")
-    if not os.path.exists(csv_path):
-        raise HTTPException(404, "Training data not found")
-
-    df = pd.read_csv(csv_path)
-    # Sample at most MAX_AB_COMPARISON_ROWS for performance
-    if len(df) > MAX_AB_COMPARISON_ROWS:
-        df = df.sample(MAX_AB_COMPARISON_ROWS, random_state=42)
-
-    from app.validators import ProjectInput as PI
-    from app.scales import social_impact_from_training
-
-    # Build features per row (keep try/except semantics), collect for batching
-    feats_v1_list, feats_v2_list, labels = [], [], []
-    for _, row in df.iterrows():
-        try:
-            # Training rows are on model scale (0-100); convert to API scale (0-10) for validator
-            p = PI(budget=row["budget"], co2_reduction=row["co2_reduction"],
-                   social_impact=social_impact_from_training(row["social_impact"]), duration_months=row["duration_months"])
-            feats_v1 = m.make_features(p)
-
-            cat = row.get("category", "Solar Energy")
-            reg = row.get("region", "Europe")
-            feats_v2 = m.make_features_v2(p, cat, reg)
-
-            feats_v1_list.append(feats_v1)
-            feats_v2_list.append(feats_v2)
-            labels.append(int(row["success"]))
-        except Exception:
-            continue
-
-    if len(labels) < 20:
-        raise HTTPException(500, "Not enough samples")
-
-    # Batch predictions: concat frames, call each model once
-    X_v1 = pd.concat(feats_v1_list, ignore_index=True)
-    X_v2 = pd.concat(feats_v2_list, ignore_index=True)
-    y = np.array(labels)
-
-    # RF v1: batch predict
-    probs_v1 = m.rf_model.predict_proba(X_v1)[:, 1]
-
-    # Ensemble v2: batch predict
-    probs_v2 = m.ensemble_model_v2.predict_proba(X_v2)[:, 1] if m.ensemble_model_v2 else probs_v1
-
-    # Calibrated RF: batch predict
-    cal_path = os.path.join(models_dir(), "rf_model_cal.pkl")
-    if os.path.exists(cal_path):
-        with open(cal_path, "rb") as f:
-            cal = pickle.load(f)
-        probs_cal = cal.predict_proba(X_v1)[:, 1]
-    else:
-        probs_cal = probs_v1
-
-    # Build results DataFrame
-    rdf = pd.DataFrame({
-        "y": y,
-        "pr_v1": probs_v1,
-        "pr_v2": probs_v2,
-        "pr_cal": probs_cal,
-    })
-
-    comparison = {}
-    for name, col, threshold in [
-        ("rf_v1", "pr_v1", m.best_threshold),
-        ("stacking_v2", "pr_v2", 0.5),
-        ("rf_v1_calibrated", "pr_cal", m.best_threshold),
-    ]:
-        probs = rdf[col].values
-        preds = (probs >= threshold).astype(int)
-        comparison[name] = {
-            "accuracy": round(accuracy_score(y, preds), 4),
-            "f1_score": round(f1_score(y, preds, zero_division=0), 4),
-            "auc_roc": round(roc_auc_score(y, probs), 4),
-            "brier_score": round(brier_score_loss(y, probs), 4),
-            "log_loss": round(log_loss(y, probs), 4),
-            "threshold": threshold,
-            "n_samples": len(y),
-        }
-
-    return {"models": comparison, "winner": max(comparison, key=lambda k: comparison[k]["auc_roc"])}
+def ab_comparison(response: Response):
+    """Report a unique lead only at the displayed precision and only for this sample."""
+    sample, models, missing = _comparison()
+    response.headers.update(sample.headers(missing))
+    highest = max(row["auc_roc"] for row in models.values())
+    leaders = [key for key, row in models.items() if row["auc_roc"] == highest]
+    return {
+        "models": models,
+        "unavailable_models": missing,
+        "evaluation_scope": "training-sample",
+        "synthetic_samples": sample.synthetic,
+        "unclassified_samples": sample.unclassified,
+        "winner": leaders[0] if len(models) > 1 and len(leaders) == 1 else None,
+        "winner_basis": "training_sample_auc_roc",
+    }
 
 
 @router.get("/ab-comparison/plot")
 def ab_comparison_plot():
-    """Bar chart comparing model metrics."""
-    import app.main as m
-    # A bare Figure, never registered with pyplot (see app/pyplot_lock.py).
+    """Only real series are drawn. A GET never writes a plot to the dataset."""
     from matplotlib.figure import Figure
 
-    data = ab_comparison()
-    models = data["models"]
+    sample, models, missing = _comparison()
     metrics = ["accuracy", "f1_score", "auc_roc"]
-
-    fig = Figure(figsize=(10, 6))
+    fig = Figure(figsize=(11, 6), facecolor="#f7fafb")
     ax = fig.subplots()
+    fig.text(.06, .93, "Model comparison", fontsize=18, weight="bold", color="#163447")
+    fig.text(.06, .875, sample.caption(), fontsize=11, color="#395669")
+    footer = "Training data only. Performance on new projects remains unverified."
+    if missing:
+        footer += "    Unavailable: " + ", ".join(_STYLE[key][0] for key in missing)
+    fig.text(.06, .04, footer, fontsize=10, color="#475764")
     x = np.arange(len(metrics))
-    width = 0.25
-    colors = ["#e74c3c", "#3498db", "#2ecc71"]
+    width = min(.32, .78 / len(models))
+    for i, (name, row) in enumerate(models.items()):
+        label, color = _STYLE[name]
+        values = [row[key] for key in metrics]
+        centers = x + (i - (len(models) - 1) / 2) * width
+        bars = ax.bar(centers, values, width * .92, label=label, color=color)
+        ax.bar_label(bars, fmt="%.4f", padding=4, fontsize=9)
 
-    for i, (name, vals) in enumerate(models.items()):
-        values = [vals[m] for m in metrics]
-        bars = ax.bar(x + i * width, values, width, label=name.replace("_", " ").title(), color=colors[i])
-        for bar, val in zip(bars, values):
-            ax.text(bar.get_x() + bar.get_width()/2., bar.get_height() + 0.005,
-                    f'{val:.3f}', ha='center', va='bottom', fontsize=9)
-
-    ax.set_ylabel("Score", fontsize=12)
-    ax.set_title("Model A/B Comparison", fontsize=14, fontweight="bold")
-    ax.set_xticks(x + width)
-    ax.set_xticklabels([m.replace("_", " ").title() for m in metrics])
-    ax.legend()
+    ax.set_ylabel("Score", fontsize=11)
+    ax.set_xticks(x, ["Accuracy", "F1 score", "ROC AUC"])
+    ax.legend(loc="lower center", bbox_to_anchor=(.5, 1), frameon=False, ncol=len(models))
     ax.set_ylim(0, 1.1)
-    ax.grid(True, alpha=0.3, axis="y")
-
-    fig.tight_layout()
-    # Rendered into memory: a GET does not rewrite a tracked file in data/.
+    ax.set_axisbelow(True)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(True, color="#dce5eb", axis="y")
+    fig.tight_layout(rect=(.02, .09, .98, .85))
     png = io.BytesIO()
     fig.savefig(png, format="png", dpi=150, bbox_inches="tight")
-
-    return Response(png.getvalue(), media_type="image/png",
-                    headers={"Content-Disposition": 'attachment; filename="ab_comparison.png"'})
+    return Response(png.getvalue(), media_type="image/png", headers={
+        **sample.headers(missing),
+        "Content-Disposition": 'attachment; filename="ab_comparison.png"',
+    })

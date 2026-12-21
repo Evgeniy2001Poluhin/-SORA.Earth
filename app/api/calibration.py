@@ -161,6 +161,7 @@ def reliability_diagram():
     """Visualize the training sample only. No holdout or independent outcomes."""
     import app.main as m
     from matplotlib.figure import Figure
+    from matplotlib.ticker import MaxNLocator
     from sklearn.calibration import calibration_curve
     from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 
@@ -204,6 +205,7 @@ def reliability_diagram():
     left.plot([0, 1], [0, 1], "--", color="#667a88", linewidth=1.2, label="Perfect calibration")
     left.set(xlabel="Mean predicted probability", ylabel="Observed fraction of positive labels",
              xlim=(-.02, 1.02), ylim=(-.02, 1.02))
+    right.yaxis.set_major_locator(MaxNLocator(integer=True))
     right.set(xlabel="Predicted probability", ylabel="Rows per bin", xlim=(-.02, 1.02))
     for axis, title in ((left, "Observed vs. predicted"), (right, "Prediction distribution")):
         axis.set_title(title, fontsize=12, loc="left", fontweight="bold", pad=12)
