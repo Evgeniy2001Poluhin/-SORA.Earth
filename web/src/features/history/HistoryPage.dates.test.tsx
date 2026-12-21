@@ -15,12 +15,50 @@ describe("UTC history calendar filters", () => {
     expect(screen.queryByText("No evaluations match the current filters.")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["MED", { risk_level: "Low" }],
+    ["MED", { risk_level: null }],
+    ["from", { saved_at_utc: null, created_at: "2026-12-03T10:00:00Z" }],
+    ["from", { saved_at_utc: "2026-12-02T23:59:59.999999Z" }],
+    ["through", { saved_at_utc: "2026-12-04T00:00:00+00:00" }],
+    ["through", { saved_at_utc: "2026-02-31T12:00:00Z" }],
+  ] as const)("withholds a %s page with a mismatched row %j until a valid retry", async (filter, mismatch) => {
+    const key = filter === "MED" ? "risk_level" : filter === "from" ? "date_from" : "date_to";
+    const seen: (string | null)[] = [];
+    routeFetch([["GET", /^\/api\/v1\/history\?/, ({ url }) => {
+      const params = new URL(url, "http://localhost").searchParams;
+      const row = { id: 1, total_score: 60, risk_level: "Med", saved_at_utc: "2026-12-03T00:00:00+00:00" };
+      if (!params.has(key)) return jsonResponse({ items: [row], total: 1, limit: 20, offset: 0 });
+      seen.push(params.get(key));
+      const second = { id: 2, total_score: 80, risk_level: "medium", saved_at_utc: "2026-12-03T23:59:59.999999Z" };
+      const items = [row, seen.length === 1 ? { ...second, ...mismatch, name: "Out of scope" }
+        : { ...second, name: "Verified" }];
+      return jsonResponse({ items, total: 2, limit: 20, offset: 0 });
+    }]]);
+    renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);
+    await screen.findByText("1 evaluation");
+    if (filter === "MED") fireEvent.click(screen.getByRole("button", { name: filter }));
+    else fireEvent.change(screen.getByLabelText(`Saved ${filter} (UTC)`), { target: { value: "2026-12-03" } });
+
+    await waitFor(() => expect(screen.queryByRole("alert") || screen.queryByText("Out of scope")).toBeTruthy());
+    expect(screen.queryByText("Out of scope")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(/incomplete|unreadable/i);
+    expect(screen.getByText("page average score —")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Retry history" }));
+    expect(await screen.findByText("Verified")).toBeVisible();
+    expect(screen.getByText("page average score 70.0")).toBeVisible();
+    const expected = filter === "MED" ? "MED" : "2026-12-03";
+    expect(seen).toEqual([expected, expected]);
+  });
+
   function renderHistory(total: number) {
     const fetch = routeFetch([["GET", /^\/api\/v1\/history\?/, ({ url }) => {
       const params = new URL(url, "http://localhost").searchParams;
       const offset = Number(params.get("offset"));
       const count = params.has("date_from") || params.has("date_to") ? 1 : total;
-      const items = Array.from({ length: Math.min(20, count - offset) }, (_, i) => ({ id: offset + i + 1 }));
+      const items = Array.from({ length: Math.min(20, count - offset) }, (_, i) => ({
+        id: offset + i + 1, saved_at_utc: "2026-12-03T23:59:59.999999Z", risk_level: params.get("risk_level"),
+      }));
       return jsonResponse({ items, total: count, limit: 20, offset });
     }]]);
     renderWithQuery(<MemoryRouter><HistoryPage /></MemoryRouter>);

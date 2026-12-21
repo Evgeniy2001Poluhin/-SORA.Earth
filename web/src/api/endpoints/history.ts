@@ -1,6 +1,7 @@
 import { api, ApiError, apiStream, hasDownloadHeaders, IncompleteResponseError } from "../client";
 import { session } from "@/lib/session";
 import { isEsgScore } from "@/lib/format";
+import { isUtcTimestamp } from "@/lib/formatSavedAt";
 import { isMock } from "../mock";
 
 /**
@@ -255,6 +256,23 @@ function validRecordedFields(row: HistoryItem): boolean {
     && (row.risk_advice_conflict == null || typeof row.risk_advice_conflict === "boolean");
 }
 
+// The history calendar selects whole UTC days. Keep microseconds intact at
+// midnight, and never infer a timezone for an older record from created_at.
+// Exact timestamp bounds (with optional offsets) are handled by the API.
+function matchesHistoryFilters(row: HistoryItem, p: HistoryParams): boolean {
+  if (p.risk_level) {
+    const risk = row.risk_level?.toUpperCase();
+    if (risk !== p.risk_level && !(p.risk_level === "MED" && risk === "MEDIUM")) return false;
+  }
+  if (p.date_from || p.date_to) {
+    if (!isUtcTimestamp(row.saved_at_utc)) return false;
+    const day = row.saved_at_utc.slice(0, 10);
+    if (p.date_from?.length === 10 && day < p.date_from) return false;
+    if (p.date_to?.length === 10 && day > p.date_to) return false;
+  }
+  return true;
+}
+
 // Even a well-formed partial response can carry the expected ID or note.
 // Only a complete response may enter the cache or confirm a write.
 async function historyJson<T>(path: string, init: RequestInit): Promise<T> {
@@ -395,14 +413,13 @@ export const historyApi = {
           page.offset !== offset || page.limit !== limit ||
           (offset > 0 && offset >= page.total) || !Array.isArray(page.items) ||
           page.items.length !== Math.min(limit, page.total - offset) ||
-          !page.items.every(validRecordedFields)) {
+          !page.items.every(row => validRecordedFields(row) && matchesHistoryFilters(row, p))) {
         throw new IncompleteHistoryError();
       }
       return page;
     }
-    let f = ITEMS.slice();
+    let f = ITEMS.filter(row => matchesHistoryFilters(row, p));
     if (p.region) f = f.filter((x) => x.region === p.region);
-    if (p.risk_level) f = f.filter((x) => x.risk_level === p.risk_level);
     if (p.min_score) f = f.filter((x) => (x.total_score ?? -1) >= p.min_score!);
     if (p.max_score) f = f.filter((x) => (x.total_score ?? 101) <= p.max_score!);
     const off = p.offset || 0, lim = p.limit || 20;
