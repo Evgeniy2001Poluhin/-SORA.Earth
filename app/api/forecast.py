@@ -1,7 +1,6 @@
 """Time series forecasting API with model caching and async execution."""
 
 import asyncio
-import hashlib
 import math
 from numbers import Real
 import json
@@ -29,6 +28,7 @@ from app.schemas import (
     LstmStatusUnavailable,
 )
 from app.services.forecasting import ModelRegistry, forecast_cache
+from app.services.forecasting.cache import series_fingerprint as _series_fingerprint
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["forecast"])
@@ -89,7 +89,7 @@ def _query_time_series(db: Session, metric: str) -> pd.DataFrame:
 def _fit_and_predict(model_name: str, metric: str, df: pd.DataFrame, horizon: int, country: str = None):
     """Fit model (with cache check) and predict. Runs in thread pool."""
     # Check cache first
-    cached = forecast_cache.get_fitted_model(model_name, metric, df)
+    cached = forecast_cache.get_fitted_model(model_name, metric, df, country=country)
     if cached:
         log.debug(f"Using cached {model_name} model")
         return cached.predict(horizon)
@@ -101,7 +101,7 @@ def _fit_and_predict(model_name: str, metric: str, df: pd.DataFrame, horizon: in
 
     log.info(f"Fitting {model_name} on {len(df)} samples for metric={metric}")
     forecaster.fit(df, target_col="y", country=country)
-    forecast_cache.store_fitted_model(model_name, metric, df, forecaster)
+    forecast_cache.store_fitted_model(model_name, metric, df, forecaster, country=country)
     log.info(f"{model_name} fit complete, predicting horizon={horizon}")
     return forecaster.predict(horizon)
 
@@ -511,26 +511,6 @@ def get_latest_forecast_metrics(
         }
 
     return result
-
-
-def _series_fingerprint(df: pd.DataFrame) -> tuple:
-    """Identify the exact frame the ensemble fit would be given.
-
-    Row count, first and last `ds`, and a SHA-256 over the column names, the row
-    order and every value of `ds`, `y` and `is_observed` (when present). The
-    digest is what makes the key exact: two frames of the same length and the
-    same endpoints but a different value in the middle are different series.
-    """
-    digest = hashlib.sha256()
-    digest.update(repr(tuple(str(c) for c in df.columns)).encode())
-    if len(df) == 0:
-        return (0, None, None, digest.hexdigest())
-    ds = pd.to_datetime(df["ds"]).to_numpy(dtype="datetime64[ns]").view("int64")
-    digest.update(ds.tobytes())
-    digest.update(df["y"].to_numpy(dtype="float64").tobytes())
-    if "is_observed" in df.columns:
-        digest.update(df["is_observed"].astype(bool).to_numpy().tobytes())
-    return (len(df), int(ds[0]), int(ds[-1]), digest.hexdigest())
 
 
 def _fit_ensemble_outcome(df: pd.DataFrame) -> dict:

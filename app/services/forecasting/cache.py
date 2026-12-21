@@ -7,10 +7,9 @@ import logging
 from typing import Optional
 from dataclasses import dataclass
 
-import numpy as np
 import pandas as pd
 
-from .base import BaseForecastModel, ForecastResult
+from .base import BaseForecastModel
 
 log = logging.getLogger(__name__)
 
@@ -32,11 +31,32 @@ class CacheEntry:
 DATA_POLICY = "scope-public-v1"
 
 
+def series_fingerprint(df: pd.DataFrame, country: Optional[str] = None) -> tuple:
+    """Identify the inputs to a fit, including the country for external regressors.
+
+    Row count, first and last `ds`, and a SHA-256 over the column names, the row
+    order and every value of `ds`, `y` and `is_observed` (when present). The
+    digest is what makes the key exact: two frames of the same length and the
+    same endpoints but a different value in the middle are different series.
+    """
+    digest = hashlib.sha256()
+    digest.update(repr(country).encode())
+    digest.update(repr(tuple(str(c) for c in df.columns)).encode())
+    if len(df) == 0:
+        return (0, None, None, digest.hexdigest())
+    ds = pd.to_datetime(df["ds"]).to_numpy(dtype="datetime64[ns]").view("int64")
+    digest.update(ds.tobytes())
+    digest.update(df["y"].to_numpy(dtype="float64").tobytes())
+    if "is_observed" in df.columns:
+        digest.update(df["is_observed"].astype(bool).to_numpy().tobytes())
+    return (len(df), int(ds[0]), int(ds[-1]), digest.hexdigest())
+
+
 class ForecastModelCache:
     """Thread-safe LRU cache for fitted forecast models.
 
     Avoids retraining when the same data is requested within the TTL window.
-    Cache key = (model_name, metric, data_hash). If data changes, cache misses
+    The key includes model, metric, country and the full series. If data changes, cache misses
     and the model is retrained.
     """
 
@@ -46,29 +66,14 @@ class ForecastModelCache:
         self._max_entries = max_entries
         self._default_ttl = default_ttl
 
-    @staticmethod
-    def _compute_data_hash(df: pd.DataFrame) -> str:
-        """Fast hash of DataFrame length + numeric tail for change detection."""
-        n = len(df)
-        numeric_cols = df.select_dtypes(include=[np.number])
-        if numeric_cols.empty:
-            tail_bytes = str(n).encode()
-        else:
-            tail = numeric_cols.tail(5) if n >= 5 else numeric_cols
-            tail_bytes = tail.to_numpy().tobytes()
-        h = hashlib.md5(usedforsecurity=False)
-        h.update(f"{n}:{list(df.columns)}".encode())
-        h.update(tail_bytes)
-        return h.hexdigest()[:12]
-
     def _cache_key(self, model_name: str, metric: str, data_hash: str) -> str:
         return f"{DATA_POLICY}:{model_name}:{metric}:{data_hash}"
 
     def get_fitted_model(
-        self, model_name: str, metric: str, df: pd.DataFrame
+        self, model_name: str, metric: str, df: pd.DataFrame, *, country: Optional[str] = None
     ) -> Optional[BaseForecastModel]:
         """Return cached fitted model if available and not expired."""
-        data_hash = self._compute_data_hash(df)
+        data_hash = series_fingerprint(df, country)[-1]
         key = self._cache_key(model_name, metric, data_hash)
 
         with self._lock:
@@ -84,10 +89,10 @@ class ForecastModelCache:
 
     def store_fitted_model(
         self, model_name: str, metric: str, df: pd.DataFrame,
-        model: BaseForecastModel, ttl: Optional[float] = None
+        model: BaseForecastModel, ttl: Optional[float] = None, *, country: Optional[str] = None
     ) -> None:
         """Store a fitted model in cache."""
-        data_hash = self._compute_data_hash(df)
+        data_hash = series_fingerprint(df, country)[-1]
         key = self._cache_key(model_name, metric, data_hash)
 
         with self._lock:

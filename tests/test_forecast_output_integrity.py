@@ -100,3 +100,48 @@ def test_linear_units(monkeypatch, metric, expected):
     assert [point.yhat for point in result.forecast] == expected
     assert [point.yhat_upper for point in result.forecast] == expected
     assert [point.yhat_lower for point in result.forecast] == expected
+
+
+@pytest.mark.parametrize("change", ["earlier", "observed", "dates", "country", "global"])
+def test_forecast_cache_requires_the_same_series_and_country(monkeypatch, change):
+    """No training. A stand-in reports the series for which it was built."""
+    from app.services.forecasting.cache import ForecastModelCache
+
+    cache = ForecastModelCache()
+    monkeypatch.setattr(forecast_api, "forecast_cache", cache)
+    calls = []
+
+    class Stub:
+        def fit(self, df, target_col, country):
+            self.identity = (df.ds.iloc[0], float(df.y.iloc[0]), bool(df.is_observed.iloc[0]), country)
+            calls.append(self.identity)
+
+        def predict(self, horizon):
+            return self.identity, horizon
+
+    monkeypatch.setattr(forecast_api.ModelRegistry, "get", lambda *args: Stub())
+    df = pd.DataFrame({
+        "ds": pd.date_range("2026-02-01", periods=12),
+        "y": [45.0] * 12,
+        "is_observed": [True] * 12,
+    })
+    country = "DE"
+    run = forecast_api._fit_and_predict
+    first, _ = run("prophet", "score", df, 14, country)
+    assert run("prophet", "score", df.copy(), 30, country) == (first, 30)
+    assert len(calls) == 1
+    other = df.copy()
+    if change == "earlier":
+        other.loc[0, "y"] = 48.0
+    elif change == "observed":
+        other.loc[0, "is_observed"] = False
+    elif change == "dates":
+        other["ds"] += pd.Timedelta(days=1)
+    else:
+        country = "FR" if change == "country" else None
+    assert run("prophet", "score", other, 14, country)[0] != first
+    assert len(calls) == 2
+    assert run("prophet", "score", df, 7, "DE") == (first, 7)
+    assert len(calls) == 2
+    assert cache.invalidate("prophet") == 2
+    assert cache.size == 0
