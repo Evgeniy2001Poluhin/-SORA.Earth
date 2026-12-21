@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import { postCalculation } from "@/api/client";
+import { ApiError, postCalculation } from "@/api/client";
+import { evaluationCountriesQuery } from "@/api/endpoints/evaluate";
 import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
 import { ProjectNumberFields } from "@/components/ProjectNumberFields";
 import { validProjectNumbers } from "@/lib/projectNumbers";
@@ -163,11 +164,36 @@ function screeningVerdict(data: CSRDResult) {
   return met;
 }
 
+function countryRejected(error: unknown) {
+  if (!(error instanceof ApiError) || error.status !== 422) return false;
+  const detail = (error.body as { detail?: unknown } | null)?.detail;
+  return Array.isArray(detail) && detail.some(item =>
+    Array.isArray(item?.loc) && item.loc.length === 2 && item.loc[0] === "body" && item.loc[1] === "country");
+}
+
+// Fetch the catalogue only on a field-specific rejection. A missing catalogue
+// must not force a new value or prevent correction by hand.
+function CountryCorrection({ choose }: { choose: (value: string) => void }) {
+  const { data, isPaused, isError } = useQuery(evaluationCountriesQuery);
+  if (isError || isPaused) return <small>Could not load supported countries. You can still type the full name.</small>;
+  if (!data) return <small role="status">Loading supported countries…</small>;
+  return (
+    <label>
+      Supported countries
+      <select value="" onChange={event => choose(event.target.value)}>
+        <option value="" disabled>Choose a country</option>
+        {Object.keys(data).sort().map(country => <option key={country} value={country}>{country}</option>)}
+      </select>
+    </label>
+  );
+}
+
 export function CompliancePage() {
   const [form, setForm] = useState(PRESETS[0].body);
   const [active, setActive] = useState("solar");
 
   const draft = useRef<HTMLFormElement>(null);
+  const countryInput = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const missingName = !form.project_name.trim();
   const missingCountry = !form.country.trim();
@@ -186,14 +212,15 @@ export function CompliancePage() {
   // Each edit and preset creates a fresh draft. An older response belongs
   // only to the immutable object submitted by that click.
   const changed = mut.variables != null && mut.variables !== form;
+  const rejected = !changed && countryRejected(mut.error);
   const verdict = !changed && mut.data ? screeningVerdict(mut.data) : null;
 
   useEffect(() => {
     // Don't take focus back from a user who has moved on during the request.
-    if (!changed && mut.data && (document.activeElement === document.body || draft.current?.contains(document.activeElement))) {
-      heading.current?.focus();
-    }
-  }, [changed, mut.data]);
+    if (changed || (document.activeElement !== document.body && !draft.current?.contains(document.activeElement))) return;
+    if (rejected) countryInput.current?.focus();
+    else if (mut.data) heading.current?.focus();
+  }, [changed, mut.data, rejected]);
 
   const verifiedWeights = verdict === null ? undefined : mut.data?.weights;
 
@@ -249,10 +276,20 @@ export function CompliancePage() {
           </div>
           <div className="cmp-field">
             <label htmlFor="csrd-country">Country</label>
-            <input id="csrd-country" required value={form.country}
-              aria-invalid={missingCountry} aria-describedby={missingCountry ? "csrd-country-error" : undefined}
+            <input id="csrd-country" ref={countryInput} required value={form.country}
+              aria-invalid={missingCountry || rejected}
+              aria-describedby={missingCountry || rejected ? "csrd-country-error" : undefined}
               onChange={e => update("country", e.target.value)} />
-            {missingCountry && <small id="csrd-country-error" role="alert">Enter a country, e.g. France.</small>}
+            {(missingCountry || rejected) && (
+              <small id="csrd-country-error" role="alert">
+                {rejected ? "Country not accepted. Check the full English name and capitalization, e.g. France."
+                  : "Enter a country, e.g. France."}
+              </small>
+            )}
+            {rejected && <CountryCorrection choose={value => {
+              update("country", value);
+              countryInput.current?.focus();
+            }} />}
           </div>
           <label>
             Category
@@ -355,7 +392,7 @@ export function CompliancePage() {
         </motion.section>
       )}
 
-      {!changed && mut.error && (
+      {!changed && !rejected && mut.error && (
         <div className="err" role="alert">
           {mut.error instanceof OfflineCalculationError ? mut.error.message
             : "Could not confirm the screening result. Check the project inputs and try again."}

@@ -381,3 +381,63 @@ describe("screening flags are prompts, not findings about project records", () =
     expect(flag.closest(".cat")).toHaveTextContent("Which project records address this screening flag?");
   });
 });
+
+describe("recovery after a country rejection", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  const countryError = { detail: [{ loc: ["body", "country"], msg: "private diagnostic" }] };
+
+  it("offers supported spellings without replacing the draft or resubmitting it", async () => {
+    let count = 0;
+    const spy = routeFetch([
+      ["POST", "/api/v1/compliance/csrd", () => ++count === 1 ? jsonResponse(countryError, 422) : jsonResponse(forest)],
+      ["GET", "/api/v1/countries", () => jsonResponse({ France: "Europe", Canada: "North America" })],
+    ]);
+    const { container } = renderWithQuery(<CompliancePage />);
+    const user = userEvent.setup();
+    const country = screen.getByLabelText("Country");
+    await user.clear(country);
+    await user.type(country, "france{Enter}");
+    const select = await screen.findByRole("combobox", { name: "Supported countries" });
+    expect(country).toHaveValue("france");
+    expect(country).toHaveAttribute("aria-invalid", "true");
+    expect(country).toHaveAccessibleDescription(/country/i);
+    expect(container).not.toHaveTextContent("private diagnostic");
+    expect(select).toHaveValue("");
+    await user.selectOptions(select, "France");
+    expect(country).toHaveFocus();
+    expect(country).toHaveValue("France");
+    expect(country).toHaveAttribute("aria-invalid", "false");
+    expect(count).toBe(1);
+    await user.keyboard("{Enter}");
+    await screen.findByText("Solar Farm France");
+    expect(callsOf(spy).filter(c => c.method === "POST").map(c => c.body)).toEqual([
+      expect.objectContaining({ country: "france" }), expect.objectContaining({ country: "France" }),
+    ]);
+  });
+
+  it("keeps manual correction available if the country list is incomplete", async () => {
+    routeFetch([
+      ["POST", "/api/v1/compliance/csrd", () => jsonResponse(countryError, 422)],
+      ["GET", "/api/v1/countries", () => jsonResponse({ France: "Europe" }, 206)],
+    ]);
+    renderWithQuery(<CompliancePage />);
+    await runCheck();
+    await screen.findByText(/Could not load supported countries/i);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByLabelText("Country")).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Reforestation" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([422, 500])("does not label an unrelated %i error as a country rejection", async status => {
+    const spy = routeFetch([["POST", "/api/v1/compliance/csrd", () => jsonResponse(
+      status === 422 ? { detail: [{ loc: ["body", "budget_usd"] }] } : countryError, status,
+    )]]);
+    renderWithQuery(<CompliancePage />);
+    await runCheck();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm");
+    expect(screen.getByLabelText("Country")).toHaveAttribute("aria-invalid", "false");
+    expect(callsOf(spy)).toHaveLength(1);
+  });
+});
