@@ -291,15 +291,22 @@ async def evaluate_project(
             "supported_indicators": sorted(MACRO_INPUT_UNITS),
         }, headers=NO_STORE)
 
+    # Capture the threshold before any model or context call can trigger a reload.
+    from app.main import best_threshold, champion, rf_model
+
     calculation_context = []
     if use_macro:
         result = _macro_esg_from_payload(payload, calculation_context_out=calculation_context)
         # No model computed this probability: it is a formula over the payload.
         model_version = "formula:macro"
     else:
+        # A partially published reload must still follow the unknown-provenance path.
+        snapshot_model = champion if champion is not None and champion.model is rf_model else None
+        if snapshot_model is not None:
+            best_threshold = snapshot_model.best_threshold
         provenance = []
         result = calculate_esg(project, region_name, provenance_out=provenance,
-                               calculation_context_out=calculation_context)
+                               calculation_context_out=calculation_context, model_snapshot=snapshot_model)
         model_version = provenance[0] if provenance else "unknown"
 
     latency_ms = round((time.perf_counter() - start) * 1000, 2)
@@ -330,7 +337,6 @@ async def evaluate_project(
         if snapshot is None:
             raise HTTPException(status_code=503, detail="Calculation provenance could not be recorded", headers=NO_STORE)
         # The evaluation and its prediction log are committed together.
-        from app.main import best_threshold
         try:
             evaluation_id = save_evaluation(
                 owner_user_id=uuid.UUID(caller.user_id),

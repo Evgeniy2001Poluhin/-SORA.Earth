@@ -181,6 +181,34 @@ def test_a_champion_replaced_after_the_prediction_does_not_rename_the_row(save, 
     assert row.model_version == "active:" + RUN
 
 
+def test_reload_before_save_keeps_the_threshold_of_the_scoring_model(save, serving, monkeypatch):
+    from dataclasses import replace
+    from app.api import evaluate
+
+    runtime = _real_main()
+    original = _Model(p=0.6)
+    serving(original, ModelSource("active", run_id=RUN))
+    monkeypatch.setattr(runtime, "champion", replace(runtime.champion, best_threshold=0.4))
+    monkeypatch.setattr(runtime, "best_threshold", 0.4)
+
+    def reload_after_calculation(_country):
+        replacement = _Model(p=0.1)
+        serving(replacement, ModelSource("active", run_id=OTHER_RUN))
+        monkeypatch.setattr(runtime, "champion", replace(runtime.champion, best_threshold=0.8))
+        monkeypatch.setattr(runtime, "best_threshold", 0.8)
+        return None
+
+    monkeypatch.setattr(evaluate.external_data, "get_country_context", reload_after_calculation)
+    response = save(_project())
+    assert response.status_code == 201, response.text
+    assert runtime.champion.source.run_id == OTHER_RUN
+    assert runtime.best_threshold == 0.8
+    row = save.last_row()
+    assert row.model_version == "active:" + RUN
+    assert row.probability == pytest.approx(60.0)
+    assert row.prediction == 1
+
+
 def test_a_reload_half_done_is_recorded_as_unknown(save, monkeypatch):
     """`reload_champion` assigns `rf_model` before `champion`; in between, nobody knows."""
     old, new = _Model(p=0.6), _Model(p=0.4)
