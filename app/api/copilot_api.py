@@ -1,14 +1,18 @@
 """Co-Pilot API with smart template-based explanations, RAG + Compliance Sentinel."""
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+import asyncio
+import json
 import logging
-from app.auth import require_auth
-# Copilot sessions live in data/sessions.db with no owner column, so every
-# session is readable by every signed-in caller. The specialist role is kept off
-# every route that writes or reads one (app/auth.py:refuse_specialist)
-# until sessions have an owner; /copilot/health stays open.
-from app.auth import refuse_specialist
+from contextlib import contextmanager
+from typing import Any, Dict, List, Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.auth import UserInfo, refuse_specialist, require_auth
+from app.services import sessions
 from app.services.copilot import (
     explain_prediction,
     health as copilot_health,
@@ -20,7 +24,14 @@ from app.services.copilot import (
 from starlette.concurrency import iterate_in_threadpool
 from app.services.compliance import check as compliance_check
 
-router = APIRouter()
+_PRIVATE = {"Cache-Control": "private, no-store"}
+
+
+def _private_response(response: Response):
+    response.headers.update(_PRIVATE)
+
+
+router = APIRouter(dependencies=[Depends(_private_response)])
 log = logging.getLogger(__name__)
 
 class CopilotRequest(BaseModel):
@@ -110,17 +121,51 @@ def _scan_text(base):
         collect(value)
     return " ".join(p for p in parts if p).strip()
 
-@router.post("/copilot/explain", dependencies=[Depends(refuse_specialist)])
-def explain(payload: CopilotRequest, k: int = Query(4, ge=1, le=8)):
+
+@contextmanager
+def _history():
+    try:
+        yield
+    except sessions.ChatNotFound:
+        raise HTTPException(404, "session not found", headers=_PRIVATE) from None
+    except SQLAlchemyError:
+        # Database exceptions can include bound parameters containing conversations.
+        raise HTTPException(503, "Chat history unavailable", headers=_PRIVATE) from None
+
+
+def _chat_owner(user: UserInfo = Depends(require_auth)) -> UUID:
+    refuse_specialist(user)
+    return UUID(user.user_id)
+
+
+def _explain_owner(user: Optional[UserInfo], sid: Optional[str]) -> Optional[UUID]:
+    if user is None:
+        if sid is not None:
+            raise HTTPException(401, "Not authenticated", headers={"WWW-Authenticate": "Bearer"})
+        return None
+    owner = UUID(user.user_id)
+    if sid is not None:
+        with _history():
+            sessions.check_session(owner, sid)
+    return owner
+
+
+@router.post("/copilot/explain")
+def explain(
+    payload: CopilotRequest, k: int = Query(4, ge=1, le=8),
+    user: Optional[UserInfo] = Depends(refuse_specialist),
+):
+    owner = _explain_owner(user, payload.session_id)
     base = explain_prediction(probability=payload.probability, features=payload.features, shap_values=payload.shap_values, project=payload.project, model_version=payload.model_version or "v5")
     q = _build_rag_query(payload.probability, payload.features)
     sources = _retrieve_sources(q, k=k)
     if isinstance(base, dict):
+        base.pop("session_id", None)
         base["sources"] = sources
         base["rag_query"] = q
         scan_text = _scan_text(base)
         base["compliance"] = compliance_check(scan_text) if scan_text else dict(_NO_TEXT_VERDICT)
-        sid = _persist_explain(payload, base, sources)
+        sid = _persist_explain(payload, base, sources, owner)
         if sid:
             base["session_id"] = sid
     return base
@@ -138,18 +183,16 @@ def health():
 
 
 
-from fastapi.responses import StreamingResponse
-import asyncio, json
 _SPEED_MAP = {"fast": 0.015, "normal": 0.035, "slow": 0.08}
 
 
-@router.post("/copilot/explain/stream", dependencies=[Depends(refuse_specialist)])
-async def explain_stream(payload: CopilotRequest, k: int = Query(4, ge=1, le=8), speed: str = Query("normal")):
-    """SSE streaming variant of /copilot/explain.
-
-    Uses smart template-based explanations with word-by-word streaming effect.
-    No LLM required - templates are selected based on probability level and top negative factor.
-    """
+@router.post("/copilot/explain/stream")
+def explain_stream(
+    payload: CopilotRequest, k: int = Query(4, ge=1, le=8), speed: str = Query("normal"),
+    user: Optional[UserInfo] = Depends(refuse_specialist),
+):
+    """Complete any history write before returning the first SSE event."""
+    owner = _explain_owner(user, payload.session_id)
     use_hf = False  # HuggingFace removed, always use templates
     # With HF we stream the summary live, so skip the (blocking) enrichment call here.
     base = explain_prediction(
@@ -170,7 +213,6 @@ async def explain_stream(payload: CopilotRequest, k: int = Query(4, ge=1, le=8),
 
     async def gen():
         yield "data: " + json.dumps({"type": "meta", "probability": payload.probability, "rag_query": q, "session_id": sid}) + "\n\n"
-        summary_text = ""
         if use_hf:
             yield "data: " + json.dumps({"type": "section", "name": "executive_summary"}) + "\n\n"
             try:
@@ -179,14 +221,12 @@ async def explain_stream(payload: CopilotRequest, k: int = Query(4, ge=1, le=8),
                 async for text in iterate_in_threadpool(stream_explanation_hf(
                     base, payload.features, payload.project, payload.probability,
                 )):
-                    summary_text += text
                     yield "data: " + json.dumps({"type": "token", "value": text}) + "\n\n"
             except Exception as e:
                 log.warning("HuggingFace stream failed: %s", e)
                 err = f"[Co-Pilot LLM unavailable: {e}]"
                 yield "data: " + json.dumps({"type": "token", "value": err}) + "\n\n"
         elif exs:
-            summary_text = exs
             yield "data: " + json.dumps({"type": "section", "name": "executive_summary"}) + "\n\n"
             for w in exs.split(" "):
                 yield "data: " + json.dumps({"type": "token", "value": w + " "}) + "\n\n"
@@ -196,64 +236,44 @@ async def explain_stream(payload: CopilotRequest, k: int = Query(4, ge=1, le=8),
             for w in rec.split(" "):
                 yield "data: " + json.dumps({"type": "token", "value": w + " "}) + "\n\n"
                 await asyncio.sleep(_SPEED_MAP.get(speed, 0.035))
-        # Persist after the summary is known so the streamed narrative is saved to the session.
-        if summary_text and isinstance(base, dict):
-            base["executive_summary"] = summary_text
         yield "data: " + json.dumps({"type": "done", "sources": sources, "compliance": compliance}) + "\n\n"
 
-    sid = _persist_explain(payload, base, sources)
-    return StreamingResponse(gen(), media_type="text/event-stream")
+    sid = _persist_explain(payload, base, sources, owner)
+    return StreamingResponse(gen(), media_type="text/event-stream", headers=_PRIVATE)
 
 
-# --- Sessions ---
-from app.services.sessions import (
-    create_session as _ses_create,
-    add_message as _ses_add,
-    get_session as _ses_get,
-    list_sessions as _ses_list,
-    delete_session as _ses_del,
-)
-from fastapi import HTTPException
+@router.get("/copilot/sessions")
+def sessions_list(limit: int = Query(50, ge=1, le=200), owner: UUID = Depends(_chat_owner)):
+    with _history():
+        return {"sessions": sessions.list_sessions(owner, limit=limit)}
 
 
-@router.get("/copilot/sessions", dependencies=[Depends(require_auth), Depends(refuse_specialist)])
-def sessions_list(limit: int = Query(50, ge=1, le=200)):
-    return {"sessions": _ses_list(limit=limit)}
+@router.get("/copilot/sessions/{session_id}")
+def sessions_get(session_id: str, owner: UUID = Depends(_chat_owner)):
+    with _history():
+        return sessions.get_session(owner, session_id)
 
 
-@router.get("/copilot/sessions/{session_id}", dependencies=[Depends(require_auth), Depends(refuse_specialist)])
-def sessions_get(session_id: str):
-    s = _ses_get(session_id)
-    if not s:
-        raise HTTPException(status_code=404, detail="session not found")
-    return s
-
-
-@router.delete("/copilot/sessions/{session_id}", dependencies=[Depends(refuse_specialist)])
-def sessions_delete(session_id: str):
-    ok = _ses_del(session_id)
-    if not ok:
-        raise HTTPException(status_code=404, detail="session not found")
+@router.delete("/copilot/sessions/{session_id}")
+def sessions_delete(session_id: str, owner: UUID = Depends(_chat_owner)):
+    with _history():
+        sessions.delete_session(owner, session_id)
     return {"deleted": True, "id": session_id}
 
 
-def _persist_explain(payload, base, sources):
-    """Save explain interaction to a session. Creates one if needed."""
-    try:
-        sid = payload.session_id or _ses_create(title=None)
-        user_summary = (
-            f"Explain p={payload.probability:.2f} "
-            f"co2={payload.features.get('co2_reduction','-')} "
-            f"budget={payload.features.get('budget','-')}"
-        )
-        _ses_add(sid, "user", user_summary)
-        rec = (base.get("recommendation") or "") if isinstance(base, dict) else ""
-        cites = [s.get("id") for s in (sources or []) if s.get("id")]
-        _ses_add(sid, "assistant", rec, citations=cites)
-        return sid
-    except Exception as e:
-        log.warning("session persist failed: %s", e)
+def _persist_explain(payload, base, sources, owner):
+    if owner is None:
         return None
+    user_summary = (
+        f"Scenario p={payload.probability:.2f} "
+        f"co2={payload.features.get('co2_reduction','-')} "
+        f"budget={payload.features.get('budget','-')}"
+    )
+    citations = [s["id"] for s in sources if s.get("id")]
+    with _history():
+        return sessions.append_turn(
+            owner, payload.session_id, user_summary, base.get("recommendation") or "", citations,
+        )
 
 
 class QARequest(BaseModel):
@@ -277,11 +297,10 @@ class QAResponse(BaseModel):
     compliance: Dict[str, Any]
 
 
-@router.post("/copilot/qa", response_model=QAResponse, dependencies=[Depends(refuse_specialist)])
-def qa(payload: QARequest):
-    sess = _ses_get(payload.session_id)
-    if not sess:
-        raise HTTPException(status_code=404, detail="session not found")
+@router.post("/copilot/qa", response_model=QAResponse)
+def qa(payload: QARequest, owner: UUID = Depends(_chat_owner)):
+    with _history():
+        sess = sessions.get_session(owner, payload.session_id)
     msgs = sess.get("messages", [])
     last_a = next((m for m in reversed(msgs) if m.get("role") == "assistant"), None)
     context = (last_a or {}).get("content", "")
@@ -292,12 +311,11 @@ def qa(payload: QARequest):
         sources=sources,
         audience=payload.audience or "executive",
     )
-    try:
-        _ses_add(payload.session_id, "user", payload.question)
-        _ses_add(payload.session_id, "assistant", result["answer"],
-                 citations=[s.get("id") for s in sources if s.get("id")])
-    except Exception as e:
-        log.warning("qa persist failed: %s", e)
+    with _history():
+        sessions.append_turn(
+            owner, payload.session_id, payload.question, result["answer"],
+            [s["id"] for s in sources if s.get("id")],
+        )
     answer = result["answer"]
     return QAResponse(
         session_id=payload.session_id,

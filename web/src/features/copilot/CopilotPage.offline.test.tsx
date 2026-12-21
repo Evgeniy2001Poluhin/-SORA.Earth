@@ -31,12 +31,12 @@ function backend() {
     const compliance = { passed:true, pii_findings:[], bias_findings:[], policy_violations:[],
       redacted_text:"Synthetic control.", risk_score:0, engine:"test" };
     if (url.endsWith("/copilot/explain")) return json({
-      probability, confidence:"unassessed", verdict:{label:"Scenario assumption",level:"moderate"},
+      probability, session_id:"synthetic-offline", confidence:"unassessed", verdict:{label:"Scenario assumption",level:"moderate"},
       key_drivers:{positive:[],negative:[]}, recommendation:"Synthetic control.",
       risks:[], model_version:"v5", explanation_mode:"smart_template", compliance, sources:[],
     });
     if (url.endsWith("/copilot/explain/stream")) return new Response([
-      {type:"meta",probability,rag_query:"test"}, {type:"token",value:"Synthetic control."},
+      {type:"meta",probability,rag_query:"test",session_id:"synthetic-offline"}, {type:"token",value:"Synthetic control."},
       {type:"done",sources:[],compliance},
     ].map(e => "data: " + JSON.stringify(e) + "\n\n").join(""), {headers:{"Content-Type":"text/event-stream"}});
     throw new Error("unexpected request: " + url);

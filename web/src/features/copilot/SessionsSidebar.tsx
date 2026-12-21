@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { copilotApi } from "../../api/endpoints/copilot";
+import { useAuth } from "@/store/auth";
 import { ApiError } from "../../api/client";
 
 interface Props {
@@ -27,6 +28,8 @@ class SessionsUnreadableError extends Error {
 
 export function SessionsSidebar({ currentId, onSelect, onNew, disabled, onDeleted, onDeleting, tick = 0, refreshToken = 0 }: Props) {
   const qc = useQueryClient();
+  const accountId = useAuth(s => s.user?.user_id);
+  const epoch = useAuth(s => s.epoch);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem(LS_KEY) === "1"; } catch { return false; }
   });
@@ -41,7 +44,7 @@ export function SessionsSidebar({ currentId, onSelect, onNew, disabled, onDelete
 
   // Session list is server state; tick/refreshToken are cache-busting inputs.
   const query = useQuery({
-    queryKey: ["copilot-sessions", tick, refreshToken],
+    queryKey: ["copilot-sessions", accountId, epoch, tick, refreshToken],
     queryFn: async () => {
       const body = await copilotApi.listSessions();
       if (!body || !Array.isArray(body.sessions) ||
@@ -69,7 +72,7 @@ export function SessionsSidebar({ currentId, onSelect, onNew, disabled, onDelete
       const result = await copilotApi.deleteSession(id);
       if (result?.deleted !== true || result.id !== id) throw new Error();
       onDeleted?.(id);
-      await qc.invalidateQueries({ queryKey: ["copilot-sessions"] });
+      await qc.invalidateQueries({ queryKey: ["copilot-sessions", accountId, epoch] });
     } catch {
       setDeleteFailed(true);
     } finally {

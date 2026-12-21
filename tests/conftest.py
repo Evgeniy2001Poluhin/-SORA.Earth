@@ -732,7 +732,7 @@ def make_account():
             # RESTRICT, so on PostgreSQL the users cannot go while their saved
             # evaluations or audit events remain. The audit has no deletion
             # path in the application; this is the test's own scratch data.
-            from app.database import (Evaluation, PredictionLog, ProjectAccessEvent,
+            from app.database import (CopilotChat, CopilotTurn, Evaluation, PredictionLog, ProjectAccessEvent,
                                       ProjectAccessTarget)
             events = sa.select(ProjectAccessEvent.id).where(
                 ProjectAccessEvent.actor_user_id.in_(created))
@@ -742,5 +742,8 @@ def make_account():
                 ProjectAccessEvent.actor_user_id.in_(created)))
             session.execute(sa.delete(Evaluation).where(Evaluation.owner_user_id.in_(created)))
             session.execute(sa.delete(PredictionLog).where(PredictionLog.owner_user_id.in_(created)))
+            chats = sa.select(CopilotChat.id).where(CopilotChat.owner_user_id.in_(created))
+            session.execute(sa.delete(CopilotTurn).where(CopilotTurn.chat_id.in_(chats)))
+            session.execute(sa.delete(CopilotChat).where(CopilotChat.owner_user_id.in_(created)))
             session.execute(sa.delete(User).where(User.id.in_(created)))
             session.commit()

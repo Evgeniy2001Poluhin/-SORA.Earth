@@ -132,7 +132,15 @@ function failureText(e: unknown): string {
 }
 
 export function CopilotPage() {
-  const signedIn = useAuth(s => Boolean(s.user));
+  const user = useAuth(s => s.user);
+  const epoch = useAuth(s => s.epoch);
+  // Drop form, pending answers and selected chat even if the surrounding
+  // application keeps this page mounted across a change of identity.
+  const scope = [epoch, user?.user_id ?? "guest", user?.role].join("/");
+  return <CopilotWorkspace key={scope} signedIn={Boolean(user)} />;
+}
+
+function CopilotWorkspace({ signedIn }: { signedIn: boolean }) {
   const { register, handleSubmit, reset, control, formState: {errors} } = useForm<FormValues>({ defaultValues: PRESETS.HIGH });
   const [result, setResult] = useState<ShownResult | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -219,7 +227,9 @@ export function CopilotPage() {
       immediateCalculationOptions.onMutate();
       const body = requestFor(v, effects);
       if (currentSessionId) body.session_id = currentSessionId;
-      return { ...fromExplain(await copilotApi.explain(body)), forestPercent };
+      const reply = await copilotApi.explain(body);
+      if (signedIn !== Boolean(reply.session_id)) throw new IncompleteResponseError();
+      return { ...fromExplain(reply), forestPercent };
     },
 
     onSuccess: (r) => { if (!mounted.current) return; setResult(r); if (r.session_id) setCurrentSessionId(r.session_id); setSidebarTick(t=>t+1); toast.success("Explanation generated"); },
@@ -254,6 +264,7 @@ export function CopilotPage() {
         if (!mounted.current) return;
         controller.signal.throwIfAborted();
         if (ev.type === "meta") {
+          if (signedIn !== Boolean(ev.session_id)) throw new IncompleteResponseError();
           if (ev.session_id) { setCurrentSessionId(ev.session_id); setSidebarTick(t=>t+1); }
         } else if (ev.type === "section" && acc.trim()) {
           acc = acc.trimEnd() + "\n\n";
@@ -336,7 +347,11 @@ export function CopilotPage() {
         <div className="eyebrow">AI Co-Pilot · Explainability Layer</div>
         <h1>Why this <em>prediction</em>?</h1>
         <p>Compare a scenario assumption with the experimental model estimate. Review what influenced the estimate and which evidence to check.</p>
-        <p className="copilot-disclosure"><strong>Shared chat history.</strong> Other authorised users can read saved inputs and replies. Use only public or synthetic examples here.</p>
+        <p className="copilot-disclosure">
+          {signedIn ? <><strong>Your chat history.</strong> New chats are saved to your account. Earlier chats without a verified owner are excluded.</>
+            : <><strong>Guest session.</strong> Chats are not saved to history. Sign in to keep new chats.</>}
+          {" "}Use only public or synthetic examples here.
+        </p>
       </div>
 
       <div className="copilot-grid">

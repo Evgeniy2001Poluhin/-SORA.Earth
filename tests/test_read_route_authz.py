@@ -27,7 +27,7 @@ PUBLIC = {
     "/api/v1/calibration/reliability",
     "/api/v1/compliance/check", "/api/v1/compliance/csrd", "/api/v1/compliance/gap-analysis",
     "/api/v1/compliance/frameworks",
-    "/api/v1/copilot/explain", "/api/v1/copilot/explain/stream", "/api/v1/copilot/qa",
+    "/api/v1/copilot/explain", "/api/v1/copilot/explain/stream",
     "/api/v1/copilot/health",
     "/api/v1/drift/analyze", "/api/v1/drift/compare", "/api/v1/drift/features/stats",
     "/api/v1/explain/local", "/api/v1/explain/global", "/api/v1/explain/beeswarm",

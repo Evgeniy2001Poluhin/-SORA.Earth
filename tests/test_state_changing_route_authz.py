@@ -34,7 +34,7 @@ PUBLIC = {
     "/api/v1/calibration/brier", "/api/v1/calibration/discrepancy",
     "/api/v1/calibration/reliability",
     "/api/v1/compliance/check", "/api/v1/compliance/csrd", "/api/v1/compliance/gap-analysis",
-    "/api/v1/copilot/explain", "/api/v1/copilot/explain/stream", "/api/v1/copilot/qa",
+    "/api/v1/copilot/explain", "/api/v1/copilot/explain/stream",
     "/api/v1/drift/analyze", "/api/v1/drift/compare",
     "/api/v1/explain/local", "/api/v1/ghg-calculate", "/api/v1/shap",
     "/api/v1/what-if", "/api/v1/ab/predict",
@@ -83,6 +83,8 @@ ADMIN = {
 # Writes to the caller's own records. The saved variant tests verify that
 # both assessments belong to the caller before a conclusion can be changed.
 OWNER_SCOPED = {
+    "/api/v1/copilot/qa",
+    "/api/v1/copilot/sessions/{session_id}",
     "/api/v1/history/{eval_id}/comparison-note",
 }
 
@@ -94,11 +96,6 @@ API_KEY = {
 
 # Known-unguarded and deliberately not touched here. Each names why.
 GAP = {
-    # IDOR: deletes any session by id. Needs ownership, not a blanket admin
-    # gate. Not #199 -- that issue is the retrain/promotion state machine,
-    # a different endpoint family, and closed; this gap is not tracked by it
-    # or by anything else currently open.
-    "/api/v1/copilot/sessions/{session_id}": "needs owner-scope, not currently tracked",
     # Bulk write, abuse-bounded by the rate limiter; decision pending.
     "/api/v1/batch/evaluate": "bulk write, decision pending",
 }

@@ -9,7 +9,7 @@ import type { UserInfo } from "@/api/types";
  * this only keeps the interface from offering what the server will refuse.
  */
 
-/** Pages a specialist may not open: their storage has no owner column. */
+/** Pages outside the approved specialist pilot. */
 const SPECIALIST_REFUSED = new Set(["/copilot"]);
 
 export const NAV: ReadonlyArray<{ to: string; label: string }> = [

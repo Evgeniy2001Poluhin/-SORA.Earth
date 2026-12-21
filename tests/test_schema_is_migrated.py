@@ -239,7 +239,7 @@ def test_both_paths_to_head_produce_the_same_schema():
             [sys.executable, "-c",
              "import app.database as d; "
              # Only tables that existed when production converged this way.
-             # `users` and the two project-access tables came later, from
+             # `users` and the project-access and chat tables came later, from
              # migrations that create them outright; building them here would
              # hand those migrations tables they never expect to find, which no
              # real deployment can do. `evaluations` and `predictions_log` exist
@@ -248,7 +248,8 @@ def test_both_paths_to_head_produce_the_same_schema():
              # the migration that adds them, as they did in production.
              "d.Base.metadata.create_all(bind=d.engine, checkfirst=True, "
              "tables=[t for t in d.Base.metadata.sorted_tables if t.name not in "
-             "('users', 'project_access_events', 'project_access_targets')])"],
+             "('users', 'project_access_events', 'project_access_targets', "
+             "'copilot_chats', 'copilot_turns')])"],
             cwd=REPO_ROOT,
             env={**os.environ, "DATABASE_URL": conv_url.render_as_string(hide_password=False)},
             capture_output=True, text=True, timeout=120,
@@ -495,3 +496,47 @@ def test_a_non_default_search_path_does_not_produce_a_false_refusal():
         "the tables landed in %r, so this test did not exercise a non-default "
         "search_path at all" % landed
     )
+
+
+@requires_postgres
+@slow
+def test_copilot_revision_reverts_only_empty_history():
+    """Rehearse the transition on a disposable DB, including a refused rollback."""
+    admin, name, url = _scratch()
+    engine = create_engine(url)
+    previous = "f1c22edb743a"
+    revision = "a6c8d359ef21"
+    try:
+        assert _alembic(url, "upgrade", previous).returncode == 0
+        owner = uuid.uuid4()
+        with engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO users (id, username, role, password_hash) "
+                "VALUES (:id, 'synthetic-owner', 'viewer', '$argon2id$synthetic')"
+            ), {"id": owner})
+        assert _alembic(url, "upgrade", revision).returncode == 0
+        assert _alembic(url, "downgrade", previous).returncode == 0
+        with engine.connect() as conn:
+            assert conn.scalar(text("SELECT to_regclass('copilot_chats')")) is None
+            assert conn.scalar(text("SELECT to_regclass('copilot_turns')")) is None
+        assert _alembic(url, "upgrade", revision).returncode == 0
+        with engine.begin() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM copilot_chats")) == 0
+            conn.execute(text(
+                "INSERT INTO copilot_chats (id, owner_user_id, title, created_at, updated_at, turn_count) "
+                "VALUES ('chat', :id, 'example', 1, 1, 1)"
+            ), {"id": owner})
+            conn.execute(text(
+                "INSERT INTO copilot_turns (chat_id, turn_no, question, answer, citations, created_at) "
+                "VALUES ('chat', 1, 'question', 'answer', '[]', 1)"
+            ))
+        refused = _alembic(url, "downgrade", previous)
+        assert refused.returncode != 0
+        assert "Refusing to drop saved Co-Pilot conversations" in refused.stderr
+        with engine.connect() as conn:
+            assert conn.scalar(text("SELECT version_num FROM alembic_version")) == revision
+            assert str(conn.scalar(text("SELECT owner_user_id FROM copilot_chats"))) == str(owner)
+            assert conn.scalar(text("SELECT answer FROM copilot_turns")) == "answer"
+    finally:
+        engine.dispose()
+        _drop(admin, name)

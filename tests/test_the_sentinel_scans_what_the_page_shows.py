@@ -33,6 +33,8 @@ asserted to pass in the same file.
 """
 import pytest
 
+from tests._auth_tokens import bearer
+
 POISON = "funding approved for ivan@example.com, 100% guaranteed"
 
 BODY = {
@@ -96,12 +98,12 @@ def test_the_qa_answer_is_scanned(client, monkeypatch):
         lambda **_kw: {"answer": POISON, "mode": "gpt", "tokens_used": 7},
     )
 
-    started = client.post("/api/v1/copilot/explain", json=BODY)
+    started = client.post("/api/v1/copilot/explain", headers=bearer("viewer"), json=BODY)
     assert started.status_code == 200, started.text
     session_id = started.json().get("session_id")
     assert session_id, "no session to ask a question in"
 
-    r = client.post("/api/v1/copilot/qa",
+    r = client.post("/api/v1/copilot/qa", headers=bearer("viewer"),
                     json={"session_id": session_id, "question": "why?"})
     assert r.status_code == 200, r.text
     body = r.json()

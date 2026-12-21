@@ -60,7 +60,7 @@ describe("CopilotPage output validation", () => {
     expect(screen.getByText("Success probability (your assumption)")).toBeInTheDocument();
   });
 
-  it.each(["probability mismatch", "null positive driver", "wrong sources type", "wrong compliance type", "partial response"])(
+  it.each(["probability mismatch", "null positive driver", "wrong sources type", "wrong compliance type", "partial response", "missing chat ID", "wrong chat ID"])(
     "shows an alert and removes the previous output for %s", async fault => {
       let invalid = false;
       backend(() => {
@@ -71,6 +71,8 @@ describe("CopilotPage output validation", () => {
         if (fault === "null positive driver") answer.key_drivers = { ...ANSWER.key_drivers, positive: [null] };
         if (fault === "wrong sources type") answer.sources = "not-an-array";
         if (fault === "wrong compliance type") answer.compliance = [];
+        if (fault === "missing chat ID") delete answer.session_id;
+        if (fault === "wrong chat ID") answer.session_id = "another-chat";
         if (fault === "partial response") status = 206;
         return json(answer, status);
       });
