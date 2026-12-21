@@ -328,6 +328,51 @@ describe("country rankings require one whole response", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/incomplete/i);
   });
 
+  it.each(["headers", "body"])("bounds stalled map %s and keeps the manual replacement", async stage => {
+    vi.useFakeTimers();
+    const client = createAppQueryClient();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    let signal: AbortSignal | undefined;
+    let requests = 0;
+    routeFetch([["GET", "/api/v1/map/countries", ({ init }) => {
+      if (++requests > 1) return jsonResponse(valid);
+      signal = init.signal ?? undefined;
+      if (stage === "headers") return headers.promise;
+      const response = jsonResponse({});
+      vi.spyOn(response, "json").mockReturnValue(json.promise);
+      return response;
+    }]]);
+    const page = renderWithQuery(<MemoryRouter><MapPage /></MemoryRouter>, { queryClient: client });
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await advance(9_999);
+      expect(signal?.aborted).toBe(false);
+      expect(screen.getByText("Loading map...")).toBeVisible();
+      await advance(51);
+      expect(signal?.aborted).toBe(true);
+      expect(screen.getByRole("alert")).toHaveTextContent(/timed out/);
+      expect(topNames(page.container)).toEqual([]);
+      await advance(30_000);
+      expect(requests).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Retry map" }));
+      await advance(100);
+      expect(topNames(page.container)).toEqual(["Sweden", "Chile"]);
+      headers.resolve(jsonResponse(SCORED_ONE));
+      json.resolve(SCORED_ONE);
+      await advance(10_050);
+      expect(requests).toBe(2);
+      expect(topNames(page.container)).toEqual(["Sweden", "Chile"]);
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      page.unmount();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      client.clear();
+      vi.useRealTimers();
+    }
+  });
+
   it("allows only manual recovery from a rate limit, even across a map remount", async () => {
     vi.useFakeTimers();
     const client = createAppQueryClient();

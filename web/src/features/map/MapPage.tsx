@@ -7,7 +7,7 @@ import "leaflet/dist/leaflet.css";
 import {
   TILE_URL, TILE_ATTRIBUTION, TILE_MAX_NATIVE_ZOOM, WORLD_BOUNDS,
 } from "./tiles";
-import { ApiError, apiStream, IncompleteResponseError } from "@/api/client";
+import { ApiError, apiStream, IncompleteResponseError, ReadTimeoutError, withReadDeadline } from "@/api/client";
 import { evaluationCountriesQuery } from "@/api/endpoints/evaluate";
 import { session } from "@/lib/session";
 import "./map.css";
@@ -45,6 +45,7 @@ async function readMap(signal: AbortSignal): Promise<MapData> {
 
 const MAP_KEY = ["map-countries"];
 const rateLimited = (error: unknown) => error instanceof ApiError && error.status === 429;
+const manualRetry = (error: unknown) => rateLimited(error) || error instanceof ReadTimeoutError;
 
 /** Radius for a scored country. A country with no score is drawn at the smallest size. */
 const radiusByEsg = (esg: number | null) => (esg === null ? 3 : 3 + (esg / 100) * 4);
@@ -83,10 +84,10 @@ export default function MapPage() {
   const queryClient = useQueryClient();
   const { data, isLoading, isPaused, isFetching, refetch, error, errorUpdatedAt, dataUpdatedAt } = useQuery({
     queryKey: MAP_KEY,
-    queryFn: ({ signal }) => readMap(signal),
+    queryFn: ({ signal }) => withReadDeadline(signal, "Map request timed out. Select Retry map to try again.", readMap),
     refetchOnReconnect: q => q.state.status !== "error",
-    retryOnMount: q => !rateLimited(q.state.error),
-    refetchOnMount: q => !rateLimited(q.state.error),
+    retryOnMount: q => !manualRetry(q.state.error),
+    refetchOnMount: q => !manualRetry(q.state.error),
   });
 
   // Bind the pause to the cached failure. Revisiting the map must neither
@@ -112,7 +113,8 @@ export default function MapPage() {
     const state = queryClient.getQueryState<MapData>(MAP_KEY);
     // A paused request resumes on reconnect. Do not replace it on each clock tick.
     if (!state || state.fetchStatus !== "idle") return;
-    if (state.error instanceof ApiError && [401, 403, 404, 429].includes(state.error.status)) return;
+    if (manualRetry(state.error)) return;
+    if (state.error instanceof ApiError && [401, 403, 404].includes(state.error.status)) return;
     if (expiredSinceFetch(expiryDatesOfPayload(state.data), nowMs, state.dataUpdatedAt) === null) return;
     void queryClient.invalidateQueries({ queryKey: MAP_KEY });
   }, [nowMs, queryClient]);
@@ -131,7 +133,8 @@ export default function MapPage() {
       : "ESG map unavailable: the country scores could not be loaded.";
     const limitNotice = waiting ? "Request limit reached. Wait for the server pause to end, then select Retry map."
       : "Request limit reached. Select Retry map to reload the country scores.";
-    const message = !limited ? unavailable : expiredOn === null ? limitNotice : unavailable + " " + limitNotice;
+    const recovery = limited ? limitNotice : error instanceof ReadTimeoutError ? error.message : null;
+    const message = !recovery ? unavailable : expiredOn === null ? recovery : unavailable + " " + recovery;
     const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
     return <div className="map-page">
       <section className="map-recovery" aria-labelledby="map-recovery-title">

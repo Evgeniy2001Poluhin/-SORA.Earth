@@ -1,5 +1,5 @@
 import { onlineManager, QueryClient } from "@tanstack/react-query";
-import { ApiError, IncompleteResponseError } from "@/api/client";
+import { ApiError, IncompleteResponseError, ReadTimeoutError } from "@/api/client";
 import { isSessionEnded } from "@/lib/session";
 
 /**
@@ -15,7 +15,7 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
   if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 429)) {
     return false;
   }
-  if (isSessionEnded(error) || error instanceof IncompleteResponseError) return false;
+  if (isSessionEnded(error) || error instanceof IncompleteResponseError || error instanceof ReadTimeoutError) return false;
   return failureCount < 3;
 }
 

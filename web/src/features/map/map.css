@@ -391,7 +391,7 @@
 .country-actions{margin-bottom:16px}
 .country-availability{line-height:1.55;color:var(--muted)}
 .country-availability a{display:inline-block}
-.country-availability button{margin-top:6px}
+.country-availability .map-retry{margin-top:6px}
 .country-actions>button{min-width:40px;font-size:18px;line-height:1}
 .country-actions a{background:var(--planet);color:var(--bg);font-weight:620;border-radius:9px;padding:10px 12px}
 .country-details .tip-name{font-size:20px}
@@ -488,7 +488,7 @@
 .map-recovery h1 { display: flex; align-items: center; gap: 12px; font-size: clamp(20px, 3vw, 26px); margin: 0; }
 .map-recovery svg { flex: none; color: var(--planet); }
 .map-recovery p { margin: 16px 0 0; line-height: 1.55; font-size: 15px; }
-.map-retry {
+button.map-retry {
   margin-top: 20px;
   min-height: 44px;
   padding: 8px 18px;
