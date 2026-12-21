@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { useParams, useLocation, Link } from "react-router-dom";
 import "./region-detail.css";
+import { ReadTimeoutError, withReadDeadline } from "@/api/client";
 import { ScoreKindNote, StaleNote } from "@/features/map/ProvenanceNotes";
 import { esgColor } from "@/features/map/regionScale";
 import { detailSourcesText, regionSourceName, regionTimestamp } from "@/features/map/regionProvenance";
@@ -46,35 +47,42 @@ function Region({ code }: { code: string }) {
     ← К карте
   </Link>;
   const [data, setData] = useState<RegionDetailData | null>(null);
-  const [err, setErr] = useState<"absent" | "unavailable" | null>(null);
+  const [err, setErr] = useState<"absent" | "unavailable" | "timeout" | null>(null);
   const [attempt, retry] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/v1/map/russia/" + encodeURIComponent(code), { signal: controller.signal, cache: "no-store" })
-      .then(async r => {
-        if (r.status === 404) return null;
-        if (r.status !== 200 || r.headers.has("content-range")) throw new Error();
-        const d = await r.json();
-        if (d?.error === "region not found" && d.region_code === code) return null;
-        if (d?.error || d?.detail || !validRegionDetail(d, code)) throw new Error();
-        return d as RegionDetailData;
-      })
+    withReadDeadline(controller.signal, "Regional details timed out.", async signal => {
+      const r = await fetch("/api/v1/map/russia/" + encodeURIComponent(code), { signal, cache: "no-store" });
+      if (r.status === 404) return null;
+      if (r.status !== 200 || r.headers.has("content-range")) throw new Error();
+      const d = await r.json();
+      if (d?.error === "region not found" && d.region_code === code) return null;
+      if (d?.error || d?.detail || !validRegionDetail(d, code)) throw new Error();
+      return d as RegionDetailData;
+    })
       .then(d => {
         if (controller.signal.aborted) return;
         if (d === null) setErr("absent");
         else setData(d);
       })
-      .catch(() => { if (!controller.signal.aborted) setErr("unavailable"); });
+      .catch(error => {
+        if (!controller.signal.aborted) setErr(error instanceof ReadTimeoutError ? "timeout" : "unavailable");
+      });
     return () => controller.abort();
   }, [code, attempt]);
 
   if (err) return <div className="rd-page">
     {back}
-    <p role="alert">{err === "absent" ? "Регион не найден · " + code : "Не удалось загрузить данные региона."}</p>
-    {err === "unavailable" && <button className="theme-toggle" onClick={() => { setErr(null); retry(n => n+1); }}>Повторить</button>}
+    <p role="alert">{err === "absent" ? "Регион не найден · " + code
+      : err === "timeout" ? "Время ожидания данных региона истекло. Повторите загрузку или вернитесь к карте."
+      : "Не удалось загрузить данные региона."}</p>
+    {err !== "absent" && <button type="button" className="rd-retry" onClick={() => { setErr(null); retry(n => n+1); }}>Повторить</button>}
   </div>;
-  if (!data) return <div className="rd-page" role="status">Загружаем данные региона {code}…</div>;
+  if (!data) return <div className="rd-page">
+    {back}
+    <p role="status">Загружаем данные региона {code}…</p>
+  </div>;
 
   const esg = data.esg;
   const inputs = data.inputs;

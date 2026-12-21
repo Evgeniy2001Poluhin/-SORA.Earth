@@ -16,7 +16,7 @@
  * the confidence formula (F074).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -26,7 +26,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 
 import RegionDetail from "./RegionDetail";
 import { isMock } from "@/api/mock";
-import { renderWithQuery } from "@/test/utils";
+import { deferred, jsonResponse, renderWithQuery, routeFetch } from "@/test/utils";
 import { callsOf, stubJson, stubStatus } from "@/test/http";
 
 /** Production response from GET /api/v1/map/russia/RU-MOW with realistic inputs.
@@ -69,6 +69,52 @@ describe("the guard on these tests", () => {
 describe("RegionDetail on the production path", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each(["headers", "body"])("bounds %s, keeps map navigation and discards a late failure", async stage => {
+    vi.useFakeTimers();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    let signal: AbortSignal | undefined;
+    let attempts = 0;
+    routeFetch([["GET", "/api/v1/map/russia/RU-MOW", ({ init }) => {
+      if (++attempts > 1) return jsonResponse(REGION_MOW_RESPONSE);
+      signal = init.signal ?? undefined;
+      if (stage === "headers") return headers.promise;
+      const response = jsonResponse({});
+      vi.spyOn(response, "json").mockReturnValue(json.promise);
+      return response;
+    }]]);
+    const view = renderWithQuery(
+      <MemoryRouter initialEntries={["/region/RU-MOW"]}>
+        <Routes><Route path="/region/:code" element={<RegionDetail />} /></Routes>
+      </MemoryRouter>,
+    );
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await advance(9_999);
+      expect(signal?.aborted).toBe(false);
+      expect(screen.getByRole("link", { name: /К карте/ })).toHaveAttribute("href", "/map");
+      await advance(51);
+      expect(signal?.aborted).toBe(true);
+      expect(screen.getByRole("alert")).toHaveTextContent(/Время ожидания/);
+      expect(screen.queryByText(/Регион не найден/)).toBeNull();
+      await advance(30_000);
+      expect(attempts).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+      await advance(50);
+      headers.resolve(jsonResponse({}, 404));
+      json.resolve({ error: "region not found", region_code: "RU-MOW" });
+      await advance(50);
+      expect(attempts).toBe(2);
+      expect(screen.getByText("89.3")).toBeVisible();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      view.unmount();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      vi.useRealTimers();
+    }
   });
 
   it("fetches the region from the API", async () => {

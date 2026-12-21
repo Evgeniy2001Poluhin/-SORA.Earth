@@ -1,5 +1,9 @@
 .rd-page { max-width: 1200px; margin: 0 auto; padding: 24px; color: var(--text); font-family: -apple-system, system-ui, sans-serif; }
-.rd-back { display: inline-flex; align-items: center; gap: 6px; color: var(--planet); text-decoration: none; font-size: 13px; font-weight: 500; transition: opacity .15s var(--ease); }
+.rd-page > p:is([role="alert"], [role="status"]) { margin: 8px 0 16px; max-width: 62ch; line-height: 1.55; }
+.rd-retry { min-height: 44px; padding: 8px 16px; border: 1px solid var(--planet); background: transparent; color: var(--text); border-radius: 8px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.rd-retry:hover { background: var(--bg-2); }
+.rd-page :is(.rd-retry, .rd-back):focus-visible { outline: 2px solid var(--planet); outline-offset: 3px; }
+.rd-back { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; color: var(--planet); text-decoration: none; font-size: 13px; font-weight: 500; transition: opacity .15s var(--ease); }
 .rd-back:hover { opacity: .75; text-decoration: underline; }
 .rd-title { margin: 16px 0 4px; font-size: 32px; font-weight: 600; letter-spacing: -0.02em; color: var(--text); }
 .rd-title .code { margin-left: 10px; font-size: 14px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; padding: 3px 8px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 6px; letter-spacing: 0.04em; }
