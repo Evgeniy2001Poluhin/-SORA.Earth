@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import * as THREE from "three";
 import "./home.css";
 export function HomePage() {
+  const closedPilot = import.meta.env.VITE_CLOSED_PILOT === "1";
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = host.current;
@@ -115,12 +116,16 @@ export function HomePage() {
           </motion.h1>
           <motion.p initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} transition={{delay:.15,duration:.6,ease:[.16,1,.3,1]}}
             style={{color:"var(--muted)",maxWidth:"58ch",fontSize:16,lineHeight:1.6}}>
-            A fixed formula scores the figures you enter against country benchmarks. Beside it sits an experimental ML success estimate with SHAP explanations. The model learned from an administrative proxy, not from verified project outcomes; it is checked daily for drift, and a retrained model replaces it only after passing a quality gate.
+            {closedPilot
+              ? "Compare project scenarios against country benchmarks. A fixed formula calculates the ESG score. The separate ML estimate uses an administrative proxy and has not been validated against actual project outcomes."
+              : "A fixed formula scores the figures you enter against country benchmarks. Beside it sits an experimental ML success estimate with SHAP explanations. The model learned from an administrative proxy, not from verified project outcomes; it is checked daily for drift, and a retrained model replaces it only after passing a quality gate."}
           </motion.p>
           <motion.div initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} transition={{delay:.25,duration:.6,ease:[.16,1,.3,1]}}
-            style={{display:"flex",gap:12,marginTop:26}}>
+            className="home-actions" style={{marginTop:26}}>
             <Link to="/evaluate" className="btn-primary">Run evaluation</Link>
-            <a href="/docs" target="_blank" rel="noreferrer" className="btn-ghost">API docs →</a>
+            {closedPilot
+              ? <Link to="/history" className="btn-ghost">Saved evaluations →</Link>
+              : <a href="/docs" target="_blank" rel="noreferrer" className="btn-ghost">API docs →</a>}
           </motion.div>
         </div>
         <div className="home-globe" ref={host}/>
@@ -137,7 +142,7 @@ export function HomePage() {
         <div>
           <h2 className="display" style={{fontSize:"clamp(28px,3.6vw,44px)",margin:0}}>Ready to score your project?</h2>
         </div>
-        <div style={{display:"flex",gap:12}}>
+        <div className="home-actions">
           <Link to="/evaluate" className="btn-primary">Run evaluation</Link>
           <Link to="/compare" className="btn-ghost">Compare two →</Link>
         </div>

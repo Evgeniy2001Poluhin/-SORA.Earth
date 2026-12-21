@@ -84,8 +84,8 @@ export function Shell() {
         <div className="shell-right">
           <div className="shell-tools">
             <button type="button" onClick={toggle} className="theme-toggle" aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`} title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>
-            {theme === "dark" ? "☀️" : "🌙"}
-          </button>
+              {theme === "dark" ? "☀️" : "🌙"}
+            </button>
             <button type="button" onClick={()=>setTour(t=>t+1)} className="theme-toggle" title="Take the tour" aria-label="Take the tour">?</button>
           </div>
           <div className="shell-signals">

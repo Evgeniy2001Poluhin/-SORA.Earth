@@ -9,7 +9,7 @@
  * tour's step text is checked by OnboardingTour.test.tsx, which walks all five
  * steps through the rendered tour.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { HomePage } from "./HomePage";
@@ -131,5 +131,22 @@ describe("HomePage production claims", () => {
     ]) {
       expect(container.textContent).not.toContain(phrase);
     }
+  });
+});
+
+describe("home actions match the build", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("offers saved projects instead of the blocked API docs in the pilot", () => {
+    vi.stubEnv("VITE_CLOSED_PILOT", "1");
+    const {container} = renderHome();
+    expect(container.querySelector('a[href="/docs"]')).toBeNull();
+    expect(container.querySelector('a[href="/history"]')).toHaveTextContent("Saved evaluations");
+    expect(container.querySelectorAll('a[href="/evaluate"]')).toHaveLength(2);
+    expect(container.querySelector('a[href="/compare"]')).toBeTruthy();
+    expect(container.textContent).not.toContain("checked daily");
+  });
+  it("keeps the docs link outside the pilot", () => {
+    vi.stubEnv("VITE_CLOSED_PILOT", "0");
+    expect(renderHome().container.querySelector('a[href="/docs"]')).toHaveAttribute("rel", "noreferrer");
   });
 });

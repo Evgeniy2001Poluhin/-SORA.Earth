@@ -12,6 +12,14 @@ import type { UserInfo } from "@/api/types";
 /** Pages outside the approved specialist pilot. */
 const SPECIALIST_REFUSED = new Set(["/copilot"]);
 
+// infra/pilot/nginx.conf closes these services for every role. Avoid
+// mounting a page that would poll a blocked API or offer unavailable actions.
+const PILOT_UNAVAILABLE = new Set(["/drift", "/mlops", "/webhooks"]);
+
+export function outsidePilot(path: string) {
+  return import.meta.env.VITE_CLOSED_PILOT === "1" && PILOT_UNAVAILABLE.has(firstSegment(path));
+}
+
 export const NAV: ReadonlyArray<{ to: string; label: string }> = [
   { to: "/", label: "Home" },
   { to: "/evaluate", label: "Evaluate" },
@@ -32,11 +40,12 @@ export const NAV: ReadonlyArray<{ to: string; label: string }> = [
 function firstSegment(path: string): string {
   const p = path.split(/[?#]/)[0];
   const seg = p.split("/").filter(Boolean)[0];
-  return seg ? "/" + seg : "/";
+  return seg ? "/" + seg.toLowerCase() : "/";
 }
 
 /** May this user open this path? */
 export function canOpen(path: string, user: UserInfo | null): boolean {
+  if (outsidePilot(path)) return false;
   if (user?.role === "specialist" && SPECIALIST_REFUSED.has(firstSegment(path))) return false;
   return true;
 }
@@ -69,7 +78,7 @@ export function safeReturnTo(raw: string | null | undefined): string | null {
   // dot segments. Never feed login back to itself as another return target.
   try {
     const path = decodeURIComponent(new URL(raw, "https://sora.invalid").pathname);
-    if (path.startsWith("//") || path.includes("\\") || firstSegment(path).toLowerCase() === "/login") return null;
+    if (path.startsWith("//") || path.includes("\\") || firstSegment(path) === "/login") return null;
   } catch {
     return null;
   }

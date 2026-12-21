@@ -5,7 +5,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { HomePage } from "@/features/home/HomePage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { useAuth } from "@/store/auth";
-import { canOpen } from "./access";
+import { canOpen, outsidePilot } from "./access";
 
 const EvaluatePage    = lazy(() => import("@/features/evaluate/EvaluatePage").then(m => ({ default: m.EvaluatePage })));
 const ComparePage     = lazy(() => import("@/features/compare/ComparePage").then(m => ({ default: m.ComparePage })));
@@ -48,6 +48,17 @@ function Guarded({ path, children }: { path: string; children: ReactNode }) {
       <h1 className="display">History</h1>
       <p>Sign in to find your saved projects, compare variants and download reports.</p>
       <Link to="/login?next=%2Fhistory">Sign in to open history →</Link>
+    </section>;
+  }
+  if (outsidePilot(path)) {
+    // The existing admin landing URL is /mlops, including on the pilot.
+    return <section className="shell-access" aria-label="Closed pilot workspace">
+      <div className="eyebrow">Closed pilot</div>
+      <h1 className="display">Project workspace</h1>
+      <p>Model operations, drift monitoring and webhook subscriptions are disabled in this pilot.</p>
+      <p><Link to="/history">Saved evaluations →</Link></p>
+      <p><Link to="/evaluate">Evaluate a project →</Link></p>
+      <Link to="/status">Service status →</Link>
     </section>;
   }
   if (!canOpen(path, user)) {

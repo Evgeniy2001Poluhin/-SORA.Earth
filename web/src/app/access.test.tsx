@@ -7,7 +7,7 @@
  * a Bearer, so the server could not refuse it either. And every sign-in went to
  * /mlops, whatever the role.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -118,5 +118,34 @@ describe("signing in", () => {
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "My evaluations" })).toBeInTheDocument());
     expect(screen.queryByText(/Retrain/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("closed pilot edge routes", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(["/drift", "/webhooks", "/mlops"])("does not offer or load %s when its API is disabled", async path => {
+    vi.stubEnv("VITE_CLOSED_PILOT", "1");
+    for (const actor of [SPECIALIST_A, ADMIN, ANALYST, null]) {
+      expect(navFor(actor).map(item => item.to)).not.toContain(path);
+      expect(canOpen(path + "?view=details", actor)).toBe(false);
+      expect(canOpen("/status", actor)).toBe(true);
+    }
+    const stub = routeFetch([], () => jsonResponse({}));
+    seedSession(ADMIN, "test-admin");
+    renderApp(path, <App />);
+    const section = await screen.findByRole("region", {name: "Closed pilot workspace"});
+    expect(section.querySelector('a[href="/history"]')).toBeTruthy();
+    expect(section.querySelector('a[href="/status"]')).toBeTruthy();
+    expect(callsOf(stub).some(c => /\/api\/v1\/(mlops|webhooks|model|infra|cache|metrics)\b/.test(c.url))).toBe(false);
+  });
+
+  it("preserves ordinary routes and the admin's existing landing URL", () => {
+    vi.stubEnv("VITE_CLOSED_PILOT", "0");
+    expect(navFor(ADMIN).map(item => item.to)).toEqual(expect.arrayContaining(["/webhooks", "/mlops", "/drift"]));
+    vi.stubEnv("VITE_CLOSED_PILOT", "1");
+    expect(landingPath(ADMIN, null)).toBe("/mlops");
+    expect(landingPath(SPECIALIST_A, null)).toBe("/history");
+    expect(landingPath(ANALYST, "/drift")).toBe("/");
   });
 });

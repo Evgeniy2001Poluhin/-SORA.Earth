@@ -21,6 +21,15 @@
    column's width and stays square. This rule must follow the one above. */
 @media (max-width:960px) { .home-globe { min-height:0; } }
 
+.home-actions { display:flex; flex-wrap:wrap; gap:12px; }
+.home-actions a { display:inline-flex; align-items:center; justify-content:center; min-height:44px; }
+.home-hero h1 { margin-bottom:18px; }
+@media (max-width:510px) {
+  .home-cta { padding:24px 18px; }
+  .home-actions { width:100%; gap:8px; }
+  .home-actions a { flex:1 0 100%; }
+}
+
 .home-how { padding:60px 0 20px; display:flex; flex-direction:column; gap:28px; }
 .home-how .eyebrow { font-size:11px; letter-spacing:.12em; color:var(--planet,#2FE0A6); }
 .how-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:18px; }
