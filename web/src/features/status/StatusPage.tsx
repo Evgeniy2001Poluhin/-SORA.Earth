@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import "./status.css";
 import { boundedProbe, readProbe } from "@/api/endpoints/health";
 import { useProbeConnection } from "../evaluate/useServiceHealth";
 
@@ -7,14 +8,18 @@ const STATUS_KEY = ["status", "uptime"] as const;
 // `ok` is null when the response did not carry a boolean for that component.
 type Comp = { component: string; ok: boolean | null };
 type Status = { overall: string; components: Comp[] };
-type Tone = { bg: string; color: string };
+type Tone = "passed" | "failed" | "unknown";
 type Headline = { text: string; detail?: string; tone: Tone };
 
-const LABEL: Record<string, string> = { api: "API", models: "ML Models", database: "Database", external_data: "External Data" };
+// These describe the individual checks in app/api/system.py, not a guarantee
+// that the entire application or its upstream providers are available.
+const CHECKS: Record<string, { label: string; scope: string }> = {
+  api: { label: "API", scope: "Does the API respond?" },
+  models: { label: "ML Models", scope: "Is RandomForest loaded? Accuracy is not tested." },
+  database: { label: "Database", scope: "Does a simple query succeed?" },
+  external_data: { label: "External Data", scope: "Are at least 20 countries listed? Freshness is not checked." },
+};
 const REFRESH_MS = 30000;
-const GREEN: Tone = { bg: "rgba(16,185,129,.12)", color: "var(--planet,#10b981)" };
-const RED: Tone = { bg: "rgba(213,0,0,.12)", color: "#d50000" };
-const GREY: Tone = { bg: "rgba(154,160,166,.12)", color: "var(--muted,#9aa0a6)" };
 
 /**
  * Keeps only what the backend actually sent. A component whose `ok` is not a
@@ -52,44 +57,42 @@ async function fetchStatus({ signal }: { signal: AbortSignal }): Promise<Status>
  * answer on screen (F053), and a component that did not report is never read
  * as clear.
  */
-function headlineFor(data: Status | undefined, refreshFailed: boolean, checkedAt: string): Headline {
+function headlineFor(data: Status | undefined, refreshFailed: boolean): Headline {
   if (!data) {
     return refreshFailed
-      ? { text: "Status temporarily unavailable", tone: GREY }
-      : { text: "Checking…", tone: GREY };
+      ? { text: "Status temporarily unavailable", tone: "unknown" }
+      : { text: "Checking…", tone: "unknown" };
   }
   if (refreshFailed) {
     return {
       text: "Current status unknown",
-      detail: `The latest refresh failed. Last successful check: ${checkedAt}.`,
-      tone: GREY,
+      detail: "The latest refresh failed. Results below are from an earlier response.",
+      tone: "unknown",
     };
   }
   if (data.overall === "degraded" || data.components.some((c) => c.ok === false)) {
-    return { text: "Degraded performance", tone: RED };
+    return { text: "Some checks failed", tone: "failed" };
   }
   // status_summary covers the core only. A partial response, even one
   // with four rows including duplicates, cannot confirm all four probes.
   const seen = new Set(data.components.map(c => c.component));
   if (data.overall === "operational" && seen.size === data.components.length &&
-      Object.keys(LABEL).every(name => seen.has(name)) &&
-      data.components.every(c => c.ok === true && Object.hasOwn(LABEL, c.component))) {
-    return { text: "All four core checks passed", tone: GREEN };
+      Object.keys(CHECKS).every(name => seen.has(name)) &&
+      data.components.every(c => c.ok === true && Object.hasOwn(CHECKS, c.component))) {
+    return { text: "All four core checks passed", tone: "passed" };
   }
   return {
     text: "Status incomplete",
     detail: "The response did not confirm a complete set of core checks.",
-    tone: GREY,
+    tone: "unknown",
   };
 }
 
-/** Rows from the last successful check are muted, so they do not read as live. */
-function cellFor(ok: boolean | null, stale: boolean): { text: string; color: string } {
-  if (ok === null) return { text: "● Unknown", color: "var(--muted)" };
-  if (stale) return { text: ok ? "● Operational" : "● Down", color: "var(--muted)" };
-  return ok
-    ? { text: "● Operational", color: "var(--planet,#10b981)" }
-    : { text: "● Down", color: "#d50000" };
+/** Previous results must remain distinguishable without relying on colour. */
+function cellFor(ok: boolean | null, stale: boolean): Headline {
+  if (ok === null) return { text: "Unknown", tone: "unknown" };
+  if (stale) return { text: ok ? "Previously passed" : "Previously failed", tone: "unknown" };
+  return ok ? { text: "Passed", tone: "passed" } : { text: "Failed", tone: "failed" };
 }
 
 export default function StatusPage() {
@@ -114,43 +117,46 @@ export default function StatusPage() {
   const offline = !online || q.isPaused;
   const data = offline ? undefined : q.data;
   const refreshFailed = q.isError;
-  const checkedAt = q.dataUpdatedAt ? new Date(q.dataUpdatedAt).toLocaleString() : "an unknown time";
+  const receivedAt = data && q.dataUpdatedAt ? new Date(q.dataUpdatedAt) : null;
   const head: Headline = offline
-    ? { text: "Current status unknown", tone: GREY }
-    : headlineFor(data, refreshFailed, checkedAt);
+    ? { text: "Current status unknown", tone: "unknown" }
+    : headlineFor(data, refreshFailed);
 
   return (
-    <div style={{padding:24, maxWidth:760}}>
-      <div className="eyebrow">SYSTEM • PUBLIC STATUS</div>
-      <h1>Service Status</h1>
+    <section className="service-status" aria-labelledby="service-status-title">
+      <h1 id="service-status-title">Service Status</h1>
       <p className="muted">These checks cover the API, loaded models, database and external data.
         Drift monitoring and the model registry have separate status indicators.</p>
-      <div style={{display:"inline-flex",alignItems:"center",gap:8,padding:"8px 14px",borderRadius:10,
-        background: head.tone.bg, color: head.tone.color, fontWeight:600, margin:"8px 0 8px"}}>
-        <span style={{width:10,height:10,borderRadius:"50%",background:"currentColor"}}/>
-        {head.text}
+      <div className="probe-summary">
+        <div role="status" className={`probe-state is-${head.tone}`}>{head.text}</div>
+        {receivedAt && (
+          <span className="probe-time">
+            {refreshFailed ? "Last response received" : "Response received"}{" "}
+            <time dateTime={receivedAt.toISOString()}>{receivedAt.toLocaleString()}</time>
+          </span>
+        )}
       </div>
-      {head.detail && <p style={{color:"var(--muted)",fontSize:13,margin:"0 0 16px"}}>{head.detail}</p>}
+      {head.detail && <p className="probe-detail">{head.detail}</p>}
       {offline ? <p className="muted">You are offline. Checks will resume when you reconnect.</p> :
-        !data ? <p style={{color:"var(--muted)"}}>{refreshFailed ? "Could not reach the status service." : "Loading…"}</p> :
-        <>
-          {refreshFailed && <p style={{color:"var(--muted)",fontSize:13,margin:"0 0 8px"}}>Rows are from the last successful check.</p>}
-          <table style={{width:"100%",fontSize:14,borderCollapse:"collapse"}}>
-            <thead><tr style={{textAlign:"left",color:"var(--muted)"}}>
-              <th style={{padding:"8px 0"}}>Component</th><th>Status</th>
-            </tr></thead>
+        !data ? <p className="muted">{refreshFailed ? "Could not reach the status service." : "Loading…"}</p> :
+          <table aria-label={refreshFailed ? "Previous service checks" : "Latest service checks"}>
+            <thead>
+              <tr><th scope="col">Component</th><th scope="col">Result</th></tr>
+            </thead>
             <tbody>{data.components.map((c, i) => {
+              const check = Object.hasOwn(CHECKS, c.component) ? CHECKS[c.component] : null;
               const cell = cellFor(c.ok, refreshFailed);
               return (
-                <tr key={`${c.component}-${i}`} style={{borderTop:"1px solid var(--line-2,#222)"}}>
-                  <td style={{padding:"10px 0"}}>{Object.hasOwn(LABEL, c.component) ? LABEL[c.component] : c.component}</td>
-                  <td style={{color: cell.color}}>{cell.text}</td>
+                <tr key={`${c.component}-${i}`}>
+                  <th scope="row">
+                    <span>{check?.label ?? c.component}</span>
+                    {check && <small>{check.scope}</small>}
+                  </th>
+                  <td><span className={`probe-state is-${cell.tone}`}>{cell.text}</span></td>
                 </tr>);
-            })}
-            </tbody>
-          </table>
-        </>}
-      <p style={{color:"var(--muted)",fontSize:12,marginTop:16}}>Checks every 30 seconds while online.</p>
-    </div>
+            })}</tbody>
+          </table>}
+      <p className="probe-note">Checks every 30 seconds while online.</p>
+    </section>
   );
 }

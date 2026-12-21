@@ -93,7 +93,7 @@ describe("StatusPage survives an unhealthy backend", () => {
     act(() => onlineManager.setOnline(false));
     await findByText(/You are offline/);
     expect(queryByText("All four core checks passed")).toBeNull();
-    expect(queryAllByText("● Operational")).toHaveLength(0);
+    expect(queryAllByText("Passed")).toHaveLength(0);
     expect(checks).toBe(1);
     act(() => onlineManager.setOnline(true));
     await waitFor(() => expect(checks).toBe(2));
@@ -183,7 +183,9 @@ describe("StatusPage does not keep saying operational after a failed refresh (F0
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(queryByText("All four core checks passed")).toBeNull();
     expect(getByText("Current status unknown")).toBeTruthy();
-    expect(container.textContent).toMatch(/Last successful check:/);
+    expect(container.textContent).toMatch(/Last response received/);
+    expect(container.querySelectorAll("tbody td")).toHaveLength(4);
+    expect(Array.from(container.querySelectorAll("tbody td")).every(td => td.textContent?.includes("Previously passed"))).toBe(true);
     // The last successful rows stay on the page, labelled, rather than vanishing.
     expect(getByText("API")).toBeTruthy();
   });
@@ -216,7 +218,7 @@ describe("StatusPage does not keep saying operational after a failed refresh (F0
 });
 
 describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
-  it("shows a component with no ok field as Unknown, not as Down", async () => {
+  it("shows a component with no ok field as Unknown, not as Failed", async () => {
     stubJson({
       overall: "operational",
       components: [
@@ -228,8 +230,8 @@ describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
     const { findByText, getByText, queryByText } = renderWithQuery(<StatusPage />);
 
     expect(await findByText("Database")).toBeTruthy();
-    expect(getByText("● Unknown")).toBeTruthy();
-    expect(queryByText("● Down")).toBeNull();
+    expect(getByText("Unknown")).toBeTruthy();
+    expect(queryByText("Failed")).toBeNull();
     expect(queryByText("All four core checks passed")).toBeNull();
     expect(getByText("Status incomplete")).toBeTruthy();
   });
@@ -248,11 +250,33 @@ describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
     const { findByText, getAllByText, queryByText } = renderWithQuery(<StatusPage />);
 
     expect(await findByText("ML Models")).toBeTruthy();
-    expect(getAllByText("● Unknown")).toHaveLength(2);
-    expect(queryByText("● Down")).toBeNull();
+    expect(getAllByText("Unknown")).toHaveLength(2);
+    expect(queryByText("Failed")).toBeNull();
   });
 
-  it("still renders a real false as Down, and the page as degraded", async () => {
+  it("explains probe scope and identifies the local receipt time", async () => {
+    stubJson(JSON.parse(ALL_UP));
+    const { findByRole, getByRole, container } = renderWithQuery(<StatusPage />);
+    const table = await findByRole("table", { name: "Latest service checks" });
+    expect(table).toHaveTextContent(/RandomForest/);
+    expect(table).toHaveTextContent(/at least 20 countries/i);
+    expect(table).toHaveTextContent(/freshness is not checked/i);
+    expect(getByRole("status")).toHaveTextContent("All four core checks passed");
+    expect(container.querySelector("time")?.getAttribute("datetime")).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(container).toHaveTextContent("Response received");
+  });
+
+  it("does not claim a provider outage when the country count check fails", async () => {
+    const data = JSON.parse(ALL_UP);
+    data.components[3].ok = false;
+    stubJson(data);
+    const { findByText } = renderWithQuery(<StatusPage />);
+    const row = (await findByText("External Data")).closest("tr");
+    expect(row).toHaveTextContent("Failed");
+    expect(row).not.toHaveTextContent("Down");
+  });
+
+  it("still renders a real false as Failed, and the page as degraded", async () => {
     stubJson({
       overall: "degraded",
       components: [
@@ -263,9 +287,9 @@ describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
 
     const { findByText, getByText, queryByText } = renderWithQuery(<StatusPage />);
 
-    expect(await findByText("● Down")).toBeTruthy();
-    expect(getByText("Degraded performance")).toBeTruthy();
-    expect(queryByText("● Unknown")).toBeNull();
+    expect(await findByText("Failed")).toBeTruthy();
+    expect(getByText("Some checks failed")).toBeTruthy();
+    expect(queryByText("Unknown")).toBeNull();
   });
 
   it.each([
@@ -280,16 +304,16 @@ describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
     expect(queryByText("All four core checks passed")).toBeNull();
   });
 
-  it("still renders real true values as Operational under the all-clear headline", async () => {
+  it("still renders real true values as Passed under the all-clear headline", async () => {
     stubJson(JSON.parse(ALL_UP));
 
     const { findAllByText, getByText, queryByText } = renderWithQuery(<StatusPage />);
 
-    expect(await findAllByText("● Operational")).toHaveLength(4);
+    expect(await findAllByText("Passed")).toHaveLength(4);
     expect(queryByText("All systems operational")).toBeNull();
     expect(getByText(/Drift monitoring and the model registry/)).toBeTruthy();
     expect(getByText("All four core checks passed")).toBeTruthy();
-    expect(queryByText("● Unknown")).toBeNull();
+    expect(queryByText("Unknown")).toBeNull();
   });
 });
 
