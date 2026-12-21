@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { readProbe } from "@/api/endpoints/health";
+import { boundedProbe, readProbe } from "@/api/endpoints/health";
 import { useProbeConnection } from "../evaluate/useServiceHealth";
 
 const STATUS_KEY = ["status", "uptime"] as const;
@@ -40,8 +40,10 @@ function parseStatus(body: unknown): Status {
 }
 
 async function fetchStatus({ signal }: { signal: AbortSignal }): Promise<Status> {
-  const r = await fetch("/api/v1/status/uptime", { cache: "no-store", signal });
-  return parseStatus(await readProbe(r));
+  return boundedProbe(signal, async probeSignal => {
+    const r = await fetch("/api/v1/status/uptime", { cache: "no-store", signal: probeSignal });
+    return parseStatus(await readProbe(r));
+  });
 }
 
 /**

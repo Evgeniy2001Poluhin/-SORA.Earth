@@ -292,3 +292,42 @@ describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
     expect(queryByText("● Unknown")).toBeNull();
   });
 });
+
+describe("deadline on a live status refresh", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each(["headers", "body"])("drops stale green during stalled %s and accepts the next poll", async stage => {
+    vi.useFakeTimers();
+    const late = deferred<Response>();
+    const json = deferred<unknown>();
+    let pendingSignal: AbortSignal | undefined;
+    let count = 0;
+    routeFetch([["GET", "/api/v1/status/uptime", ({ init }) => {
+      if (++count !== 2) return new Response(ALL_UP);
+      pendingSignal = init.signal ?? undefined;
+      if (stage === "headers") return late.promise;
+      const response = new Response(ALL_UP);
+      vi.spyOn(response, "json").mockReturnValue(json.promise);
+      return response;
+    }]]);
+    const { getByText, queryByText } = renderWithQuery(<StatusPage />);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(50);
+    expect(getByText("All four core checks passed")).toBeTruthy();
+    await advance(30_000);
+    expect(count).toBe(2);
+    expect(pendingSignal?.aborted).toBe(false);
+    await advance(10_000);
+    expect(pendingSignal?.aborted).toBe(true);
+    expect(queryByText("All four core checks passed")).toBeNull();
+    expect(getByText("Current status unknown")).toBeTruthy();
+    late.resolve(new Response(ALL_UP));
+    json.resolve(JSON.parse(ALL_UP));
+    await advance(50);
+    expect(getByText("Current status unknown")).toBeTruthy();
+    expect(count).toBe(2);
+    await advance(30_000);
+    expect(count).toBe(3);
+    expect(getByText("All four core checks passed")).toBeTruthy();
+  });
+});

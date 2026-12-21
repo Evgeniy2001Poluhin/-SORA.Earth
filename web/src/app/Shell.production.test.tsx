@@ -201,6 +201,38 @@ describe("the header pill reports the service's health", () => {
     expect(screen.queryByText("Core online")).toBeNull();
   });
 
+  it("expires a stalled health read without accepting its late response", async () => {
+    vi.useFakeTimers();
+    try {
+      const late = deferred<Response>();
+      let count = 0;
+      let pending: AbortSignal | undefined;
+      routeFetch([["GET", HEALTH_URL, ({ init }) => {
+        if (++count !== 2) return jsonResponse(HEALTHY);
+        pending = init.signal ?? undefined;
+        return late.promise;
+      }]], () => jsonResponse({}));
+      renderShell();
+      const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      await advance(50);
+      expect(headerPill().textContent).toBe("Core online");
+      await advance(60_000);
+      expect(pending?.aborted).toBe(false);
+      await advance(10_000);
+      expect(pending?.aborted).toBe(true);
+      expect(headerPill().textContent).toBe("Unknown");
+      late.resolve(jsonResponse(HEALTHY));
+      await advance(50);
+      expect(headerPill().textContent).toBe("Unknown");
+      expect(count).toBe(2);
+      await advance(60_000);
+      expect(count).toBe(3);
+      expect(headerPill().textContent).toBe("Core online");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reads Core online again once the service recovers", async () => {
     healthSteps({ json: HEALTHY }, { status: 500 }, { json: HEALTHY });
     const { queryClient } = renderShell();

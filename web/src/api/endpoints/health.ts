@@ -1,5 +1,5 @@
 import { apiStream, IncompleteResponseError } from "../client";
-import { session } from "@/lib/session";
+import { anySignal, session } from "@/lib/session";
 import type { ServiceHealth } from "../types";
 import { isMock } from "../mock";
 const delay = <T,>(v:T,ms=200)=>new Promise<T>(r=>setTimeout(()=>r(v),ms));
@@ -15,12 +15,34 @@ export async function readProbe<T>(res: Response): Promise<T> {
   return res.json();
 }
 
+// End the entire read, including a stalled response body. React Query
+// otherwise deduplicates all future polls behind the unresolved promise.
+export async function boundedProbe<T>(parent: AbortSignal | undefined, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const signal = anySignal(parent, controller.signal);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error("Status check timed out");
+      reject(error);
+      controller.abort(error);
+    }, 10_000);
+  });
+  try {
+    return await Promise.race([read(signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const healthApi = {
   async get({ signal }: { signal?: AbortSignal } = {}): Promise<ServiceHealth> {
     if (isMock) return delay(M_SERVICE_HEALTH);
-    const { res, epoch } = await apiStream("/health", { cache: "no-store", signal });
-    const data = await readProbe<ServiceHealth>(res);
-    session.assertCurrent(epoch);
-    return data;
+    return boundedProbe(signal, async probeSignal => {
+      const { res, epoch } = await apiStream("/health", { cache: "no-store", signal: probeSignal });
+      const data = await readProbe<ServiceHealth>(res);
+      session.assertCurrent(epoch);
+      return data;
+    });
   },
 };
