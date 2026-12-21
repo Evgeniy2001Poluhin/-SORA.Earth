@@ -173,10 +173,19 @@ function countryRejected(error: unknown) {
 
 // Fetch the catalogue only on a field-specific rejection. A missing catalogue
 // must not force a new value or prevent correction by hand.
-function CountryCorrection({ choose }: { choose: (value: string) => void }) {
-  const { data, isPaused, isError } = useQuery(evaluationCountriesQuery);
-  if (isError || isPaused) return <small>Could not load supported countries. You can still type the full name.</small>;
-  if (!data) return <small role="status">Loading supported countries…</small>;
+function CountryCorrection({ choose, onRetry }: { choose: (value: string) => void; onRetry: () => void }) {
+  const { data, isPaused, isFetching, isError, refetch } = useQuery(evaluationCountriesQuery);
+  if (isPaused) return <small role="status">Reconnect to load supported countries or type the full name.</small>;
+  if (isFetching) return <small role="status">Loading supported countries…</small>;
+  if (isError || !data) return (
+    <>
+      <small role="status">Could not load supported countries. You can still type the full name.</small>
+      <button type="button" className="csrd-retry" onClick={() => {
+        onRetry();
+        void refetch({ cancelRefetch: false });
+      }}>Retry countries</button>
+    </>
+  );
   return (
     <label>
       Supported countries
@@ -286,7 +295,7 @@ export function CompliancePage() {
                   : "Enter a country, e.g. France."}
               </small>
             )}
-            {rejected && <CountryCorrection choose={value => {
+            {rejected && <CountryCorrection onRetry={() => countryInput.current?.focus()} choose={value => {
               update("country", value);
               countryInput.current?.focus();
             }} />}

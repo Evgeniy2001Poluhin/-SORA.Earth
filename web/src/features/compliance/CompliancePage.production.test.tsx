@@ -416,6 +416,46 @@ describe("recovery after a country rejection", () => {
     ]);
   });
 
+  it.each([false, true])("retries just the catalogue and respects manual correction (%s)", async manual => {
+    const next = deferred<Response>();
+    let reads = 0;
+    const spy = routeFetch([
+      ["POST", "/api/v1/compliance/csrd", () => jsonResponse(countryError, 422)],
+      ["GET", "/api/v1/countries", () => ++reads === 1 ? jsonResponse({}, 503) : next.promise],
+    ]);
+    const user = userEvent.setup();
+    const { queryClient } = renderWithQuery(<CompliancePage />);
+    const country = screen.getByLabelText("Country");
+    await user.clear(country);
+    await user.type(country, "france{Enter}");
+    await screen.findByText(/Could not load supported countries/);
+    const retry = screen.getByRole("button", { name: "Retry countries" });
+    retry.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByText(/Loading supported countries/);
+    expect(screen.queryByRole("button", { name: "Retry countries" })).toBeNull();
+    expect(country).toHaveFocus();
+    expect(country).toHaveValue("france");
+    if (manual) {
+      await user.clear(country);
+      await user.type(country, "Canada");
+    }
+    await act(async () => next.resolve(jsonResponse({ France: "Europe", Canada: "North America" })));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    if (!manual) {
+      const select = await screen.findByRole("combobox", { name: "Supported countries" });
+      expect(country).toHaveValue("france");
+      await user.tab();
+      expect(select).toHaveFocus();
+      await user.selectOptions(select, "France");
+    }
+    expect(country).toHaveValue(manual ? "Canada" : "France");
+    expect(country).toHaveFocus();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(reads).toBe(2);
+    expect(callsOf(spy).filter(c => c.method === "POST")).toHaveLength(1);
+  });
+
   it("keeps manual correction available if the country list is incomplete", async () => {
     routeFetch([
       ["POST", "/api/v1/compliance/csrd", () => jsonResponse(countryError, 422)],

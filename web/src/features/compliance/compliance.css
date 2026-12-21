@@ -102,6 +102,20 @@
 }
 .csrd-form input[aria-invalid="true"] { border-color: var(--coral); }
 .csrd-form [role="alert"] { color: var(--coral); }
+.csrd-form .csrd-retry {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--planet);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.csrd-form .csrd-retry:hover { border-color: var(--text); }
 .csrd-form button.primary {
   min-height: 44px;
   padding: 10px 16px;
