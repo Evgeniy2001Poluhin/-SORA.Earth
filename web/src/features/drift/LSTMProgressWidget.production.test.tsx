@@ -75,13 +75,14 @@ describe("the ensemble weights are shown as measured, or as unknown (F061)", () 
 
     const text = container.textContent ?? "";
     expect(text).toContain("LSTM unknown, Prophet unknown");
+    expect(text).not.toContain("✓ Active");
     expect(text).not.toContain("LSTM 0%");
     expect(text).not.toContain("Prophet 0%");
   });
 
   it("still renders a real weight of zero as 0%", async () => {
     // LSTM skipped or dropped by the ensemble: the weight really is zero.
-    stubJson({ ...ACTIVE, lstm_in_ensemble: false, weights: { lstm: 0, prophet: 1, linear: 0 } });
+    stubJson({ ...ACTIVE, lstm_in_ensemble: false, models_active: ["Prophet"], weights: { lstm: 0, prophet: 1, linear: 0 } });
 
     const { container } = renderWithQuery(<LSTMProgressWidget />);
     await waitFor(() => expect(container.textContent ?? "").toContain("Weights:"), { timeout: 3000 });

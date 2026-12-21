@@ -27,10 +27,12 @@ it.each([false, null, undefined])("does not infer Active from eligibility when m
   expect(container.textContent).toContain(member === false ? "Not in ensemble" : "Unknown");
 });
 
+const fitted = { ...base, observed_samples: 40,
+  eligible_for_training: true, observations_remaining: 0, lstm_in_ensemble: true,
+  models_active: ["Lstm", "Prophet"], weights: { lstm: .2, prophet: .8 } };
+
 it("shows actual positive membership", async () => {
-  const { container } = await renderAnswer({ ...base, observed_samples: 40,
-    eligible_for_training: true, observations_remaining: 0, lstm_in_ensemble: true,
-    models_active: ["Lstm", "Prophet"], weights: { lstm: .2, prophet: .8 } });
+  const { container } = await renderAnswer(fitted);
   expect(container.textContent).toContain("✓ Active");
   expect(container.textContent).toContain("LSTM 20%, Prophet 80%");
 });
@@ -64,13 +66,13 @@ it("preserves a measured zero weight", async () => {
 });
 
 it("failed refresh hides a cached Active answer and recovery restores it", async () => {
-  const { container, queryClient } = await renderAnswer({ ...base, lstm_in_ensemble: true });
+  const { container, queryClient } = await renderAnswer(fitted);
   expect(container.textContent).toContain("✓ Active");
   stubStatus(503);
   await act(async () => { await queryClient.invalidateQueries({ queryKey: ["lstm-status"] }); });
   await waitFor(() => expect(container.textContent).toContain("Unavailable"));
   expect(container.textContent).not.toContain("✓ Active");
-  stubJson({ ...base, lstm_in_ensemble: true });
+  stubJson(fitted);
   await act(async () => { await queryClient.invalidateQueries({ queryKey: ["lstm-status"] }); });
   await waitFor(() => expect(container.textContent).toContain("✓ Active"));
 });

@@ -18,6 +18,7 @@ type FeatureStat = {
   drift: boolean;
   drift_level: "LOW" | "MEDIUM" | "HIGH";
   severity: string;
+  reason?: string;
 };
 
 type DriftResponse = {
@@ -25,6 +26,7 @@ type DriftResponse = {
   timestamp: string;
   observations: number;
   required_min_samples?: number;
+  reason_code?: string;
   drift_detected: boolean;
   drift_score: number;
   drifted_features: string[];
@@ -32,11 +34,57 @@ type DriftResponse = {
   recent_alerts: Array<{ feature: string; drift_level: string; message: string }>;
 };
 
-const LVL_COLOR: Record<string, string> = {
-  LOW: "#2FE0A6",
-  MEDIUM: "#F5C84B",
-  HIGH: "#EF4444",
-};
+function featureLabel(name: string) {
+  return name.replaceAll("_", " ").replace(/co2/g, "CO₂").replace(/^./, c => c.toUpperCase());
+}
+
+function validBaseline(b?: DriftBaselineStatus): b is DriftBaselineStatus {
+  if (!b || typeof b.exists !== "boolean" || ("fitted" in b && b.fitted !== b.exists)) return false;
+  return !b.exists || [b.n_samples, b.feature_count].every(v => typeof v === "number" && Number.isSafeInteger(v) && v > 0);
+}
+
+// A 200 response can still have no comparable rows or disagree with itself.
+// Reconcile the aggregate against the same feature set as _baseline_drift_check.
+function consistentReport(d: DriftResponse): boolean {
+  if (!Number.isSafeInteger(d.observations) || d.observations < 0 ||
+      !Number.isFinite(d.drift_score) || d.drift_score < 0 || d.drift_score > 1 ||
+      (d.recent_alerts !== undefined && !Array.isArray(d.recent_alerts))) return false;
+  if (d.reason_code === "no_comparable_features" && (d.status !== "insufficient_data" ||
+      d.required_min_samples !== undefined || d.observations === 0)) return false;
+  if (d.status === "no_baseline" || d.status === "insufficient_data") {
+    return d.drift_detected === false && d.drift_score === 0 && !d.recent_alerts?.length &&
+      (d.drifted_features === undefined || (Array.isArray(d.drifted_features) && !d.drifted_features.length)) &&
+      (d.features === undefined || (d.features != null && typeof d.features === "object" &&
+        !Array.isArray(d.features) && !Object.keys(d.features).length)) &&
+      (d.required_min_samples === undefined ||
+        (Number.isSafeInteger(d.required_min_samples) && d.required_min_samples > d.observations));
+  }
+
+  if (!["stable", "drift_detected"].includes(d.status) || !d.observations ||
+      !d.features || typeof d.features !== "object" || Array.isArray(d.features) ||
+      !Array.isArray(d.drifted_features)) return false;
+  const rows = Object.entries(d.features);
+  const flagged = new Set<string>();
+  let measured = 0;
+  for (const [name, f] of rows) {
+    if (!name.trim() || !f || typeof f.drift !== "boolean") return false;
+    if (f.reason === "no numeric observations" && !f.drift &&
+        [f.baseline_mean, f.baseline_std, f.current_mean, f.z_score, f.drift_level].every(v => v == null)) continue;
+    if (![f.baseline_mean, f.baseline_std, f.current_mean, f.z_score].every(Number.isFinite) ||
+        f.baseline_std < 0 || f.z_score < 0 ||
+        !(f.drift ? ["HIGH", "MEDIUM"].includes(f.drift_level) : f.drift_level === "LOW")) return false;
+    measured++;
+    if (f.drift) flagged.add(name);
+  }
+  if (!measured || d.drift_detected !== (flagged.size > 0) || d.drift_detected !== (d.status === "drift_detected") ||
+      d.drifted_features.length !== flagged.size || new Set(d.drifted_features).size !== flagged.size ||
+      !d.drifted_features.every(name => flagged.has(name))) return false;
+  if (d.recent_alerts?.some(a => !a || !flagged.has(a.feature) || typeof a.message !== "string" ||
+      a.drift_level !== d.features[a.feature].drift_level)) return false;
+  // The backend rounds to two decimals, including explicit unmeasured rows in the denominator.
+  return Math.abs(d.drift_score - flagged.size / rows.length) <= 0.005 + Number.EPSILON &&
+    Number(d.drift_score.toFixed(2)) === d.drift_score;
+}
 
 function actionFailure(e: unknown) {
   if (e instanceof ApiError && e.status === 401) return "Sign in again to manage drift settings.";
@@ -54,7 +102,7 @@ export function DriftPage() {
   });
   const qc = useQueryClient();
   const baseline = useQuery({ queryKey: ["drift-baseline"], queryFn: driftBaselineApi.status, retry: false, refetchInterval: 30000 });
-  const known = !baseline.isError && typeof baseline.data?.exists === "boolean";
+  const known = !baseline.isError && validBaseline(baseline.data);
   const fitted = known && baseline.data?.exists === true;
 
   const fitMut = useMutation({
@@ -116,53 +164,26 @@ export function DriftPage() {
 
   const busy = fitMut.isPending || delMut.isPending || simMut.isPending;
   if (q.isLoading) return <div className="card-body"><p style={{ color: "var(--muted)" }}>Loading drift status...</p></div>;
-  if (q.isError) return (
+  const d = q.data;
+  if (q.isError || !d || !consistentReport(d)) return (
     <section className="drift-page">
       <h1 className="display">Feature Drift</h1>
       <div className="drift-info" role="alert">
-        <strong>Failed to load drift status</strong>
-        <p>Monitoring is unavailable. No conclusion about a change in inputs can be drawn.</p>
+        <strong>{q.isError ? "Failed to load drift status" : "Drift report incomplete"}</strong>
+        <p>{q.isError ? "Monitoring is unavailable." : "The measurements are missing or inconsistent."} No conclusion about a change in inputs can be drawn.</p>
         <button className="preset-btn" disabled={q.isFetching} onClick={() => void q.refetch()}>Retry</button>
       </div>
       <LSTMProgressWidget />
     </section>
   );
 
-  const d = q.data;
-  // The worst face of #236, because this is the monitoring page: `{}` is
-  // truthy, `d.drift_detected` came back undefined, and the KPI rendered a
-  // green STABLE beside a "NaN%" drift score -- a verdict nobody computed,
-  // telling an operator the model is fine. Measured, not read.
-  //
-  // Guarded on the two fields the verdict is built from. Every real branch
-  // of `check_drift()` carries both, including "no_baseline" and
-  // "insufficient_data" (drift_score 0.0), so no legitimate answer is
-  // suppressed by this -- those still render their own status.
-  if (!d || !["stable","drift_detected","insufficient_data","no_baseline"].includes(d.status)
-      || !Number.isFinite(d.drift_score) || d.drift_score < 0 || d.drift_score > 1
-      || (d.status === "stable" && d.drift_detected !== false)
-      || (d.status === "drift_detected" && d.drift_detected !== true)) {
-    return (
-      <div className="card-body">
-        <p style={{ color: "var(--muted)" }}>No drift data available yet. Waiting for first observation...</p>
-      </div>
-    );
-  }
-
   const noData = d.status === "insufficient_data" || d.status === "no_baseline";
-  const statusLabel = d.status === "insufficient_data" ? "WAITING FOR DATA" : noData ? "NO BASELINE" : (d.drift_detected ? "DRIFT DETECTED" : "STABLE");
-  const statusColor = noData ? "var(--muted)" : (d.drift_detected ? "#EF4444" : "#2FE0A6");
-  const features = Object.entries(d.features || {}).filter(([, f]) => f && typeof f === "object"
-    && [f.baseline_mean,f.current_mean,f.z_score].every(v => v == null || Number.isFinite(v))
-    && (f.drift_level == null || typeof f.drift_level === "string")).sort(
-    (a, b) => Math.abs(b[1].z_score ?? 0) - Math.abs(a[1].z_score ?? 0)
-  );
-  // Absent and zero are different answers (#236). On `insufficient_data` and
-  // `no_baseline` the server sends `drift_score: 0.0` as a placeholder and no
-  // `features` or `drifted_features` at all -- nothing was measured, and the
-  // status line already says so. Every number below is shown only when it was.
-  const measuredFeatures = !noData && d.features && features.length === Object.keys(d.features).length ? features.length : null;
-  const driftedCount = !noData && Array.isArray(d.drifted_features) ? d.drifted_features.length : null;
+  const incompatible = d.reason_code === "no_comparable_features";
+  const statusLabel = incompatible ? "NO COMPARISON" : d.status === "insufficient_data" ? "WAITING FOR DATA" : noData ? "NO BASELINE" : (d.drift_detected ? "DRIFT DETECTED" : "STABLE");
+  const statusColor = noData ? "var(--muted)" : (d.drift_detected ? "var(--coral)" : "var(--planet)");
+  const features = Object.entries(d.features ?? {}).sort((a, b) => (b[1].z_score ?? -1) - (a[1].z_score ?? -1));
+  const measuredFeatures = noData ? null : features.filter(([, f]) => f.z_score != null).length;
+  const driftedCount = noData ? null : d.drifted_features.length;
 
   return (
     <section className="drift-page">
@@ -183,19 +204,32 @@ export function DriftPage() {
         </div>
         <div className="kpi">
           <div className="kpi-lbl">Observations</div>
-          <div className="kpi-val tabular">{Number.isInteger(d.observations) && d.observations >= 0 ? d.observations : "—"}</div>
+          <div className="kpi-val tabular">{d.observations}</div>
         </div>
         <div className="kpi">
           <div className="kpi-lbl">Drifted features</div>
-          <div className="kpi-val tabular" style={{ color: (driftedCount ?? 0) > 0 ? "#EF4444" : "var(--text)" }}>
+          <div className="kpi-val tabular" style={{ color: (driftedCount ?? 0) > 0 ? "var(--coral)" : "var(--text)" }}>
             {driftedCount ?? "—"}
           </div>
         </div>
       </div>
 
+      {measuredFeatures != null && (
+        <p className="drift-summary">
+          {driftedCount} of {features.length} features flagged. This check compares inputs. Forecast accuracy needs a separate evaluation.
+        </p>
+      )}
+      {measuredFeatures != null && measuredFeatures < features.length && (
+        <p className="drift-info">Partial coverage. Only {measuredFeatures} of {features.length} features have measurements.
+          The reported percentage includes all {features.length} rows. A dash marks a missing measurement.</p>
+      )}
       {noData && (
         <div className="drift-info" role="status">
-          {d.status === "no_baseline" ? (
+          {incompatible ? (
+            <><strong>No comparable inputs</strong>
+              <p>Check that the incoming fields match the reference sample and contain numeric values.
+                The observation count alone cannot show whether inputs changed.</p></>
+          ) : d.status === "no_baseline" ? (
             <><strong>No reference sample for comparison</strong>
               <p>A baseline is needed to tell whether project inputs have changed. An administrator can set one.</p></>
           ) : (
@@ -214,7 +248,7 @@ export function DriftPage() {
             {!known || baseline.data === undefined
               ? "—"
               : baseline.data.exists
-                ? (baseline.data.n_samples + " samples / " + (baseline.data.feature_count ?? "?") + " feats")
+                ? (baseline.data.n_samples + " samples / " + baseline.data.feature_count + " features")
                 : "not fitted"}
           </div>
         </div>
@@ -229,28 +263,28 @@ export function DriftPage() {
           {role ? "Only administrators can change the baseline or simulate observations." :
             <><a href="/login?next=%2Fdrift">Sign in as an administrator</a> to manage the baseline or run simulations.</>}
         </p>}
-        {baseline.isError && <p role="alert">Reference sample status unavailable.</p>}
+        {!baseline.isLoading && !known && <p role="alert">Reference sample status unavailable.</p>}
       </div>
 
       {!noData && features.length > 0 && <>
       <div className="eyebrow" style={{ marginBottom: 12 }}>Feature breakdown</div>
-      <div className="drift-table">
-        <div className="drift-row drift-head">
-          <div>Feature</div>
-          <div className="tabular">Baseline μ</div>
-          <div className="tabular">Current μ</div>
-          <div className="tabular">|z|</div>
-          <div>Severity</div>
+      <div className="drift-table drift-breakdown" role="table" aria-label="Feature breakdown">
+        <div className="drift-row drift-head" role="row">
+          <div role="columnheader">Feature</div>
+          <div role="columnheader">Baseline mean</div>
+          <div role="columnheader">Current mean</div>
+          <div role="columnheader">|z|</div>
+          <div role="columnheader">Severity</div>
         </div>
         {features.map(([name, f]) => (
-          <div key={name} className="drift-row">
-            <div className="mono" style={{ fontSize: 12 }}>{name}</div>
-            <div className="tabular" style={{ color: "var(--muted)" }}>{f.baseline_mean != null ? f.baseline_mean.toFixed(3) : "—"}</div>
-            <div className="tabular">{f.current_mean != null ? f.current_mean.toFixed(3) : "—"}</div>
-            <div className="tabular" style={{ color: (f.z_score ?? 0) >= 2 ? "#EF4444" : "var(--text)" }}>{f.z_score != null ? f.z_score.toFixed(2) : "—"}</div>
-            <div>
+          <div key={name} className="drift-row" role="row">
+            <div className="drift-field" role="rowheader" title={name}>{featureLabel(name)}</div>
+            <div role="cell" data-label="Baseline mean" className="tabular" style={{ color: "var(--muted)" }}>{f.baseline_mean != null ? f.baseline_mean.toFixed(3) : "—"}</div>
+            <div role="cell" data-label="Current mean" className="tabular">{f.current_mean != null ? f.current_mean.toFixed(3) : "—"}</div>
+            <div role="cell" data-label="|z|" className="tabular" style={{ color: f.drift ? "var(--coral)" : "var(--text)" }}>{f.z_score != null ? f.z_score.toFixed(2) : "—"}</div>
+            <div role="cell" data-label="Severity">
               {f.drift_level
-                ? <span className="drift-pill" data-level={f.drift_level} style={{ background: LVL_COLOR[f.drift_level] + "22", color: LVL_COLOR[f.drift_level], border: "1px solid " + LVL_COLOR[f.drift_level] + "55" }}>{f.drift_level}</span>
+                ? <span className="drift-pill" data-level={f.drift_level}>{f.drift_level}</span>
                 : <span style={{ color: "var(--muted)" }}>—</span>}
             </div>
           </div>
@@ -265,8 +299,9 @@ export function DriftPage() {
             {d.recent_alerts.map((a, i) => (
               <div key={i} className="drift-alert">
                 <span className="icon">⚠</span>
-                <span className="feature mono">{a.feature}</span>
-                <span className="msg">{a.message}</span>
+                <span className="feature" title={a.feature}>{featureLabel(a.feature)}</span>
+                <span className="msg">{a.message === "Drift detected for " + a.feature
+                  ? "Mean shifted from the reference sample." : a.message}</span>
               </div>
             ))}
           </div>
@@ -277,8 +312,8 @@ export function DriftPage() {
       <DriftTimeline/>
       <LSTMProgressWidget />
 
-      <p style={{ color: "var(--faint)", fontSize: 11, marginTop: 32, fontFamily: "var(--f-mono)" }}>
-        last update: {d.timestamp ? Number.isFinite(Date.parse(d.timestamp)) ? new Date(d.timestamp).toLocaleTimeString() : "—" : "—"}
+      <p style={{ color: "var(--muted)", fontSize: 12, marginTop: 32, fontFamily: "var(--f-mono)" }}>
+        last update: {typeof d.timestamp === "string" && Number.isFinite(Date.parse(d.timestamp)) ? new Date(d.timestamp).toLocaleTimeString() : "—"}
       </p>
     </section>
   );
