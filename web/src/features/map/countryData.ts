@@ -404,6 +404,20 @@ export type MapData = {
 const optionalText = (value: unknown) => value == null || typeof value === "string";
 const validDate = (value: string | null | undefined) => value == null || utcDayStartMs(value) !== null;
 
+// Mirror _band and the rounded maximum of _formula in app/api/map_data.py.
+// At the permitted input limits E = 100, S = 115 and G = 100, so 105 is valid.
+function consistentScore({ esg, band, esg_status, missing_inputs }: MapCountry): boolean {
+  if (esg === null) return band == null && (esg_status == null || esg_status === "incomplete");
+  if (!Number.isFinite(esg) || esg < 0 || esg > 105 || esg_status === "incomplete" || missing_inputs?.length) {
+    return false;
+  }
+  // Old unlabelled rows may have no band or the neutral legacy "mid" token.
+  if (esg_status == null && (band == null || band === "mid")) return true;
+  const expected = esg >= 80 ? "leader" : esg >= 70 ? "advanced" :
+    esg >= 60 ? "developing" : esg >= 50 ? "emerging" : "lagging";
+  return band === expected;
+}
+
 // Reject a damaged set before selection, expiry checks or aggregation. Silently
 // dropping a bad row would change both the ranking and its denominator.
 export function isCountryMap(data: MapData | null): data is MapData {
@@ -424,10 +438,8 @@ export function isCountryMap(data: MapData | null): data is MapData {
         (c.missing_inputs != null && (!Array.isArray(c.missing_inputs) ||
           !c.missing_inputs.every(k => typeof k === "string" && Object.hasOwn(INPUT_LABELS, k))))) return false;
     codes.add(c.code);
-    if (c.esg !== null) {
-      if (!Number.isFinite(c.esg) || c.esg_status === "incomplete" || c.missing_inputs?.length) return false;
-      scored++;
-    }
+    if (!consistentScore(c)) return false;
+    if (c.esg !== null) scored++;
   }
   return data.scored_countries === undefined || data.scored_countries === scored;
 }
