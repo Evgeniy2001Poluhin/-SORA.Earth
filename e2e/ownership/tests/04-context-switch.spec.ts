@@ -1,3 +1,4 @@
+import type { Request } from '@playwright/test';
 import {
   test, expect,
   getAdminToken, createSpecialist, uniqueName, SPECIALIST_PASSWORD, signInUI, signOutUI,
@@ -151,6 +152,50 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
       const row = rows.filter({ has: page.locator('.wi-lbl', { hasText: label }) });
       await expect(row.locator('.wi-val')).toHaveText((delta >= 0 ? '+' : '') + delta.toFixed(2));
     }
+  });
+
+  await test.step('all twelve annual CO2 points match unsaved responses for the same project', async () => {
+    const points: Request[] = [];
+    const capture = (req: Request) => {
+      if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/v1/evaluate') points.push(req);
+    };
+    const project = saved.request().postDataJSON();
+    await page.getByRole('button', { name: 'CO2 (t/yr)', exact: true }).click();
+    page.on('request', capture);
+    try {
+      await page.getByRole('button', { name: 'Run sweep', exact: true }).click();
+      await page.getByText('View 12 values', { exact: true }).click();
+      const table = page.getByRole('table', { name: 'Sweep results' });
+      await expect(table.getByRole('columnheader').first()).toHaveText('CO2 (t/yr)');
+      const rows = table.locator('tbody tr');
+      await expect(rows).toHaveCount(12);
+      expect(points).toHaveLength(12);
+      for (const [i, request] of points.entries()) {
+        const input = 50 + 750 * i / 11;
+        expect(isCalculateRequest(request)).toBe(true);
+        expect(request.postDataJSON()).toEqual({ ...project, co2_reduction_tons_per_year: input });
+        const response = await request.response();
+        expect(response?.status()).toBe(200);
+        const point = await response!.json();
+        expect(point.saved).toBe(false);
+        expect(point.evaluation_id).toBeNull();
+        expect(point.model_identity).toBe(assessment.model_identity);
+        expect(point.total_score).toBeGreaterThanOrEqual(0);
+        expect(point.total_score).toBeLessThanOrEqual(100);
+        const row = rows.nth(i);
+        await expect(row.getByRole('rowheader')).toHaveText(Number(input.toFixed(2)) + ' t/yr');
+        await expect(row.getByRole('cell')).toHaveText(String(point.total_score));
+      }
+      const ticks = page.locator('.wi-sweep .recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value');
+      await expect(ticks.first()).toHaveText('50 t/yr');
+      await expect(ticks.last()).toHaveText('800 t/yr');
+      expect(await getHistoryIds(baseURL!, (await sessionToken(page))!)).toEqual([assessment.evaluation_id]);
+      expect(points).toHaveLength(12);
+    } finally {
+      page.off('request', capture);
+    }
+    await page.getByRole('button', { name: 'Budget (USD)', exact: true }).click();
+    await expect(page.locator('.wi-sweep')).toHaveCount(0);
   });
 
   let heldAndAborted = 0;
