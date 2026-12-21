@@ -10,6 +10,7 @@ import { reportApi } from "../../api/endpoints/report";
 import Combobox from "../../components/Combobox";
 import CountryRanking from "./CountryRanking";
 import MonteCarlo from "./MonteCarlo";
+import { SaveRecovery } from "./SaveRecovery";
 import { WhatIf } from "./WhatIf";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -79,8 +80,10 @@ const INPUT_LABELS: Record<keyof EvaluateRequest, string> = {
 
 const INPUT_FIELDS = Object.keys(INPUT_LABELS) as (keyof EvaluateRequest)[];
 
+type SubmitProblem = string | { unconfirmed: string };
+
 /** Why a save cannot be shown as saved. No id, and no claim either way unless the server made one. */
-function saveFailureText(e: unknown): string {
+function saveFailure(e: unknown): SubmitProblem {
   if (e instanceof OfflineSaveError) return e.message;
   if (e instanceof ApiError) {
     if (e.status === 401) return "Sign in to save evaluations.";
@@ -89,8 +92,11 @@ function saveFailureText(e: unknown): string {
   }
   // A dropped connection, a 5xx (possibly from a proxy after the commit), or an
   // answer short of 201 + saved + id: the row may exist. Say so, and retry nothing.
+  if (e instanceof ReadTimeoutError) {
+    return { unconfirmed: "Save not confirmed. The reply timed out. Check your history before saving again." };
+  }
   const detail = e instanceof SaveNotConfirmedError ? " (" + e.message + ")" : "";
-  return "Save not confirmed. Check your history before saving again." + detail;
+  return { unconfirmed: "Save not confirmed. Check your history before saving again." + detail };
 }
 
 function simulationFailure(error: unknown, requested?: number): "no_scores" | "unconfirmed" | "timeout" {
@@ -145,7 +151,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
   const changedFields = run ? INPUT_FIELDS.filter(key => form[key] !== run.inputs[key]) : [];
   const runRevision = useRef(0);
   const [busy, setBusy] = useState<null | "calculate" | "save">(null);
-  const [submitProblem, setSubmitProblem] = useState<string | null>(null);
+  const [submitProblem, setSubmitProblem] = useState<SubmitProblem | null>(null);
   const [printBlocked, setPrintBlocked] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("project");
   const [searchParams, setSearchParams] = useSearchParams();
@@ -323,7 +329,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
         // Nothing on screen may look saved: the previous result was for other
         // inputs, and an id is shown only from a confirmed answer.
         setRun(null);
-        setSubmitProblem(saveFailureText(e));
+        setSubmitProblem(saveFailure(e));
       } else {
         const message = e instanceof UnexpectedSaveError || e instanceof OfflineCalculationError ? e.message
           : e instanceof ApiError && e.status === 422 ? "Check the project inputs and calculate again."
@@ -509,7 +515,10 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
             {canSave === "forbidden" && (
               <p className="ev-save-note">Saving is not available for the {user?.role} role. Calculating saves nothing.</p>
             )}
-            {submitProblem && <p className="ev-save-problem" role="alert">{submitProblem}</p>}
+            {submitProblem && <p className="ev-save-problem" role="alert">
+              {typeof submitProblem === "string" ? submitProblem : submitProblem.unconfirmed}
+            </p>}
+            {submitProblem && typeof submitProblem !== "string" && <SaveRecovery />}
             {run?.save.kind === "none" && !busy && !submitProblem && (
               <p key={run.revision} className="ev-save-note" role="status" aria-label="Calculation status">
                 {changedFields.length > 0 && "Earlier inputs · "}Calculated without saving.

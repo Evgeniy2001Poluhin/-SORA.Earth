@@ -283,6 +283,44 @@ describe("history after a save", () => {
     expect(callsOf(stub).filter(c => c.method === "POST").map(c => c.url)).toEqual([SAVE]);
   });
 
+  it("discards a late recent-history check across accounts", async () => {
+    const preview = deferred<Response>();
+    const reads: (string | undefined)[] = [];
+    let request: AbortSignal | null | undefined;
+    routeFetch([
+      ["POST", SAVE, () => jsonResponse({}, 503)],
+      ["POST", LOGIN, () => jsonResponse(tokenFor("tok-b"))],
+      ["GET", ME, () => jsonResponse(SPECIALIST_B)],
+      ["GET", HISTORY, ({ init }) => {
+        reads.push(bearerOf(init));
+        if (bearerOf(init) === "Bearer tok-b") return jsonResponse(page("Beta-Region", "Beta project"));
+        request = init.signal;
+        return preview.promise;
+      }],
+    ], () => jsonResponse({}));
+    seedSession(SPECIALIST_A, "tok-a");
+    renderApp("/evaluate", <App />);
+    await startSave();
+    await userEvent.click(await screen.findByRole("button", { name: "Check recent history" }));
+    await waitFor(() => expect(reads).toEqual(["Bearer tok-a"]));
+    const watch = watchFor("Private A project");
+    watch.start();
+    try {
+      await signIn("spec-b");
+      await screen.findByText("Beta-Region");
+      expect(request?.aborted).toBe(true);
+      await act(async () => {
+        preview.resolve(jsonResponse({ ...page("Alpha-Region", "Private A project"), limit: 5 }));
+        await preview.promise;
+      });
+      expect(watch.seen()).toBe(false);
+      expect(screen.queryByRole("status", { name: "Recent history" })).not.toBeInTheDocument();
+      expect(reads).toEqual(["Bearer tok-a", "Bearer tok-b"]);
+    } finally {
+      watch.stop();
+    }
+  });
+
   it("never invalidates B's list when A's save finishes late", async () => {
     const save = deferred<Response>();
     const stub = routeFetch([

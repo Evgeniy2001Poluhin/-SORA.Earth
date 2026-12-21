@@ -84,4 +84,42 @@ test('error handling: a 503 on save is reported, keeps the session and is not re
     expect(saveRequests).toHaveLength(3);
     expect(await getHistoryIds(baseURL!, tokenA)).toEqual([body.evaluation_id]);
   });
+
+  await test.step('a committed save with a lost reply is checked once from the draft', async () => {
+    await page.unroute(SAVE_URL);
+    await projectNameInput(page).fill('Saved with lost reply');
+    // Let the real server commit once, but withhold its receipt from the browser.
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let notify!: (value: { status: number, id: number }) => void;
+    const committed = new Promise<{ status: number, id: number }>(resolve => { notify = resolve; });
+    await page.route(SAVE_URL, async route => {
+      const receipt = await route.fetch({ maxRetries: 0, maxRedirects: 0 });
+      const data = await receipt.json();
+      notify({ status: receipt.status(), id: data.evaluation_id });
+      await held;
+      // The deadline may already have aborted this request.
+      await route.fulfill({ response: receipt }).catch(() => undefined);
+    });
+    try {
+      await saveButton(page).click();
+      const { status, id } = await committed;
+      expect(status).toBe(201);
+      expect(Number.isSafeInteger(id) && id > 0 && id !== body.evaluation_id).toBe(true);
+      await projectNameInput(page).fill('Edited while waiting');
+      await page.clock.runFor(10_200);
+      await expect(page.locator('.ev-save-problem')).toContainText('Save not confirmed. The reply timed out.');
+      await expect(confirmation).toHaveCount(0);
+      await page.getByRole('button', { name: 'Check recent history' }).click();
+      await expect(page.getByRole('status', { name: 'Recent history' }))
+        .toContainText(`#${id} · Saved with lost reply`);
+      await expect(projectNameInput(page)).toHaveValue('Edited while waiting');
+      expect((await getHistoryIds(baseURL!, tokenA)).sort()).toEqual([body.evaluation_id, id].sort());
+    } finally {
+      release();
+    }
+    await page.clock.runFor(1_000);
+    await expect(confirmation).toHaveCount(0);
+    expect(saveRequests).toHaveLength(4);
+  });
 });

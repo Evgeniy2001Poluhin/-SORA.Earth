@@ -21,6 +21,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 
 import { EvaluatePage } from "./EvaluatePage";
 import { createAppQueryClient } from "@/app/queryClient";
+import { session } from "@/lib/session";
 import { isMock } from "@/api/mock";
 import { callsOf } from "@/test/http";
 import { ADMIN, ANALYST, SPECIALIST_A, deferred, jsonResponse, renderWithQuery, routeFetch, seedSession } from "@/test/utils";
@@ -1085,6 +1086,111 @@ describe("a confirmed save", () => {
     expect(await screen.findByText(/Saved as evaluation #42/)).toBeVisible();
     expect(saves(stub)).toHaveLength(1);
     expect(saves(stub)[0].body).toMatchObject({ project_name: "Revised after reconnect" });
+  });
+
+  it.each(["headers", "body"])("bounds save %s without replay or late confirmation", async stage => {
+    vi.useFakeTimers();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    let signal: AbortSignal | undefined;
+    const stub = routeFetch([
+      countryRoute,
+      ["POST", SAVE_URL, ({ init }) => {
+        signal = init.signal ?? undefined;
+        if (stage === "headers") return headers.promise;
+        const response = jsonResponse({}, 201);
+        vi.spyOn(response, "json").mockReturnValue(json.promise);
+        return response;
+      }],
+      ["POST", CALC_URL, () => jsonResponse({ ...SCORED, saved: false, evaluation_id: null })],
+    ], () => jsonResponse({}));
+    // The test client's zero cache lifetime would discard both inactive lists.
+    seedSession(SPECIALIST_A, "local-test");
+    const view = renderWithQuery(<MemoryRouter><EvaluatePage /></MemoryRouter>, { queryClient: createAppQueryClient() });
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const name = screen.getByLabelText("Project name");
+    try {
+      const key = ["history", SPECIALIST_A.user_id, session.epoch(), { limit: 20 }];
+      const other = ["history", "another-user", session.epoch(), { limit: 20 }];
+      view.queryClient.setQueryData(key, "old list");
+      view.queryClient.setQueryData(other, "unrelated");
+      fireEvent.click(saveButton());
+      fireEvent.change(name, { target: { value: "Edited during save" } });
+      await advance(9_999);
+      expect(signal?.aborted).toBe(false);
+      expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+      expect(view.queryClient.getQueryData(key)).toBe("old list");
+      await advance(51);
+      expect(signal?.aborted).toBe(true);
+      expect(screen.getByRole("alert")).toHaveTextContent(/Save not confirmed.*timed out/i);
+      expect(screen.getByRole("link", { name: "View history" })).toHaveAttribute("href", "/history");
+      expect(name).toHaveValue("Edited during save");
+      expect(saveButton()).toBeEnabled();
+      expect(view.queryClient.getQueryData(key)).toBeUndefined();
+      expect(view.queryClient.getQueryData(other)).toBe("unrelated");
+      await setConnection(false);
+      await setConnection(true);
+      await advance(30_000);
+      expect(saves(stub)).toHaveLength(1);
+      expect(saves(stub)[0].body).toMatchObject({ project_name: "Solar Farm" });
+      fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
+      await advance(50);
+      headers.resolve(jsonResponse(SAVED(42), 201));
+      json.resolve(SAVED(42));
+      await advance(100);
+      expect(screen.getByText("Calculated without saving.")).toBeInTheDocument();
+      expect(screen.queryByText(/Saved as evaluation|Save not confirmed/)).toBeNull();
+      expect(name).toHaveValue("Edited during save");
+      expect(saves(stub)).toHaveLength(1);
+    } finally {
+      view.unmount();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      onlineManager.setOnline(true);
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks recent history without abandoning edits or treating a matching name as a receipt", async () => {
+    let count = 0;
+    const rows = { items: [{ id: 45, name: "Solar Farm", saved_at_utc: "2026-12-20T13:00:00Z" }], total: 1, limit: 5, offset: 0 };
+    const stub = serve(() => jsonResponse({}, 503), [
+      ["GET", "/api/v1/history?limit=5&offset=0", () => {
+        if (++count === 1) return jsonResponse({ ...rows, total: 2, items: [...rows.items, ...rows.items] });
+        if (count === 2) return jsonResponse(rows);
+        return jsonResponse({ ...rows, total: 0, items: [] });
+      }],
+    ]);
+    renderAs(SPECIALIST_A);
+    await userEvent.click(saveButton());
+    await screen.findByText(/Save not confirmed/);
+    expect(count).toBe(0);
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Later edit" } });
+    const check = () => userEvent.click(screen.getByRole("button", { name: "Check recent history" }));
+    await check();
+    await screen.findByText(/Could not verify recent history/);
+    expect(screen.queryByText(/#45/)).toBeNull();
+    await check();
+    expect(await screen.findByText(/#45 · Solar Farm/)).toBeVisible();
+    expect(screen.getByText(/13:00:00 UTC/)).toBeVisible();
+    expect(screen.getByText(/Save not confirmed/)).toBeVisible();
+    expect(screen.queryByText(/Saved as evaluation/)).toBeNull();
+    await check();
+    expect(await screen.findByText(/No records returned/)).toBeVisible();
+    expect(screen.queryByText(/#45/)).toBeNull();
+    expect(screen.getByLabelText("Project name")).toHaveValue("Later edit");
+    expect(saves(stub)).toHaveLength(1);
+    expect(count).toBe(3);
+  });
+
+  it("does not fetch an administrator's whole-project feed from the specialist recovery control", async () => {
+    const stub = serve(() => jsonResponse({}, 503));
+    renderAs(ADMIN);
+    await userEvent.click(saveButton());
+    await screen.findByText(/Save not confirmed/);
+    expect(screen.queryByRole("button", { name: "Check recent history" })).toBeNull();
+    expect(screen.getByRole("link", { name: "View history" })).toHaveAttribute("href", "/history");
+    expect(callsOf(stub).filter(c => c.url.includes("/history"))).toHaveLength(0);
   });
 
   it("removes a previous confirmation while another save is pending and after refusal", async () => {

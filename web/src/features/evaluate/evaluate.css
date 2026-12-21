@@ -8,6 +8,14 @@
 .ev-save-problem{margin:10px 0 0;font-size:13px;color:#EF4444}
 .ev-save-ok{margin:10px 0 0;font-size:13px;color:var(--planet)}
 .ev-save-ok a{color:inherit;text-decoration:underline}
+.ev-recovery { color:var(--muted); font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
+.ev-recovery .ev-retry:disabled { color:var(--muted); cursor:wait; }
+.ev-recovery [role="status"]:not(:empty) { margin-top:12px; }
+.ev-recovery ul { margin:8px 0 0; padding:0; list-style:none; }
+.ev-recovery li { padding:8px 0; border-top:1px solid var(--line); font-variant-numeric:tabular-nums; }
+.ev-recovery strong { display:block; color:var(--text); font-weight:600; }
+.ev-recovery a { display:flex; align-items:center; min-height:44px; width:fit-content; color:var(--planet); text-decoration:underline; }
+.ev-recovery a:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 .ev-draft-changes{margin:0 0 16px;padding:10px 12px;border-inline-start:3px solid var(--planet);
   background:var(--bg-2);color:var(--text);font-size:14px;line-height:1.5}
 

@@ -211,18 +211,20 @@ export const evaluateApi = {
     if (source !== undefined && (!Number.isSafeInteger(source) || source <= 0)) throw new RangeError("Invalid source evaluation id");
     if (isMock) return delay(confirmSaved(201, { ...mockEvaluate(b), saved: true, evaluation_id: ++mockSavedId, variant_of_evaluation_id: source ?? null }, source));
     const query = source === undefined ? "" : "&variant_of=" + source;
-    const { res, epoch } = await apiStream("/evaluate?save=true" + query, {
-      method: "POST", body: JSON.stringify(b), cache: "no-store",
+    // A client deadline stops waiting for the receipt. The server may already
+    // have committed this single POST, so never retry or infer a missing row.
+    return withReadDeadline(undefined, "Save confirmation timed out.", async signal => {
+      const { res, epoch } = await apiStream("/evaluate?save=true" + query, {
+        method: "POST", body: JSON.stringify(b), cache: "no-store", signal,
+      });
+      if (res.headers.has("Content-Range")) {
+        void res.body?.cancel().catch(() => undefined);
+        throw new SaveNotConfirmedError("partial response");
+      }
+      const data: unknown = res.status === 204 ? undefined : await res.json();
+      session.assertCurrent(epoch);
+      return confirmSaved(res.status, data, source);
     });
-    // A parseable fragment can contain saved=true and the expected IDs.
-    // The write may have committed. Never retry or publish that fragment.
-    if (res.headers.has("Content-Range")) {
-      void res.body?.cancel().catch(() => undefined);
-      throw new SaveNotConfirmedError("partial response");
-    }
-    const data: unknown = res.status === 204 ? undefined : await res.json();
-    session.assertCurrent(epoch);
-    return confirmSaved(res.status, data, source);
   },
   explain: (b: EvaluateRequest) => isMock ? delay(mockExplain(b))
     : withReadDeadline(undefined, "SHAP explanation timed out.", signal =>
