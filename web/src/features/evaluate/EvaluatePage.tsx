@@ -16,7 +16,6 @@ import { Link, useSearchParams } from "react-router-dom";
 import { canRetryHistoryRead, historyApi, IncompleteHistoryError, linkedOriginalId, repeatedNames } from "@/api/endpoints/history";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import { toast } from "sonner";
 import { evaluateApi, evaluationCountriesQuery, SaveNotConfirmedError, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, ExplainResponse, RiskLevel } from "@/api/types";
 import { ApiError, ReadTimeoutError } from "@/api/client";
@@ -309,11 +308,8 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
       mcMut.reset();
       setPrintBlocked(false);
       setRun({ revision: ++runRevision.current, inputs: payload, result: answer, save });
-      if (save.kind === "saved") {
-        toast.success("Saved as evaluation #" + save.id);
-        if (!hasScore) setSubmitProblem(MISSING_TOTAL_SCORE + " Open the saved evaluation from History.");
-      } else {
-        toast.success("Evaluation complete");
+      if (save.kind === "saved" && !hasScore) {
+        setSubmitProblem(MISSING_TOTAL_SCORE + " Open the saved evaluation from History.");
       }
       explainMut.reset();
       resetRanking();
@@ -514,7 +510,12 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
               <p className="ev-save-note">Saving is not available for the {user?.role} role. Calculating saves nothing.</p>
             )}
             {submitProblem && <p className="ev-save-problem" role="alert">{submitProblem}</p>}
-            {run?.save.kind === "saved" && (
+            {run?.save.kind === "none" && !busy && !submitProblem && (
+              <p key={run.revision} className="ev-save-note" role="status" aria-label="Calculation status">
+                {changedFields.length > 0 && "Earlier inputs · "}Calculated without saving.
+              </p>
+            )}
+            {run?.save.kind === "saved" && busy !== "save" && (
               <p className="ev-save-ok" role="status">
                 {changedFields.length > 0 && "Earlier inputs · "}Saved as evaluation #{run.save.id}. <Link to={"/evaluate?snapshot=" + run.save.id}>Open saved evaluation</Link>
                 {" · "}<Link to="/history">View history</Link>

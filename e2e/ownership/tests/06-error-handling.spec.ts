@@ -1,7 +1,7 @@
 import {
   test, expect,
   getAdminToken, createSpecialist, uniqueName, SPECIALIST_PASSWORD, signInUI,
-  fillEvaluationForm, saveButton, isSaveRequest, getHistoryIds, sessionToken, SAVE_URL,
+  fillEvaluationForm, projectNameInput, saveButton, isSaveRequest, getHistoryIds, sessionToken, SAVE_URL,
 } from './helpers';
 
 /**
@@ -69,4 +69,19 @@ test('error handling: a 503 on save is reported, keeps the session and is not re
   await expect(page.locator('.ev-save-problem')).toHaveCount(0);
   expect(saveRequests).toHaveLength(2);
   expect(await getHistoryIds(baseURL!, tokenA)).toEqual([body.evaluation_id]);
+
+  await test.step('a failed second save cannot keep the earlier confirmation visible', async () => {
+    await projectNameInput(page).fill('Edited project');
+    await page.route(SAVE_URL, route => route.fulfill({ status: 503, json: { detail: 'Unavailable' } }));
+    const rejected = page.waitForResponse(r => isSaveRequest(r.request()));
+    await saveButton(page).click();
+    expect((await rejected).status()).toBe(503);
+    await expect(page.locator('.ev-save-problem')).toHaveText('Save not confirmed. Check your history before saving again.');
+    // Check immediately, including announcements outside the result card.
+    expect(await page.getByText(/Saved as evaluation #/).count()).toBe(0);
+    await expect(projectNameInput(page)).toHaveValue('Edited project');
+    await page.clock.runFor((retryAfterSeconds + 1) * 1000);
+    expect(saveRequests).toHaveLength(3);
+    expect(await getHistoryIds(baseURL!, tokenA)).toEqual([body.evaluation_id]);
+  });
 });

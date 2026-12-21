@@ -1087,6 +1087,40 @@ describe("a confirmed save", () => {
     expect(saves(stub)[0].body).toMatchObject({ project_name: "Revised after reconnect" });
   });
 
+  it("removes a previous confirmation while another save is pending and after refusal", async () => {
+    const next = deferred<Response>();
+    let submits = 0;
+    const stub = serve(() => ++submits === 1 ? jsonResponse(SAVED(42), 201) : next.promise);
+    renderAs(SPECIALIST_A);
+    await userEvent.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Draft B" } });
+    expect(screen.getByText(/Earlier inputs · Saved as evaluation #42/)).toBeVisible();
+    await userEvent.click(saveButton());
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    expect(screen.queryByText(/Saved as evaluation/)).toBeNull();
+    await act(async () => next.resolve(jsonResponse({}, 503)));
+    expect(await screen.findByText(/Save not confirmed/)).toBeVisible();
+    expect(screen.queryByText(/Saved as evaluation/)).toBeNull();
+    expect(screen.getByLabelText("Project name")).toHaveValue("Draft B");
+    expect(saves(stub)).toHaveLength(2);
+  });
+
+  it("marks the last calculation as unsaved until a save is confirmed", async () => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201));
+    renderAs(SPECIALIST_A);
+    await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+    const message = await screen.findByRole("status", { name: "Calculation status" });
+    expect(message).toHaveTextContent("Calculated without saving.");
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Draft B" } });
+    expect(message).toHaveTextContent("Earlier inputs · Calculated without saving.");
+    expect(saves(stub)).toHaveLength(0);
+    await userEvent.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    expect(message).not.toBeInTheDocument();
+    expect(saves(stub)).toHaveLength(1);
+  });
+
   it("sends one request for a double click", async () => {
     const answer = deferred<Response>();
     const stub = serve(() => answer.promise);
