@@ -99,13 +99,45 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
   });
 
   // What-If is a tab of the result card (WhatIf.tsx), not a page of its own.
+  const voteCard = page.getByRole('region', { name: 'RandomForest tree vote' });
   await test.step('all four effects agree with the saved baseline and the returned scenario scores', async () => {
-    const [response] = await Promise.all([
+    const [response, voteResponse] = await Promise.all([
       page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/what-if'),
+      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/predict/uncertainty'),
       page.getByRole('button', { name: 'What-If', exact: true }).click(),
     ]);
     await expect(page.getByRole('heading', { level: 2, name: 'What-If Sensitivity' })).toBeVisible();
     expect(response.status()).toBe(200);
+    await test.step('tree votes belong to the saved inputs and model and show their own mean', async () => {
+      expect(voteResponse.status()).toBe(200);
+      const project = saved.request().postDataJSON();
+      expect(voteResponse.request().postDataJSON()).toEqual({
+        budget: project.budget_usd,
+        co2_reduction: project.co2_reduction_tons_per_year,
+        social_impact: project.social_impact_score,
+        duration_months: project.project_duration_months,
+      });
+      const vote = await voteResponse.json();
+      expect(vote.model_identity).toBe(assessment.model_identity);
+      expect(vote.probability).toBe(assessment.success_probability);
+      const { votes_for: votes, n_trees: count, std } = vote.tree_distribution;
+      await expect(voteCard).toContainText(assessment.model_identity);
+      await expect(voteCard).toContainText(`${votes} of ${count} trees vote positive (score ≥ 50%)`);
+      const agreement = std < 0.1 ? 'HIGH' : std < 0.2 ? 'MEDIUM' : 'LOW';
+      await expect(voteCard).toContainText(agreement + ' TREE AGREEMENT');
+      await expect(voteCard).toContainText('Agreement among trees does not establish project success.');
+      const mean = vote.prediction.mean;
+      expect(mean).toBeGreaterThanOrEqual(0);
+      expect(mean).toBeLessThanOrEqual(1);
+      const displayed = voteCard.getByText(/^[<>]?[\d.]+%$/);
+      await expect(displayed).toBeVisible();
+      if (mean > 0 && mean < 0.0001) await expect(displayed).toHaveText('<0.01%');
+      else if (mean > 0.9999 && mean < 1) await expect(displayed).toHaveText('>99.99%');
+      else {
+        const number = Number((await displayed.innerText()).slice(0, -1));
+        expect(number).toBe(Number((mean * 100).toFixed(2)));
+      }
+    });
     const { base, variations } = await response.json();
     expect(base.total_score).toBe(assessment.total_score);
     const rows = page.locator('.wi-row');
@@ -179,6 +211,7 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
   await expect(projectNameInput(page)).toHaveValue('Solar Farm');
   await expect(page.locator('.ev-empty h4')).toHaveText('No evaluation yet');
   await expect(page.getByText(nameA)).toHaveCount(0);
+  await expect(voteCard).toHaveCount(0);
 
   // B: history, form and result card carry nothing of A's.
   await signInUI(page, userB, SPECIALIST_PASSWORD, '/history');
@@ -194,5 +227,6 @@ test('context switch: sign-out stops A\'s sweep; B sees none of A\'s form, resul
   await expect(page.locator('.ev-empty h4')).toHaveText('No evaluation yet');
   await expect(page.getByRole('button', { name: 'What-If', exact: true })).toHaveCount(0);
   await expect(page.locator('.ev-save-ok')).toHaveCount(0);
+  await expect(voteCard).toHaveCount(0);
   await expect(page.getByText(nameA)).toHaveCount(0);
 });
