@@ -1,4 +1,5 @@
-import { eligibilityNote, forecastQuery, modelKey, readForecastJson, sameHistory, validDay } from "./forecastData";
+import { eligibilityNote, forecastQuery, modelKey, preciseNumber, readForecastJson, sameHistory, scaleProblem } from "./forecastData";
+import { isUtcTimestamp } from "@/lib/formatSavedAt";
 import { useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
@@ -8,7 +9,7 @@ import {
 import "../map/map.css";
 import "./forecast.css";
 import { ForecastLegend, ForecastTooltip } from "./ForecastLegend";
-import { axisLabel, bandLabel, historySpan, type IntervalLevel } from "./forecastLabels";
+import { axisLabel, bandLabel, historySpan, SERIES_SCOPE, type IntervalLevel } from "./forecastLabels";
 
 type MetricsResponse = {
   [metric: string]: {
@@ -55,11 +56,26 @@ const MODEL_NAMES = {ensemble: "Ensemble", prophet: "Prophet", lstm: "LSTM"};
 const HORIZONS = [14, 30, 60, 90, 180];
 const HEADERS = ["Model", "MAE", "RMSE", "MAPE (%)", "R²", "Train / Test", "Run date (UTC)"];
 
+// The scheduler writes datetime.utcnow() without a suffix. Honor explicit
+// offsets and validate the wall time before Date can roll it into another day.
+function utcRunDay(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,6})?(Z|[+-]\d{2}:\d{2})?$/.exec(value);
+  if (!match || !isUtcTimestamp(match[1] + "Z")) return null;
+  const date = new Date(match[1] + (match[2] ?? "Z"));
+  if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() < 1 || date.getUTCFullYear() > 9999) return null;
+  return date.toISOString().slice(0, 10);
+}
+
+function statistic(value: number | null) {
+  if (value == null) return "—";
+  return Math.abs(value) < 0.01 && value !== 0 ? String(Number(value.toPrecision(3))) : preciseNumber(value);
+}
+
 // These figures are historical diagnostics. The table has no link to the
 // selected horizon, current training snapshot or independently verified outcomes.
 function usable(row?: MetricsResponse[string][string]) {
-  if (!row || typeof row.trained_at !== "string" || !validDay(row.trained_at.slice(0, 10))
-    || !Number.isFinite(Date.parse(row.trained_at)) || !Number.isSafeInteger(row.train_samples) || row.train_samples < 1) return false;
+  if (!row || !utcRunDay(row.trained_at) || !Number.isSafeInteger(row.train_samples) || row.train_samples < 1) return false;
   const errors = [row.mae, row.rmse, row.mape];
   if (row.test_samples === null) return errors.every(v => v === null) && row.r2_score === null;
   return Number.isSafeInteger(row.test_samples) && row.test_samples > 0
@@ -141,7 +157,7 @@ export default function ForecastComparePage() {
         <div>
           <h1>Forecast Model Comparison</h1>
           <p className="muted">
-            Shared daily averages · Forecasts use the same history and horizon.
+            Forecasts use the same history and horizon. {SERIES_SCOPE}
             {history && <> {historySpan(history)}</>}
           </p>
         </div>
@@ -185,7 +201,7 @@ export default function ForecastComparePage() {
       </div>
 
       {hasError && <div role="alert" className="forecast-note">
-        The selected forecasts could not be verified.{" "}
+        {queries.map(q => scaleProblem(q.error)).find(Boolean) ?? "The selected forecasts could not be verified."}{" "}
         <button type="button" className="theme-toggle" disabled={queries.some(q => q.isFetching || q.isPaused)}
           onClick={() => queries.filter(q => q.isError).forEach(q => void q.refetch())}>Retry failed forecasts</button>
       </div>}
@@ -289,10 +305,11 @@ export default function ForecastComparePage() {
               <tbody>{visible.map(model => {
                 const m = currentMetrics[model];
                 const values = [
-                  m.mae?.toFixed(2) ?? "—", m.rmse?.toFixed(2) ?? "—",
-                  m.mape == null ? "—" : m.mape.toFixed(2) + "%",
-                  m.r2_score?.toFixed(2) ?? "—",
-                  m.train_samples + " / " + (m.test_samples ?? "—"), m.trained_at.slice(0, 10),
+                  statistic(m.mae), statistic(m.rmse),
+                  m.mape == null ? "—" : statistic(m.mape) + "%",
+                  m.r2_score != null && m.r2_score < 1 && m.r2_score.toFixed(2) === "1.00"
+                    ? String(m.r2_score) : statistic(m.r2_score),
+                  m.train_samples + " / " + (m.test_samples ?? "—"), utcRunDay(m.trained_at),
                 ];
                 return <tr key={model}>
                   <td className={model === "lstm" ? "acronym" : undefined}>{model}</td>
@@ -301,7 +318,8 @@ export default function ForecastComparePage() {
               })}</tbody>
             </table>
           </div>
-          <p className="forecast-caption">A dash means no result was recorded. Train / Test counts calendar rows, which may include interpolated days.</p>
+          <p className="forecast-caption">MAE and RMSE use the original run’s scale. Archived runs do not specify units. MAPE is a percentage.
+            A dash means no result was recorded. Train / Test counts calendar rows, which may include interpolated days.</p>
           {negative.length > 0 && <p className="forecast-note">
             Negative R² means the model did worse than predicting the mean of its test data.
             {negative.includes("ensemble") && ` The ensemble's test set has ${currentMetrics.ensemble.test_samples} samples.`}

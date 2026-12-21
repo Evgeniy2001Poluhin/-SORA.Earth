@@ -299,3 +299,55 @@ describe("display precision and units", () => {
     expect(ui.queryByRole("list", {name: "Chart legend"})).toBeNull();
   });
 });
+
+describe("historical runs", () => {
+  const values = {
+    trained_at: "2026-03-01T01:03:00.123456+03:00", train_samples: 40, test_samples: 6,
+    mae: 0.004, rmse: 0.007, mape: 0.004, r2_score: -0.003,
+  };
+
+  it("keeps the UTC day, signed errors and real zero distinct", async () => {
+    const ui = compare(answer, {score: {
+      prophet: values,
+      lstm: {...values, trained_at: "2026-03-01T23:59:59.999999", mae: 0, mape: 0, r2_score: 0.99999},
+    }});
+    const table = await ui.findByRole("region", {name: "Model statistics"});
+    const rows = Array.from(table.querySelectorAll("tbody tr"), tr =>
+      Array.from(tr.querySelectorAll("td"), cell => cell.textContent));
+    expect(rows[0]).toEqual(["prophet", "0.004", "0.007", "0.004%", "-0.003", "40 / 6", "2026-02-28"]);
+    expect(rows[1]).toEqual(["lstm", "0.00", "0.007", "0.00%", "0.99999", "40 / 6", "2026-03-01"]);
+    expect(ui.container.textContent).toContain("Negative R²");
+  });
+
+  it.each(["2026-03-01", "2026-03-01T24:00:00", "2026-02-30T00:00:00Z", "2026-03-01T02:25:00+24:00"])(
+    "keeps verified siblings while withholding a bad run timestamp %s", async trained_at => {
+      const ui = compare(answer, {score: {prophet: values, lstm: {...values, trained_at}}});
+      const table = await ui.findByRole("region", {name: "Model statistics"});
+      expect(table.querySelectorAll("tbody tr")).toHaveLength(1);
+      expect(table.querySelector("tbody")).toHaveTextContent("prophet");
+      expect(await ui.findByRole("alert")).toHaveTextContent("statistics could not be verified");
+    },
+  );
+});
+
+it.each(["single", "compare"])("explains an unsupported input scale on %s and lets the user recover", async mode => {
+  let failing = true;
+  stubChartLayout();
+  routeFetch([
+    ["GET", path, ({url}) => failing
+      ? jsonResponse({detail: {reason_code: "invalid_forecast_scale", message: "do not render"}}, 503)
+      : jsonResponse(answer(new URL(url, "http://local").searchParams.get("model")!))],
+    ["GET", "/api/v1/forecast/metrics/latest", () => jsonResponse({})],
+  ]);
+  const ui = renderWithQuery(<MemoryRouter>{mode === "single" ? <ForecastPage /> : <ForecastComparePage />}</MemoryRouter>);
+  expect(await ui.findByRole("alert")).toHaveTextContent("outside the expected range");
+  expect(ui.container.textContent).not.toContain("do not render");
+  expect(ui.queryByRole("list", {name: "Chart legend"})).toBeNull();
+  failing = false;
+  const retry = ui.getByRole("button", {name: /Retry/});
+  await waitFor(() => expect(retry).toBeEnabled());
+  fireEvent.click(retry);
+  await ui.findByRole("list", {name: "Chart legend"});
+  expect(ui.queryByRole("alert")).toBeNull();
+  expect(ui.container.textContent).toContain("may include synthetic examples");
+});

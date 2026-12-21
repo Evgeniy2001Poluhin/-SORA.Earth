@@ -1,4 +1,4 @@
-import { apiStream, IncompleteResponseError } from "@/api/client";
+import { ApiError, apiStream, IncompleteResponseError } from "@/api/client";
 import { modelShare } from "@/lib/format";
 import { session } from "@/lib/session";
 
@@ -20,6 +20,12 @@ export type ForecastResponse = {
     interval_level?: number | null;
   } | null;
 };
+
+export function scaleProblem(error: unknown) {
+  return error instanceof ApiError && error.status === 503 && error.reasonCode === "invalid_forecast_scale"
+    ? "Shared inputs are outside the expected range. Choose another metric or retry after the source is corrected."
+    : null;
+}
 
 export function modelKey(name: string) {
   return /^(linear-trend|lineartrend)$/i.test(name) ? "linear" : name.toLowerCase();

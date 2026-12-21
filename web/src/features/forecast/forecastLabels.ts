@@ -15,6 +15,8 @@
  */
 export type IntervalLevel = number | null | undefined;
 
+export const SERIES_SCOPE = "Shared evaluations may include synthetic examples. These averages cannot establish whether an individual project will succeed.";
+
 const COVERAGE_CAVEAT = "model-based, coverage not validated";
 
 /**

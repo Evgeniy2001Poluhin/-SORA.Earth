@@ -1,4 +1,4 @@
-import { activeWeights, changeLabel, eligibilityNote, forecastQuery, modelKey, valueLabel } from "./forecastData";
+import { activeWeights, changeLabel, eligibilityNote, forecastQuery, modelKey, scaleProblem, valueLabel } from "./forecastData";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -9,7 +9,7 @@ import {
 import "../map/map.css";
 import "./forecast.css";
 import { ForecastLegend, ForecastTooltip } from "./ForecastLegend";
-import { axisLabel, bandLabel, historySpan } from "./forecastLabels";
+import { axisLabel, bandLabel, historySpan, SERIES_SCOPE } from "./forecastLabels";
 
 const MODELS = ["ensemble", "prophet", "lstm", "linear"] as const;
 const METRICS = [
@@ -66,7 +66,7 @@ export default function ForecastPage() {
         <div>
           <h1>Forecast</h1>
           <p className="muted">
-            Daily averages across shared evaluations. Individual project outcomes are outside this forecast.
+            Daily averages. {SERIES_SCOPE}
             {data && <> {historySpan(data.history)}</>}
             {hasForecast && metric === "prob" && " Changes and interval widths are in percentage points (pp)."}
           </p>
@@ -174,7 +174,7 @@ export default function ForecastPage() {
         {isLoading && <p className="muted" style={{ textAlign: "center", padding: 40 }}>Loading forecast…</p>}
         {query.isPaused && <p role="status" className="forecast-note">Offline. Reconnect to load the forecast.</p>}
         {error && <div role="alert" style={{ textAlign: "center", padding: 24 }}>
-          <p>Forecast unavailable. Check the data or try again.</p>
+          <p>{scaleProblem(error) ?? "Forecast unavailable. Check the data or try again."}</p>
           <button className="theme-toggle" disabled={isFetching} onClick={() => void refetch()}>Retry</button>
         </div>}
         {data && data.forecast.length === 0 && (
