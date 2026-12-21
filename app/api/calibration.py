@@ -1,5 +1,6 @@
 """Calibration & uncertainty endpoints for thesis."""
 import io
+from pickle import UnpicklingError
 from typing import Annotated
 
 from fastapi import Response
@@ -164,6 +165,50 @@ def _serving_forest(current):
     return current.model, current.scaler
 
 
+def _diagnostic_features(build, *args, **kwargs):
+    """Preserve DataFrame column names, rejecting empty, nonfinite or multi-row inputs."""
+    try:
+        features = build(*args, **kwargs)
+        values = np.asarray(features)
+        if (values.ndim not in (1, 2) or (values.ndim == 2 and values.shape[0] != 1)
+                or not values.size or values.dtype.kind not in "iuf" or not np.isfinite(values).all()):
+            raise ValueError
+        return features
+    except (AttributeError, LookupError, TypeError, ValueError, ArithmeticError, RuntimeError, OSError):
+        raise HTTPException(503, "Diagnostic inputs unavailable", headers=NO_STORE) from None
+
+
+def _comparison_pair(ensemble):
+    """The loaded calibrated model and its own prefit base belong to the same run."""
+    if ensemble is None:
+        return None, None
+    try:
+        if hasattr(ensemble, "calibrated_classifiers_"):
+            # A different fold cannot stand in for the whole ensemble. Never
+            # use the wrapper as its own base if a library layout changes.
+            (fitted,) = ensemble.calibrated_classifiers_
+            base = getattr(fitted, "estimator", None)
+            if base is None:
+                base = getattr(fitted, "base_estimator", None)
+            if base is ensemble or not callable(getattr(base, "predict_proba", None)):
+                raise ValueError
+            return base, ensemble
+
+        # Older installations may supply a bare predictor and a separate
+        # calibrated artifact. Missing and unreadable are different states.
+        path = os.path.join(models_dir(), "ensemble_model_v2_cal.pkl")
+        if not os.path.exists(path):
+            return ensemble, None
+        with open(path, "rb") as stream:
+            calibrated = pickle.load(stream)
+        if not callable(getattr(calibrated, "predict_proba", None)):
+            raise ValueError
+        return ensemble, calibrated
+    except (AttributeError, LookupError, TypeError, ValueError, ArithmeticError, RuntimeError,
+            ImportError, OSError, EOFError, UnpicklingError):
+        raise HTTPException(503, "Model comparison unavailable", headers=NO_STORE) from None
+
+
 @router.post("/predict/uncertainty", response_model=UncertaintyOk)
 def predict_with_uncertainty(project: FlatProject, response: Response):
     """RF tree-variance uncertainty for one prediction.
@@ -191,7 +236,7 @@ def predict_with_uncertainty(project: FlatProject, response: Response):
     if trees is None or len(trees) == 0:
         raise HTTPException(503, "Tree votes unavailable", headers=NO_STORE)
 
-    feats = m.make_features(legacy, feature_scaler=scaler)
+    feats = _diagnostic_features(m.make_features, legacy, feature_scaler=scaler)
     base_proba = _model_probability(model, feats)
     values = feats.values if hasattr(feats, "values") else feats
     tree_preds = np.array([_model_probability(tree, values) for tree in trees])
@@ -284,36 +329,23 @@ def calibration_discrepancy(project: FlatProject, response: Response):
 
     # Use one snapshot even if a reload lands while the ensembles run.
     forest, scaler = _serving_forest(m.champion)
-    feats = m.make_features(p_in, feature_scaler=scaler)
+    base, calibrated = _comparison_pair(m.ensemble_model_v2)
+    feats = _diagnostic_features(m.make_features, p_in, feature_scaler=scaler)
     pr1 = _model_probability(forest, feats)
     out["models"]["rf_v1"] = {"proba": round(pr1, 6), "weight": 0.2}
 
-    # stacking_v2 (uncalibrated): unwrap base estimator if model is CalibratedClassifierCV
-    pr2 = pr1
-    ensemble = m.ensemble_model_v2
-    if ensemble is None:
-        copied_from["stacking_v2"] = "rf_v1"
+    if base is None:
+        pr2 = pr_cal = pr1
+        copied_from.update(stacking_v2="rf_v1", calibrated_v2="rf_v1")
     else:
-        feats2 = m.make_features_v2(p_in, cat, reg)
-        base_est = ensemble
-        if hasattr(base_est, "calibrated_classifiers_"):
-            inner = base_est.calibrated_classifiers_[0]
-            base_est = getattr(inner, "estimator", getattr(inner, "base_estimator", base_est))
-        pr2 = _model_probability(base_est, feats2)
+        feats2 = _diagnostic_features(m.make_features_v2, p_in, cat, reg)
+        pr2 = _model_probability(base, feats2)
+        if calibrated is None:
+            pr_cal = pr2
+            copied_from["calibrated_v2"] = "stacking_v2"
+        else:
+            pr_cal = _model_probability(calibrated, feats2)
     out["models"]["stacking_v2"] = {"proba": round(pr2, 6), "weight": 0.4}
-
-    # calibrated_v2
-    pr_cal = pr2
-    cal_path = os.path.join(models_dir(), "ensemble_model_v2_cal.pkl")
-    if ensemble is None:
-        copied_from["calibrated_v2"] = "rf_v1"
-    elif not os.path.exists(cal_path):
-        copied_from["calibrated_v2"] = "stacking_v2"
-    else:
-        with open(cal_path, "rb") as f:
-            cal_model = pickle.load(f)
-        feats2 = m.make_features_v2(p_in, cat, reg)
-        pr_cal = _model_probability(cal_model, feats2)
     out["models"]["calibrated_v2"] = {"proba": round(pr_cal, 6), "weight": 0.4,
                                       "near_deterministic": pr_cal in (0.0, 1.0)}
 

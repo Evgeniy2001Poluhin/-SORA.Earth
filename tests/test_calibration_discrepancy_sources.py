@@ -141,7 +141,8 @@ def test_comparison_uses_supplied_measurements_in_either_spelling(discrepancy_re
 ])
 def test_comparison_forwards_location_to_both_ensemble_rows(tmp_path, location, expected):
     calls = []
-    model = SimpleNamespace(predict_proba=lambda _x: [[.4, .6]])
+    scored = []
+    model = SimpleNamespace(predict_proba=lambda x: scored.append(x) or [[.4, .6]])
     runtime = SimpleNamespace(
         rf_model=model, ensemble_model_v2=model, make_features=lambda _p, *, feature_scaler: [1],
         make_features_v2=lambda _p, category, region: calls.append((category, region)) or [2],
@@ -155,7 +156,9 @@ def test_comparison_forwards_location_to_both_ensemble_rows(tmp_path, location, 
             "budget_usd": 12345, "category": "Wind Energy", **location,
         })
     assert response.status_code == 200
-    assert calls == [("Wind Energy", expected)] * 2
+    assert calls == [("Wind Energy", expected)]
+    assert scored == [[1], [2], [2]]
+    assert scored[1] is scored[2]
 
 
 @pytest.mark.parametrize("source", ["rf_v1", "stacking_v2", "calibrated_v2"])
