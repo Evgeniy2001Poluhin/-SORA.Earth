@@ -233,6 +233,13 @@ describe("HistoryPage with real rows", () => {
     expect(stub).toHaveBeenCalledTimes(3);
   });
 
+  it("preserves fractional dollars in the budget on each history row", async () => {
+    stubJson({ items: [{ ...row(1, 73), budget: 12345.6789 }], total: 1, limit: 20, offset: 0 });
+    renderPage();
+    await screen.findByText("Evaluation #1");
+    expect(screen.getByText("$12,345.6789")).toBeVisible();
+  });
+
   it("preserves valid rows and excludes each invalid ESG score from the average", async () => {
     const items = [0, 100, -0.01, 100.001, "70", null, 65].map((total_score, i) => ({
       ...row(i + 1, 65), total_score,

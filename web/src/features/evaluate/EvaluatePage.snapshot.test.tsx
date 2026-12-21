@@ -221,6 +221,25 @@ describe("the record as stored", () => {
     expect(card()).not.toHaveTextContent("%");
   });
 
+  it.each([
+    [0.25, "0.25"], [0.000012, "0.000012"], [0, "0"],
+  ])("preserves the recorded reduction %s and all input digits when reusing the project", async (co2, shown) => {
+    const fetches = routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({
+      ...ROW, budget: 12345.6789, co2_reduction: co2, social_impact: 7.875,
+    })]], () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const saved = within(card());
+    await saved.findByText(ROW.name);
+    expect(saved.getByText("CO₂ reduction (t/yr)").nextElementSibling?.textContent).toBe(shown);
+    expect(saved.getByText("Social impact").nextElementSibling?.textContent).toBe("7.875");
+    expect(saved.getByText("Budget (USD)").nextElementSibling?.textContent).toBe("$12,345.6789");
+    await userEvent.click(saved.getByRole("button", { name: "Use these inputs in the form" }));
+    expect(screen.getByLabelText("CO₂ Reduction (t/yr)")).toHaveValue(co2);
+    expect(screen.getByLabelText("Social Impact (1–10)")).toHaveValue(7.875);
+    expect(screen.getByLabelText("Budget (USD)")).toHaveValue(12345.6789);
+    expect(callsOf(fetches).every(call => call.method === "GET")).toBe(true);
+  });
+
   it("shows the stored values with the Bearer and no-store, and does not recalculate", async () => {
     const stub = routeFetch([["GET", "/api/v1/history/7", () => jsonResponse(ROW)]], () => jsonResponse({}));
     renderAt("/evaluate?snapshot=7");

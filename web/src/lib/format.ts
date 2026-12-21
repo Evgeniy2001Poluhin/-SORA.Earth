@@ -1,5 +1,13 @@
 export const fmtNum = (n:number,d=1) => n.toLocaleString("en-US",{maximumFractionDigits:d});
-export const fmtMoney = (n:number) => "$" + n.toLocaleString("en-US");
+// Scores are rounded for comparison. Project inputs must round-trip to the
+// number that was saved, including partial dollars and sub-tonne reductions.
+const projectDisplay = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 17 });
+export function formatProjectInput(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  if (value === 0) return "0";
+  return Math.abs(value) < 1e-6 ? String(value) : projectDisplay.format(value);
+}
+export const fmtMoney = (n: number) => Number.isFinite(n) ? "$" + formatProjectInput(n) : "—";
 export const clamp = (n:number,min=0,max=100) => Math.max(min, Math.min(max,n));
 
 export function isEsgScore(value: unknown): value is number {

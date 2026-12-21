@@ -32,7 +32,7 @@ import {
 } from "./successProbabilityNote";
 import { useServiceSnapshot } from "./useServiceHealth";
 import { HealthPill } from "./HealthPill";
-import { fmtNum, fmtMoney, clamp, isEsgScore, recordedScore } from "@/lib/format";
+import { fmtNum, fmtMoney, formatProjectInput, clamp, isEsgScore, recordedScore } from "@/lib/format";
 import "./evaluate.css";
 import type { CalculationProvenance, HistoryItem, ProvenanceValue } from "@/api/endpoints/history";
 
@@ -383,7 +383,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
         <tr><td class="k">ESG weights</td><td>${escapeHtml(recordedWeights(provenance?.methodology?.weights))}</td></tr>
         <tr><td class="k">Methodology</td><td>${escapeHtml(recordedText(provenance?.methodology?.id))}</td></tr>
         ${inputs.category ? `<tr><td class="k">Category</td><td>${escapeHtml(inputs.category)}</td></tr>` : ""}
-        <tr><td class="k">Budget (USD)</td><td>${escapeHtml(inputs.budget_usd.toLocaleString())}</td></tr>
+        <tr><td class="k">Budget (USD)</td><td>${escapeHtml(formatProjectInput(inputs.budget_usd))}</td></tr>
         <tr><td class="k">CO₂ Reduction</td><td>${escapeHtml(inputs.co2_reduction_tons_per_year)} t/yr</td></tr>
         <tr><td class="k">Social Impact</td><td>${escapeHtml(inputs.social_impact_score)} / 10</td></tr>
         <tr><td class="k">Duration</td><td>${escapeHtml(inputs.project_duration_months)} months</td></tr>
@@ -556,7 +556,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
                 <div className="ev-meta mono">
                   <span>{String(run?.inputs.country ?? "").toUpperCase()}</span><span className="sep">·</span>
                   <span>{run?.inputs.project_duration_months} MO</span><span className="sep">·</span>
-                  <span>{fmtMoney(run?.inputs.budget_usd ?? 0)}</span>
+                  <span>{fmtMoney(run.inputs.budget_usd)}</span>
                 </div>
                 <span className={"ev-badge "+riskClass}>{riskLabel}</span>
               </div>
@@ -659,9 +659,6 @@ function snapshotFailure(e: unknown): string {
   return "Could not load the evaluation. Try again later.";
 }
 
-const shown = (v: number | null | undefined, digits = 1) =>
-  typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "—";
-
 /**
  * A saved evaluation as the server stored it. Read-only: opening it does not
  * recalculate anything, and a missing column is shown as missing.
@@ -714,8 +711,8 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
         <Row k="Risk" v={it.risk_level ?? "—"}/>
         <Row k="Region" v={it.region ?? "—"}/>
         <Row k="Budget (USD)" v={it.budget != null ? fmtMoney(it.budget) : "—"}/>
-        <Row k="CO₂ reduction (t/yr)" v={shown(it.co2_reduction, 0)}/>
-        <Row k="Social impact" v={shown(it.social_impact, 1)}/>
+        <Row k="CO₂ reduction (t/yr)" v={formatProjectInput(it.co2_reduction)}/>
+        <Row k="Social impact" v={formatProjectInput(it.social_impact)}/>
         <Row k="Duration (months)" v={it.duration_months ?? "—"}/>
         <Row k="Saved" v={formatSavedAt(it)}/>
       </div>

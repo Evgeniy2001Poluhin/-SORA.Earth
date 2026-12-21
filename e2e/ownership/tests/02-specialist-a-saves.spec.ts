@@ -59,6 +59,11 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   // Consecutive ones exposed extra spaces in the extracted PDF title.
   const projectName = `SpecialistA-Project-111${Date.now()}`;
   await fillEvaluationForm(page, projectName);
+  // Previously the saved card showed 0 t/yr, 7.9 and a rounded budget.
+  // Check the same inputs through both reports and a fresh authenticated read.
+  await page.getByLabel('Budget (USD)', { exact: true }).fill('12345.6789');
+  await page.getByLabel('CO₂ Reduction (t/yr)', { exact: true }).fill('0.25');
+  await page.getByLabel('Social Impact (1–10)', { exact: true }).fill('7.875');
 
   const saveRequests: string[] = [];
   page.on('request', (req) => { if (isSaveRequest(req)) saveRequests.push(req.url()); });
@@ -144,6 +149,9 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
       expect(printed).toContain('Download saved PDF');
       expect(printed).not.toContain('Unsaved calculation');
       expect(printed).toContain(projectName);
+      expect(printed).toContain('12,345.6789');
+      expect(printed).toContain('0.25 t/yr');
+      expect(printed).toContain('7.875 / 10');
       expect(printed).toContain(body.total_score.toFixed(1));
       expect(printed).toContain(body.calculation_provenance.methodology.id);
       expect(printed).toContain(body.calculation_provenance.location.benchmark_country);
@@ -164,6 +172,7 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   const mine = await getHistory(baseURL!, tokenA);
   expect(mine.map((r) => r.id)).toEqual([evalId]);
   expect(mine[0].name).toBe(projectName);
+  expect(mine[0]).toMatchObject({ budget: 12345.6789, co2_reduction: 0.25, social_impact: 7.875 });
 
   // History lists exactly one row.
   await page.goto('/history');
@@ -175,6 +184,7 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   // The single row opens the saved record by its id.
   await expect(page.locator('.hist-item')).toHaveCount(1);
   await expect(page.locator('.hist-item')).toContainText(`Evaluation #${evalId}`);
+  await expect(page.locator('.hist-item')).toContainText('$12,345.6789');
   await page.locator('.hist-item').click();
   await page.waitForURL((u) => u.pathname === '/evaluate' && u.searchParams.get('snapshot') === String(evalId));
   const card = page.getByRole('region', { name: 'Saved evaluation' });
@@ -185,6 +195,11 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
   // The card reads the stored evidence, not current model/reference settings.
   const detail = await getRecord(baseURL!, (await sessionToken(page))!, evalId);
   expect(detail.status).toBe(200);
+  expect(detail.body).toMatchObject({ budget: 12345.6789, co2_reduction: 0.25, social_impact: 7.875 });
+  const values = card.locator('.ev-snapshot-grid .v');
+  for (const value of ['$12,345.6789', '0.25', '7.875']) {
+    expect(await values.allTextContents()).toContain(value);
+  }
   const provenance = detail.body.calculation_provenance;
   expect(provenance.schema_version).toBe(1);
   const evidence = card.getByRole('region', { name: 'Calculation provenance' });
@@ -207,6 +222,9 @@ test('specialist A: double-click saves exactly once; the record reopens after a 
     const text = pdfText(Buffer.concat(chunks));
     expect(text).toContain(`Evaluation ID: ${evalId}`);
     expect(text).toContain(model.identity);
+    expect(text).toContain('Budget (USD): 12345.6789');
+    expect(text).toContain('CO2 reduction (t/year): 0.25');
+    expect(text).toContain('Social impact: 7.875');
     expect(text).toContain('unvalidated');
     expect(saveRequests).toHaveLength(1);
   });

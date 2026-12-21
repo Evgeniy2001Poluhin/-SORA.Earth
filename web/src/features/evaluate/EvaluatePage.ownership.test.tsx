@@ -9,7 +9,7 @@
  * is "not confirmed", with no id on screen and nothing sent again.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -1170,6 +1170,26 @@ describe("printing a completed assessment", () => {
   }
 
   beforeEach(() => vi.restoreAllMocks());
+
+  it("keeps all entered digits in the calculation header and the print summary", async () => {
+    const stub = serve(() => jsonResponse(SAVED(42), 201));
+    const { mockWindow } = printWindow();
+    renderAs(SPECIALIST_A);
+    fireEvent.change(screen.getByLabelText("Budget (USD)"), { target: { value: "12345.6789" } });
+    fireEvent.change(screen.getByLabelText("CO₂ Reduction (t/yr)"), { target: { value: "0.25" } });
+    fireEvent.change(screen.getByLabelText("Social Impact (1–10)"), { target: { value: "7.875" } });
+    await userEvent.click(saveButton());
+    await screen.findByText(/Saved as evaluation #42/);
+    await userEvent.click(screen.getByRole("button", { name: "Print summary" }));
+    expect(saves(stub)).toHaveLength(1);
+    expect(saves(stub)[0].body).toMatchObject({
+      budget_usd: 12345.6789, co2_reduction_tons_per_year: 0.25, social_impact_score: 7.875,
+    });
+    expect(printedHtml(mockWindow)).toContain("12,345.6789");
+    expect(printedHtml(mockWindow)).toContain("0.25 t/yr");
+    expect(printedHtml(mockWindow)).toContain("7.875 / 10");
+    expect(screen.getByText("$12,345.6789")).toBeVisible();
+  });
 
   it("prints a confirmed saved assessment with its recorded identity", async () => {
     const stub = serve(() => jsonResponse(SAVED(42), 201));
