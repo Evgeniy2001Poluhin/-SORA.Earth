@@ -235,7 +235,19 @@
 .wi-bar.neg{background:linear-gradient(90deg,rgba(239,68,68,.4),rgba(239,68,68,.85))}
 .wi-val{font:600 13px/1 ui-monospace,monospace;color:var(--text);text-align:right}
 
-/* Drift page */
+
+.wi-sweep{margin-top:8px;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums}
+.wi-sweep p{color:var(--muted);margin:0 0 12px}
+.wi-sweep details{border-top:1px solid var(--line-2)}
+.wi-sweep details p{margin-top:8px}
+.wi-sweep summary{color:var(--planet);font-weight:600;cursor:pointer;padding:12px 0}
+.wi-sweep summary:focus-visible{outline:2px solid var(--planet);outline-offset:2px}
+.wi-sweep table{width:100%;border-collapse:collapse;table-layout:fixed}
+.wi-sweep :is(th,td){text-align:right;padding:8px 0;border-bottom:1px solid var(--line-2);overflow-wrap:anywhere}
+.wi-sweep th:first-child{text-align:left}
+.wi-sweep thead{color:var(--muted)}
+.wi-sweep tbody th{font-weight:400}
+
 
 
 .ev-provenance{margin:24px 0;padding-top:20px;border-top:1px solid var(--line-2);overflow-wrap:anywhere;line-height:1.5;font-size:14px}

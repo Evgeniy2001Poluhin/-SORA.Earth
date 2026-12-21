@@ -13,7 +13,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { onlineManager } from "@tanstack/react-query";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -439,6 +439,45 @@ describe("the baseline dot on the production path", () => {
     }, { timeout: 3000 });
     expect(screen.getByText("10 of 12 points scored. Gaps mark unavailable scores.")).toBeInTheDocument();
     expect(callsOf(fetchStub).filter(call => call.url === "/api/v1/evaluate")).toHaveLength(12);
+    await userEvent.click(screen.getByText("View 12 values"));
+    const rows = within(screen.getByRole("table", { name: "Sweep results" })).getAllByRole("row");
+    expect(within(rows[1]).getByRole("cell")).toHaveTextContent(/^0$/);
+    expect(rows[2]).toHaveTextContent("$90,909.09");
+    expect(rows[5]).toHaveTextContent("Unavailable");
+    expect(rows[6]).toHaveTextContent("Unavailable");
+  });
+
+  it.each([
+    ["CO2 (t/yr)", "118.18 t/yr", "Social (1-10)"],
+    ["Social (1-10)", "1.82/10", "Budget (USD)"],
+  ])("labels %s concisely and exposes the measured scores without hovering", async (label, point, next) => {
+    const evaluate = vi.spyOn(evaluateApi, "evaluate").mockResolvedValue(scored(61.125));
+    stubJson(SERVER_WHATIF);
+    const { container } = renderWithQuery(<WhatIf form={FORM} lastRun={FORM} />);
+    await userEvent.click(screen.getByRole("button", { name: label }));
+    await runSweep(container);
+    expect(evaluate).toHaveBeenCalledTimes(12);
+    expect(container.querySelector(".recharts-surface")).toHaveAttribute("width", "800");
+    expect(container.querySelector(".recharts-surface")).toHaveAttribute("height", "260");
+    expect(container.querySelector(".recharts-wrapper")?.textContent).not.toMatch(/\.\d{6}/);
+    await userEvent.click(screen.getByText("View 12 values"));
+    const rows = within(screen.getByRole("table", { name: "Sweep results" })).getAllByRole("row");
+    expect(rows).toHaveLength(13);
+    expect(rows[2]).toHaveTextContent(point);
+    expect(rows[2]).toHaveTextContent("61.13");
+    await userEvent.click(screen.getByRole("button", { name: next }));
+    expect(screen.queryByText("View 12 values")).not.toBeInTheDocument();
+    expect(container.querySelector(".recharts-wrapper")).toBeNull();
+  });
+
+  it("explains an off-chart project without moving its marker to the edge", async () => {
+    vi.spyOn(evaluateApi, "evaluate").mockResolvedValue(scored(51));
+    stubJson(SERVER_WHATIF);
+    const { container } = renderWithQuery(<WhatIf form={FORM}
+      lastRun={{ ...FORM, budget_usd: 850000, total_score: 59 }} />);
+    await runSweep(container);
+    expect(screen.getByText(/\$850,000 is outside the sweep range/)).toBeVisible();
+    expect(container.querySelector(".recharts-reference-dot")).toBeNull();
   });
 
   it("breaks the sweep at out-of-range scores and keeps both valid boundaries", async () => {

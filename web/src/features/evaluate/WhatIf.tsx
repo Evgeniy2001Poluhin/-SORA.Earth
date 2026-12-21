@@ -18,11 +18,17 @@ type SweepPoint = { x: number; total: number | null };
 
 type SweepKey = "budget_usd" | "co2_reduction_tons_per_year" | "social_impact_score";
 
-const PARAMS: Array<{ key: SweepKey; label: string; min: number; max: number; step: number; fmt: (v: number) => string }> = [
-  { key:"budget_usd",                    label:"Budget (USD)",   min:50000, max:500000, step:10000, fmt:(v:number)=>`$${(v/1000).toFixed(0)}k` },
-  { key:"co2_reduction_tons_per_year",   label:"CO2 (t/yr)",     min:50,    max:800,    step:25,    fmt:(v:number)=>`${v} t` },
-  { key:"social_impact_score",           label:"Social (1-10)",  min:1,     max:10,     step:1,     fmt:(v:number)=>`${v}/10` },
-];
+const decimal = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const displayNumber = (n: number) => n > 0 && n < 0.01 ? "<0.01" : decimal.format(n);
+
+const PARAMS = [
+  { key: "budget_usd", label: "Budget (USD)", min: 50000, max: 500000,
+    fmt: (v: number) => "$" + displayNumber(v), tick: (v: number) => "$" + Math.round(v / 1000) + "k" },
+  { key: "co2_reduction_tons_per_year", label: "CO2 (t/yr)", min: 50, max: 800,
+    fmt: (v: number) => displayNumber(v) + " t/yr", tick: (v: number) => decimal.format(v) + " t" },
+  { key: "social_impact_score", label: "Social (1-10)", min: 1, max: 10,
+    fmt: (v: number) => displayNumber(v) + "/10", tick: (v: number) => decimal.format(v) + "/10" },
+] as const;
 
 /** A finite number, and nothing a missing field would have been coerced into. */
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -210,6 +216,7 @@ export function WhatIf({ form, lastRun }: Props) {
   // `?? 50` drew one at 50 as if it were the score, and `?? param.min` placed
   // it at an x the form never had.
   const baseX = base?.[paramKey];
+  const projectInRange = isNum(baseX) && baseX >= param.min && baseX <= param.max && isEsgScore(baseScore);
   const sensitivityProblem = wi.isError ? "Sensitivity calculation failed."
     : wi.isSuccess && !isEsgScore(sensitivityBase) ? "Sensitivity did not return a valid ESG baseline."
     : baselineMismatch ? "Sensitivity returned a different ESG baseline. Retry or calculate the project again."
@@ -272,22 +279,46 @@ export function WhatIf({ form, lastRun }: Props) {
         </div>
       )}
       {sweepScoredCount > 0 && (
-        <div style={{height:260,marginTop:8}}>
-          <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
-            <LineChart data={sweepData} margin={{top:8,right:16,left:0,bottom:8}}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--line)"/>
-              <XAxis dataKey="x" type="number" domain={[param.min, param.max]} ticks={sweepXs} tickFormatter={param.fmt} stroke="#666" fontSize={11}/>
-              <YAxis domain={[0,100]} stroke="#666" fontSize={11}/>
+        <div className="wi-sweep">
+          <ResponsiveContainer width="100%" height={260} minWidth={1}>
+            <LineChart data={sweepData} margin={{ top: 14, right: 26, left: 0, bottom: 8 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--line-2)" vertical={false}/>
+              <XAxis dataKey="x" type="number" domain={[param.min, param.max]} ticks={sweepXs}
+                tickFormatter={param.tick} interval="preserveStartEnd" minTickGap={10} stroke="var(--muted)" fontSize={12}/>
+              <YAxis width={36} domain={[0,100]} stroke="var(--muted)" fontSize={12}/>
               <Tooltip
                 contentStyle={{background:"var(--bg-1)",border:"1px solid var(--line-2)",borderRadius:8,fontSize:12}}
-                formatter={(v: unknown)=>[`${Number(v).toFixed(1)}`,"Total"]}
-                labelFormatter={(v: unknown)=>`${param.label}: ${param.fmt(Number(v))}`}/>
-              <Line type="monotone" dataKey="total" connectNulls={false} stroke="#2FE0A6" strokeWidth={2} dot={{r:3,fill:"#2FE0A6"}} animationDuration={400}/>
-              {isNum(baseX) && isEsgScore(baseScore) && (
-                <ReferenceDot x={baseX} y={baseScore} r={6} fill="#fff" stroke="#2FE0A6" strokeWidth={2}/>
+                formatter={(v: unknown)=>[displayNumber(Number(v)),"ESG score"]}
+                labelFormatter={(v: unknown)=>param.fmt(Number(v))}/>
+              <Line type="linear" dataKey="total" connectNulls={false} stroke="var(--planet)" strokeWidth={2}
+                dot={{r:3,fill:"var(--planet)"}} isAnimationActive={false}/>
+              {projectInRange && (
+                <ReferenceDot x={baseX} y={baseScore} r={6} fill="var(--bg-1)" stroke="var(--text)" strokeWidth={2}/>
               )}
             </LineChart>
           </ResponsiveContainer>
+          {isNum(baseX) && isEsgScore(baseScore) && (
+            <p>
+              {projectInRange
+                ? <>Ring · Last calculation at {param.fmt(baseX)} · ESG {displayNumber(baseScore)}/100</>
+                : <>Last calculation · {param.fmt(baseX)} is outside the sweep range. ESG {displayNumber(baseScore)}/100.</>}
+            </p>
+          )}
+          <details>
+            <summary>View {sweepData.length} values</summary>
+            <p>Only the selected input varies. Values are rounded for display. Gaps indicate missing scores.</p>
+            <table aria-label="Sweep results">
+              <thead><tr><th scope="col">{param.label}</th><th scope="col">ESG score / 100</th></tr></thead>
+              <tbody>
+                {sweepData.map(({ x, total }) => (
+                  <tr key={x}>
+                    <th scope="row">{param.fmt(x)}</th>
+                    <td>{total === null ? "Unavailable" : displayNumber(total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
         </div>
       )}
     </div>
