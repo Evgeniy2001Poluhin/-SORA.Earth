@@ -1,8 +1,6 @@
 """Time series forecasting API with model caching and async execution."""
 
 import asyncio
-import math
-from numbers import Real
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +26,7 @@ from app.schemas import (
     LstmStatusUnavailable,
 )
 from app.services.forecasting import ModelRegistry, forecast_cache
+from app.services.forecasting.base import verify_prediction
 from app.services.forecasting.cache import series_fingerprint as _series_fingerprint
 
 log = logging.getLogger(__name__)
@@ -111,21 +110,6 @@ def _fit_and_predict(model_name: str, metric: str, df: pd.DataFrame, horizon: in
 _UPPER_LIMIT = {"score": 100.0, "prob": 1.0, "co2_reduction": float("inf")}
 
 
-def _verify_prediction(result, model: str, last_day, horizon: int) -> None:
-    """Reject incomplete or misaligned series before zip, clipping or storage."""
-    if result.model_name.lower() != model:
-        raise ValueError("Unexpected forecast model")
-    series = (result.dates, result.yhat, result.yhat_lower, result.yhat_upper)
-    if any(len(values) != horizon for values in series):
-        raise ValueError("Incomplete forecast horizon")
-    for day, (ds, y, lower, upper) in enumerate(zip(*series), 1):
-        if ds != (last_day + timedelta(days=day)).isoformat():
-            raise ValueError("Unexpected forecast date")
-        if not all(isinstance(v, Real) and not isinstance(v, bool) and math.isfinite(v)
-                   for v in (y, lower, upper)) or lower > upper:
-            raise ValueError("Invalid forecast estimate or interval")
-
-
 @router.get("/forecast", response_model=ForecastResponse)
 async def forecast(
     horizon: int = Query(30, ge=1, le=180, description="Days ahead to forecast"),
@@ -166,7 +150,7 @@ async def forecast(
                     _executor, partial(_fit_and_predict, m, metric, df, horizon, country)
                 )
 
-                _verify_prediction(result, m, df["ds"].iloc[-1].date(), horizon)
+                verify_prediction(result, m, df["ds"].iloc[-1].date(), horizon)
                 lo, hi = 0.0, _UPPER_LIMIT[metric]
                 min_ci_width = {"score": 5.0, "prob": 0.1, "co2_reduction": 10.0}[metric]
 

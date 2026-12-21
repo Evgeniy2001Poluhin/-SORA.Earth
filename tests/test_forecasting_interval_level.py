@@ -140,6 +140,7 @@ class _Fixed:
 
 def _ensemble(active, weights):
     ens = EnsembleForecaster()
+    ens._last_day = pd.Timestamp("2025-12-31").date()
     ens._active_models = [(n, m) for n, m in active]
     ens.weights = dict(weights)
     return ens
@@ -170,6 +171,111 @@ def test_ensemble_lists_only_components_that_contributed():
 
     assert r.metadata["component_interval_levels"] == {"prophet": 0.90}
     assert r.metadata["interval_level"] is None
+
+
+class _ResultModel:
+    """Return a deliberately specified result without fitting a real model."""
+
+    def __init__(self, result=None, error=None):
+        self.result = result
+        self.error = error
+
+    def predict(self, horizon):
+        if self.error:
+            raise self.error
+        return self.result
+
+
+def _result(dates=None, yhat=None, lower=None, upper=None, name="Prophet"):
+    return ForecastResult(
+        dates=dates or ["2026-01-01", "2026-01-02", "2026-01-03"],
+        yhat=[2.0, 2.0, 2.0] if yhat is None else yhat,
+        yhat_lower=[1.0, 1.0, 1.0] if lower is None else lower,
+        yhat_upper=[3.0, 3.0, 3.0] if upper is None else upper,
+        model_name=name, model_version="1.0", confidence="medium",
+        metadata={"interval_level": 0.90},
+    )
+
+
+@pytest.mark.parametrize("bad_dates", [
+    ["2026-01-02", "2026-01-03", "2026-01-04"],
+    ["2026-01-01", "2026-01-03", "2026-01-04"],
+], ids=["shifted-start", "non-contiguous"])
+def test_ensemble_rejects_misaligned_component_dates(bad_dates):
+    good = _ResultModel(_result())
+    bad = _ResultModel(_result(dates=bad_dates, name="LSTM"))
+    ens = _ensemble([("prophet", good), ("lstm", bad)], {"prophet": 0.5, "lstm": 0.5})
+
+    with pytest.raises(ValueError):
+        ens.predict(3)
+
+
+def test_ensemble_rejects_non_contiguous_dates_in_reference_component():
+    bad = _ResultModel(_result(dates=["2026-01-01", "2026-01-03", "2026-01-04"]))
+    ens = _ensemble([("prophet", bad)], {"prophet": 1.0})
+
+    with pytest.raises(ValueError):
+        ens.predict(3)
+
+
+def test_ensemble_rejects_singleton_numpy_output_broadcast_to_horizon():
+    bad = _ResultModel(_result(yhat=np.array([2.0])))
+    ens = _ensemble([("prophet", bad)], {"prophet": 1.0})
+
+    with pytest.raises(ValueError):
+        ens.predict(3)
+
+
+@pytest.mark.parametrize("lower, upper", [
+    ([4.0, 4.0, 4.0], [3.0, 3.0, 3.0]),
+    ([float("nan")] * 3, [3.0] * 3),
+    ([1.0] * 3, [float("inf")] * 3),
+], ids=["inverted", "nan-lower", "infinite-upper"])
+def test_ensemble_rejects_invalid_component_interval_before_averaging(lower, upper):
+    valid = _ResultModel(_result())
+    invalid = _ResultModel(_result(lower=lower, upper=upper, name="LSTM"))
+    ens = _ensemble([("prophet", valid), ("lstm", invalid)], {"prophet": 0.5, "lstm": 0.5})
+
+    with pytest.raises(ValueError):
+        ens.predict(3)
+
+
+def test_ensemble_uses_valid_model_when_another_predict_call_raises():
+    valid = _ResultModel(_result())
+    broken = _ResultModel(error=RuntimeError("predict failed"))
+    ens = _ensemble([("prophet", valid), ("lstm", broken)], {"prophet": 0.4, "lstm": 0.6})
+
+    r = ens.predict(3)
+
+    assert r.yhat == pytest.approx([2.0] * 3)
+    assert r.metadata["models_used"] == ["Prophet"]
+    assert r.metadata["total_weight"] == pytest.approx(0.4)
+
+
+def test_ensemble_rejects_shifted_first_prediction_even_if_dates_are_contiguous():
+    shifted = _ResultModel(_result(dates=["2026-01-02", "2026-01-03", "2026-01-04"]))
+    with pytest.raises(ValueError):
+        _ensemble([("prophet", shifted)], {"prophet": 1.0}).predict(3)
+
+
+def test_ensemble_weight_snapshot_does_not_mutate_the_model():
+    ens = _ensemble([("prophet", _ResultModel(_result()))], {"prophet": 1.0})
+    ens.predict(3).metadata["weights"]["prophet"] = 0.0
+    assert ens.predict(3).metadata["weights"] == {"prophet": 1.0}
+
+
+@pytest.mark.parametrize("weight", [float("nan"), float("inf"), True, -0.1, 1.5])
+def test_ensemble_rejects_invalid_weights(weight):
+    with pytest.raises(ValueError):
+        _ensemble([("prophet", _ResultModel(_result()))], {"prophet": weight}).predict(3)
+
+
+def test_ensemble_does_not_attribute_one_model_to_another_or_count_it_twice():
+    component = _ResultModel(_result())
+    with pytest.raises(ValueError):
+        _ensemble([("lstm", component)], {"lstm": 1.0}).predict(3)
+    with pytest.raises(ValueError):
+        _ensemble([("prophet", component)] * 2, {"prophet": 1.0}).predict(3)
 
 
 def test_production_stub_states_no_level():

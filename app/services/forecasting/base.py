@@ -1,6 +1,9 @@
 """Base classes for time series forecasting models."""
 
+import math
 from abc import ABC, abstractmethod
+from datetime import date, timedelta
+from numbers import Real
 from typing import List, Dict, Optional
 from dataclasses import dataclass
 import pandas as pd
@@ -17,6 +20,23 @@ class ForecastResult:
     model_version: str         # Model version
     confidence: str            # "high" | "medium" | "low"
     metadata: Dict             # Additional model-specific info; metadata["interval_level"] is the nominal level (0.90, 0.95) or None
+
+
+def verify_prediction(result: ForecastResult, model: str, last_day: date, horizon: int) -> None:
+    """Check each series before aggregation, clipping or storage."""
+    if not isinstance(result.model_name, str) or result.model_name.lower() != model.lower():
+        raise ValueError("Unexpected forecast model")
+    if result.confidence not in ("low", "medium", "high") or not isinstance(result.metadata, dict):
+        raise ValueError("Invalid forecast metadata")
+    series = (result.dates, result.yhat, result.yhat_lower, result.yhat_upper)
+    if any(len(values) != horizon for values in series):
+        raise ValueError("Incomplete forecast horizon")
+    for day, (ds, y, lower, upper) in enumerate(zip(*series), 1):
+        if not isinstance(ds, str) or ds != (last_day + timedelta(days=day)).isoformat():
+            raise ValueError("Unexpected forecast date")
+        if not all(isinstance(v, Real) and not isinstance(v, bool) and math.isfinite(v)
+                   for v in (y, lower, upper)) or lower > upper:
+            raise ValueError("Invalid forecast estimate or interval")
 
 
 class BaseForecastModel(ABC):

@@ -34,7 +34,7 @@ def _run(monkeypatch, result, *, horizon=2):
     saved = []
     monkeypatch.setattr(forecast_api.np, "polyfit", lambda *args: [2.0, 40.0])
     monkeypatch.setattr(forecast_api, "_query_time_series", lambda *_: _series())
-    monkeypatch.setattr(forecast_api, "_fit_and_predict", lambda *args: result)
+    monkeypatch.setattr(forecast_api, "_fit_and_predict", result if callable(result) else lambda *args: result)
     monkeypatch.setattr(
         forecast_api, "_store_forecast_history",
         lambda **kwargs: saved.append(kwargs),
@@ -145,3 +145,33 @@ def test_forecast_cache_requires_the_same_series_and_country(monkeypatch, change
     assert len(calls) == 2
     assert cache.invalidate("prophet") == 2
     assert cache.size == 0
+
+
+@pytest.mark.parametrize("shifted", [True, False])
+def test_ensemble_fallback_records_only_the_model_that_supplied_the_result(monkeypatch, shifted):
+    from unittest.mock import Mock
+    from app.services.forecasting.ensemble import EnsembleForecaster
+
+    # LSTM returns the correct dates first. The API cannot detect a shifted
+    # second contribution once the ensemble discards the latter's dates.
+    prophet = _result(dates=["2026-01-06", "2026-01-07"] if shifted else None)
+    prophet.model_name = "Prophet"
+    standalone = _result()
+    standalone.model_name = "Prophet"
+    lstm = _result(yhat=[51.0, 52.0])
+    lstm.model_name = "LSTM"
+    ensemble = EnsembleForecaster()
+    for component, result in [(ensemble.prophet, prophet), (ensemble.lstm, lstm), (ensemble.linear, None)]:
+        monkeypatch.setattr(component, "fit", Mock())
+        monkeypatch.setattr(component, "predict", Mock(return_value=result))
+    # Exercise the real forecast origin and routing without training.
+    dates = pd.date_range(end="2026-01-04", periods=35)
+    ensemble.fit(pd.DataFrame({"ds": dates, "y": [45.0] * len(dates)}), "y")
+
+    def run(model, metric, frame, horizon, country):
+        return ensemble.predict(horizon) if model == "ensemble" else standalone
+
+    response, saved = _run(monkeypatch, run)
+    assert response.model == ("Prophet" if shifted else "Ensemble")
+    assert [row["model"] for row in saved] == [response.model]
+    assert response.forecast[0].yhat == pytest.approx(55.0 if shifted else 54.2)
