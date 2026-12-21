@@ -339,7 +339,9 @@ export default function MapPage() {
               {catalogue.isPaused ? "Reconnect to check project availability."
                 : catalogue.isPending || catalogue.isFetching ? "Checking project availability…"
                 : catalogue.isError ? <>
-                  Could not check project availability.{" "}
+                  {catalogue.error instanceof ReadTimeoutError
+                    ? "The country list timed out. Project availability is unknown."
+                    : "Could not check project availability."}{" "}
                   <button className="map-retry" type="button" onClick={() => void catalogue.refetch()}>Retry countries</button>
                 </>
                 : catalogue.data && Object.hasOwn(catalogue.data, selected.name)

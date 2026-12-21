@@ -1,3 +1,4 @@
+import { queryOptions } from "@tanstack/react-query";
 import { apiStream, IncompleteResponseError, withReadDeadline } from "../client";
 import { session } from "@/lib/session";
 import type { EvaluateRequest, EvaluateResponse, ExplainResponse, CountriesMap, ShapFeature, EvaluateProjectRequest,
@@ -159,6 +160,10 @@ async function completedCalculation<T>(path: string, inputs: unknown, message: s
 // A failed or partial catalogue cannot establish which countries are missing.
 async function countries({ signal }: { signal?: AbortSignal } = {}): Promise<CountriesMap> {
   if (isMock) return delay(COUNTRIES, 100);
+  return withReadDeadline(signal, "Country list timed out.", readCountries);
+}
+
+async function readCountries(signal: AbortSignal): Promise<CountriesMap> {
   const { res, epoch } = await apiStream("/countries", { signal, cache: "no-store" });
   const incomplete = new IncompleteResponseError("Could not verify the list of supported countries.");
   if (res.status !== 200 || res.headers.has("Content-Range")) {
@@ -178,11 +183,12 @@ async function countries({ signal }: { signal?: AbortSignal } = {}): Promise<Cou
   return data;
 }
 
-export const evaluationCountriesQuery = {
+export const evaluationCountriesQuery = queryOptions({
   queryKey: ["countries"],
   queryFn: countries,
   retry: false,
-} as const;
+  refetchOnReconnect: query => query.state.status !== "error",
+});
 
 let mockSavedId = 1000;
 

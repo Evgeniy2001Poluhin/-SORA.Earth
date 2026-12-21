@@ -315,7 +315,7 @@ export function WhatIf({ form, lastRun }: Props) {
       {tornadoRequest && sensitivityProblem && (
         <>
           <p className="muted" role="alert">{sensitivityProblem}</p>
-          <button type="button" className="wi-retry" onClick={() => requestTornado(tornadoRequest)}>Retry sensitivity</button>
+          <button type="button" className="ev-retry" onClick={() => requestTornado(tornadoRequest)}>Retry sensitivity</button>
         </>
       )}
       <div className="wi-tornado">

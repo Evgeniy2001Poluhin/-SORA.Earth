@@ -1330,6 +1330,40 @@ describe("editing a project while the map country is being checked", () => {
     return stub;
   }
 
+  it("keeps edits and requires a manual catalogue retry after a timeout", async () => {
+    vi.useFakeTimers();
+    const pending = deferred<Response>();
+    let tries = 0;
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      const stub = fromMap(() => ++tries === 1 ? pending.promise : jsonResponse({ Germany: "Europe" }));
+      await advance(10_050);
+      expect(saveButton()).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Calculate" })).toBeDisabled();
+      expect(screen.getByText(/timed out/)).toBeVisible();
+      act(() => onlineManager.setOnline(false));
+      act(() => onlineManager.setOnline(true));
+      await advance(12_000);
+      expect(tries).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Retry countries" }));
+      await advance(50);
+      expect(screen.getByRole("button", { name: /^Country Germany/ })).toBeVisible();
+      pending.resolve(jsonResponse({ Sweden: "Europe" }));
+      await advance(50);
+      expect(screen.getByLabelText("Project name")).toHaveValue("Local edit");
+      expect(tries).toBe(2);
+      expect(callsOf(stub).filter(c => c.method === "POST")).toHaveLength(0);
+      fireEvent.click(saveButton());
+      await advance(100);
+      expect(saves(stub)).toHaveLength(1);
+      expect(saves(stub)[0].body).toMatchObject({ project_name: "Local edit", country: "Germany", region: "Germany" });
+    } finally {
+      pending.resolve(jsonResponse({}));
+      onlineManager.setOnline(true);
+      vi.useRealTimers();
+    }
+  });
+
   it.each([false, true])("uses a late selection without losing edits (retry=%s)", async retry => {
     const pending = deferred<Response>();
     let tries = 0;

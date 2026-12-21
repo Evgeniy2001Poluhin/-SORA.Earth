@@ -19,7 +19,7 @@ import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { evaluateApi, evaluationCountriesQuery, SaveNotConfirmedError, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, ExplainResponse, RiskLevel } from "@/api/types";
-import { ApiError } from "@/api/client";
+import { ApiError, ReadTimeoutError } from "@/api/client";
 import { useAuth } from "@/store/auth";
 import { saveAccess } from "@/app/access";
 import { isSessionEnded } from "@/lib/session";
@@ -109,7 +109,7 @@ export function EvaluatePage() {
 }
 
 function EvaluationWorkspace({ requested }: { requested: string[] }) {
-  const { data: countries, isError: countryError, isPaused: countriesPaused, refetch: reloadCountries } = useQuery(evaluationCountriesQuery);
+  const { data: countries, isError: countryError, error: catalogueError, isPaused: countriesPaused, refetch: reloadCountries } = useQuery(evaluationCountriesQuery);
   const qc = useQueryClient();
   const user = useAuth((s) => s.user);
   const phase = useAuth((s) => s.phase);
@@ -460,8 +460,10 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
                 The form uses the project formula and omits the original macro indicators. The two scores are not directly comparable.
               </p>
             )}
-            {countryError && <p role="alert" className="ev-draft-changes">Could not load countries.{" "}
-              <button type="button" className="ev-tab" onClick={() => void reloadCountries()}>Retry countries</button></p>}
+            {countryError && <div role="alert" className="ev-draft-changes">
+              {catalogueError instanceof ReadTimeoutError ? "The country list timed out." : "Could not load countries."}{" "}
+              <button type="button" className="ev-retry" onClick={() => void reloadCountries()}>Retry countries</button>
+            </div>}
             {draft.country === undefined && !countryError && <p className="ev-draft-changes" role="note">
               {picked ? "Country selected on the map. Other fields start with example values. Check them before calculating."
                 : countries ? "The map selection does not match a single supported country. Choose one below."

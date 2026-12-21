@@ -520,6 +520,60 @@ function serveCatalogue(getCountries: () => Response | Promise<Response>) {
   ]);
 }
 
+it.each(["headers", "body"])("bounds catalogue %s without linking the wrong selection", async stage => {
+  vi.useFakeTimers();
+  const client = createAppQueryClient();
+  const headers = deferred<Response>();
+  const json = deferred<unknown>();
+  let attempts = 0;
+  let signal: AbortSignal | undefined;
+  const fetch = routeFetch([
+    ["GET", "/api/v1/map/countries", () => jsonResponse({ total_countries: 2, bands: {}, countries: [SWEDEN_OK, CHILE_OK] })],
+    ["GET", "/api/v1/countries", ({ init }) => {
+      if (++attempts > 1) return jsonResponse({ Chile: "South America" });
+      signal = init.signal ?? undefined;
+      if (stage === "headers") return headers.promise;
+      const response = jsonResponse({});
+      vi.spyOn(response, "json").mockReturnValue(json.promise);
+      return response;
+    }],
+  ]);
+  const view = renderWithQuery(<MemoryRouter><MapPage /></MemoryRouter>, { queryClient: client });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  try {
+    await advance(50);
+    const picker = screen.getByRole("combobox", { name: /Country/ });
+    fireEvent.change(picker, { target: { value: "SE" } });
+    await advance(9_999);
+    expect(signal?.aborted).toBe(false);
+    expect(screen.getByText("Checking project availability…")).toBeVisible();
+    fireEvent.change(picker, { target: { value: "CL" } });
+    await advance(51);
+    expect(signal?.aborted).toBe(true);
+    const panel = screen.getByRole("complementary", { name: "Country details" });
+    expect(panel).toHaveTextContent("Chile");
+    expect(panel).toHaveTextContent(/timed out/);
+    expect(within(panel).queryByRole("link")).toBeNull();
+    await advance(30_000);
+    expect(attempts).toBe(1);
+    fireEvent.click(within(panel).getByRole("button", { name: "Retry countries" }));
+    await advance(50);
+    expect(within(panel).getByRole("link")).toHaveAttribute("href", "/evaluate?country=Chile");
+    headers.resolve(jsonResponse({ Sweden: "Europe" }));
+    json.resolve({ Sweden: "Europe" });
+    await advance(100);
+    expect(attempts).toBe(2);
+    expect(within(panel).getByRole("link")).toHaveAttribute("href", "/evaluate?country=Chile");
+    expect(fetch.mock.calls.every(([, options]) => (options?.method ?? "GET") === "GET")).toBe(true);
+  } finally {
+    view.unmount();
+    headers.resolve(jsonResponse({}));
+    json.resolve({});
+    client.clear();
+    vi.useRealTimers();
+  }
+});
+
 it("keeps details available without hover and offers the selected country to Evaluate", async () => {
   serveCatalogue(() => jsonResponse({ Sweden: "Europe" }));
   render();
