@@ -1,36 +1,14 @@
-import { checkedSeries } from "./forecastLabels";
+import { forecastQuery, modelKey, readForecastJson, sameHistory, validDay, valueLabel } from "./forecastData";
 import { useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   ComposedChart, Area, Line, XAxis, YAxis, CartesianGrid,
-  Tooltip, Legend, ResponsiveContainer, ReferenceLine,
+  Tooltip, ResponsiveContainer, ReferenceLine,
 } from "recharts";
-import { api } from "@/api/client";
 import "../map/map.css";
-import { bandLabel, historySpan, lastObservationLabel, type IntervalLevel } from "./forecastLabels";
-
-/** Model-specific extras returned alongside a forecast; see app/services/forecasting. */
-type ForecastMetadata = {
-  weights?: Record<string, number>;
-  models_used?: string[];
-  total_weight?: number;
-  mc_samples?: number;
-  avg_ci_width?: number;
-  slope_per_day?: number;
-  autoregressive?: boolean;
-  interval_level?: number | null;
-};
-
-type HistPoint = { ds: string; y: number };
-type FcPoint = { ds: string; yhat: number; yhat_lower: number; yhat_upper: number };
-type ForecastResponse = {
-  history: HistPoint[];
-  forecast: FcPoint[];
-  model: string;
-  metric: string;
-  confidence?: "high" | "medium" | "low";
-  metadata?: ForecastMetadata;
-};
+import "./forecast.css";
+import { ForecastLegend } from "./ForecastLegend";
+import { bandLabel, historySpan, type IntervalLevel } from "./forecastLabels";
 
 type MetricsResponse = {
   [metric: string]: {
@@ -58,9 +36,9 @@ const METRICS = [
 ] as const;
 
 const MODEL_COLORS: Record<string, string> = {
-  ensemble: "#3b82f6",  // blue
-  prophet: "#10b981",   // green
-  lstm: "#f59e0b",      // amber
+  ensemble: "var(--fc-blue)",
+  prophet: "var(--fc-prediction)",
+  lstm: "var(--fc-amber)",
 };
 
 /**
@@ -73,104 +51,107 @@ const MODEL_COLORS: Record<string, string> = {
  */
 const bandName = (model: string, level: IntervalLevel) => `${model}: ${bandLabel(level)}`;
 
-export default function ForecastComparePage() {
-  const [horizon, setHorizon] = useState(30);
-  const [metric, setMetric] = useState<string>("score");
-  const [showBands, setShowBands] = useState(true);
+const MODEL_NAMES = {ensemble: "Ensemble", prophet: "Prophet", lstm: "LSTM"};
+const HORIZONS = [14, 30, 60, 90, 180];
+const HEADERS = ["Model", "MAE", "RMSE", "MAPE (%)", "R²", "Train / Test", "Run date (UTC)"];
 
-  // Fetch all 3 models in parallel
+// These figures are historical diagnostics. The table has no link to the
+// selected horizon, current training snapshot or independently verified outcomes.
+function usable(row?: MetricsResponse[string][string]) {
+  if (!row || typeof row.trained_at !== "string" || !validDay(row.trained_at.slice(0, 10))
+    || !Number.isFinite(Date.parse(row.trained_at)) || !Number.isSafeInteger(row.train_samples) || row.train_samples < 1) return false;
+  const errors = [row.mae, row.rmse, row.mape];
+  if (row.test_samples === null) return errors.every(v => v === null) && row.r2_score === null;
+  return Number.isSafeInteger(row.test_samples) && row.test_samples > 0
+    && errors.every(v => v === null || (Number.isFinite(v) && v >= 0))
+    && (row.rmse == null || row.mae == null || row.rmse + 1e-8 >= row.mae)
+    && (row.r2_score === null || (row.test_samples > 1 && Number.isFinite(row.r2_score) && row.r2_score <= 1));
+}
+
+export default function ForecastComparePage() {
+  const search = new URLSearchParams(window.location.search);
+  const initialHorizon = Number(search.get("horizon"));
+  const [horizon, setHorizon] = useState(HORIZONS.includes(initialHorizon) ? initialHorizon : 30);
+  const [metric, setMetric] = useState<string>(METRICS.find(m => m.value === search.get("metric"))?.value ?? "score");
+  const [showBands, setShowBands] = useState(true);
   const queries = useQueries({
     queries: MODELS.map(model => ({
-      queryKey: ["forecast", horizon, model, metric],
-      queryFn: () =>
-        api<ForecastResponse>(`/forecast?horizon=${horizon}&metric=${metric}&model=${model}`).then(checkedSeries),
-      staleTime: 5 * 60 * 1000, // 5 minutes
+      ...forecastQuery(horizon, model, metric),
+      staleTime: 5 * 60 * 1000,
     })),
   });
-
-  // Fetch performance metrics
-  const { data: metricsData } = useQuery({
+  const metrics = useQuery({
     queryKey: ["forecast-metrics"],
-    queryFn: () => api<MetricsResponse>("/forecast/metrics/latest"),
-    staleTime: 10 * 60 * 1000, // 10 minutes
+    queryFn: async ({signal}) => {
+      const results = await readForecastJson<MetricsResponse>("/forecast/metrics/latest", signal);
+      if (!results || typeof results !== "object" || Array.isArray(results)) {
+        throw new Error("Unusable model statistics");
+      }
+      return results;
+    },
+    staleTime: 10 * 60 * 1000,
+    retry: false,
   });
-
   const isLoading = queries.some(q => q.isLoading);
-  const hasError = queries.some(q => q.error);
-
-  // Combine data from all models
-  const combinedData: Array<{
-    ds: string;
-    actual?: number;
-    ensemble_yhat?: number;
-    prophet_yhat?: number;
-    lstm_yhat?: number;
-    ensemble_band?: [number, number];
-    prophet_band?: [number, number];
-    lstm_band?: [number, number];
-  }> = [];
-
-  if (queries[0].data) {
-    // History (same for all models)
-    queries[0].data.history.forEach(h => {
-      combinedData.push({ ds: h.ds, actual: h.y });
-    });
-
-    // Collect all unique forecast dates from all models
-    const allForecastDates = new Set<string>();
-    queries.forEach(q => {
-      q.data?.forecast.forEach(f => allForecastDates.add(f.ds));
-    });
-
-    // Create rows for all forecast dates
-    Array.from(allForecastDates).sort().forEach(ds => {
-      combinedData.push({ ds });
-    });
-
-    // Populate forecasts by matching dates (not indices!)
-    queries.forEach((q, idx) => {
-      const model = MODELS[idx];
-      q.data?.forecast.forEach(f => {
-        const row = combinedData.find(r => r.ds === f.ds);
-        if (row) {
-          row[`${model}_yhat`] = f.yhat;
-          row[`${model}_band`] = [f.yhat_lower, f.yhat_upper];
-        }
-      });
-    });
-  }
-
-  const levelOf = (model: (typeof MODELS)[number]): IntervalLevel =>
-    queries[MODELS.indexOf(model)]?.data?.metadata?.interval_level;
-
-  const lastHistoryDate = queries[0].data?.history.at(-1)?.ds;
+  const hasError = queries.some(q => q.isError || q.isPaused);
+  const waiting = isLoading || hasError;
+  const first = waiting ? undefined : queries[0].data;
+  const inconsistent = first && queries.some(q => !q.data || !sameHistory(first, q.data));
+  const history = inconsistent ? undefined : first?.history;
+  const lastHistoryDate = history?.at(-1)?.ds;
+  const forecasts = MODELS.flatMap((model, idx) => {
+    const data = queries[idx].data;
+    if (!history || !data?.forecast.length || modelKey(data.model) !== model) return [];
+    return [{model, data}];
+  });
+  const substitutions = MODELS.flatMap((model, idx) => {
+    const data = queries[idx].data;
+    if (!history || !data?.forecast.length || modelKey(data.model) === model) return [];
+    return [MODEL_NAMES[model] + " returned " + data.model];
+  });
+  const combinedData = [
+    ...(history ?? []).map(h => ({ds: h.ds, actual: h.y})),
+    ...(forecasts[0]?.data.forecast ?? []).map((p, index) => {
+      // All histories and the full contiguous horizon have been checked.
+      const row: Record<string, string | number | number[]> = { ds: p.ds };
+      for (const {model, data} of forecasts) {
+        const f = data.forecast[index];
+        row[model + "_yhat"] = f.yhat;
+        row[model + "_band"] = [f.yhat_lower, f.yhat_upper];
+      }
+      return row;
+    }),
+  ];
   const yDomain = metric === "prob" ? [0, 1] : metric === "score" ? [0, 100] : undefined;
-
-  // Get current metric performance
-  const currentMetrics = metricsData?.[metric];
+  const currentMetrics = metrics.isError || metrics.isPaused ? undefined : metrics.data?.[metric];
+  const visible = MODELS.filter(model => currentMetrics && usable(currentMetrics[model]));
+  const negative = visible.filter(model => (currentMetrics?.[model].r2_score ?? 0) < 0);
+  const badMetrics = metrics.isError || metrics.isPaused ||
+    (!!metrics.data && Object.hasOwn(metrics.data, metric) && (!currentMetrics || typeof currentMetrics !== "object"
+      || Array.isArray(currentMetrics) || MODELS.some(model => Object.hasOwn(currentMetrics, model) && !usable(currentMetrics[model]))));
 
   return (
-    <div className="map-page">
+    <div className="map-page forecast-page">
       <header className="map-header">
         <div>
           <h1>Forecast Model Comparison</h1>
           <p className="muted">
-            Compare {MODELS.length} models side-by-side
-            {queries[0].data && <> · {historySpan(queries[0].data.history)} · {horizon}d projection</>}
+            Shared daily averages · Forecasts use the same history and horizon.
+            {history && <> {historySpan(history)}</>}
           </p>
         </div>
       </header>
 
       {/* Controls */}
-      <div style={{ padding: "0 24px", display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
+      <div style={{ padding: 0, display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
         {/* Horizon */}
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-          {[14, 30, 60, 90].map(h => (
+          {HORIZONS.map(h => (
             <button type="button" key={h} aria-pressed={h === horizon} onClick={() => setHorizon(h)}
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
                 background: h === horizon ? "var(--planet)" : "var(--bg-2)",
-                border: "1px solid var(--line-2)", color: h === horizon ? "#061b13" : "var(--text)", minHeight: 34, fontSize: 12,
+                border: "1px solid var(--line-2)", color: h === horizon ? "var(--fc-on-accent)" : "var(--text)", minHeight: 34, fontSize: 12,
               }}>
               {h}d
             </button>
@@ -184,7 +165,7 @@ export default function ForecastComparePage() {
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
                 background: mt.value === metric ? "var(--planet)" : "var(--bg-2)",
-                border: "1px solid var(--line-2)", color: mt.value === metric ? "#061b13" : "var(--text)", minHeight: 34, fontSize: 12,
+                border: "1px solid var(--line-2)", color: mt.value === metric ? "var(--fc-on-accent)" : "var(--text)", minHeight: 34, fontSize: 12,
               }}>
               {mt.label}
             </button>
@@ -198,15 +179,33 @@ export default function ForecastComparePage() {
         </label>
       </div>
 
-      {/* Chart */}
-      <div className="map-wrap" style={{ padding: 16 }}>
-        {isLoading && <p className="muted" style={{ textAlign: "center", padding: 40 }}>Loading forecasts…</p>}
-        {hasError && <p className="err" style={{ textAlign: "center", padding: 40 }}>Failed to load forecasts</p>}
-        {!isLoading && !hasError && queries[0].data && queries.every(q => q.data?.forecast.length === 0) && (
-          <p className="muted" style={{ textAlign: "center", padding: 40 }}>No history or forecasts are available for this metric yet.</p>
-        )}
-        {!isLoading && !hasError && queries.some(q => q.data?.forecast.length) && (
-          <ResponsiveContainer width="100%" height={520}>
+      {hasError && <div role="alert" className="forecast-note">
+        The selected forecasts could not be verified.{" "}
+        <button type="button" className="theme-toggle" disabled={queries.some(q => q.isFetching || q.isPaused)}
+          onClick={() => queries.filter(q => q.isError).forEach(q => void q.refetch())}>Retry failed forecasts</button>
+      </div>}
+      {inconsistent && <div role="alert" className="forecast-note">
+        The models returned different histories. A shared chart would be misleading.{" "}
+        <button type="button" className="theme-toggle" disabled={queries.some(q => q.isFetching)}
+          onClick={() => queries.forEach(q => void q.refetch())}>Refresh all forecasts</button>
+      </div>}
+      {substitutions.length > 0 && <p role="alert" className="forecast-note">
+        {substitutions.join(" · ")}. Fallbacks are excluded from comparison.
+        {forecasts.length < 2 && " At least two distinct results are needed."}
+      </p>}
+      {isLoading && <p className="muted" role="status">Loading forecasts…</p>}
+      {history && !first?.forecast.length && (
+        <p className="forecast-note">No forecast is available. The shared series spans fewer than three calendar days.</p>
+      )}
+      {forecasts.length >= 2 && history && lastHistoryDate && <>
+        <p className="forecast-caption">{forecasts.map(({model, data}) =>
+          model === "ensemble" && data.metadata?.models_used?.length
+            ? "Ensemble (" + data.metadata.models_used.join(" + ") + ")" : MODEL_NAMES[model]).join(" · ")}
+          {" · "}{horizon} days ending {forecasts[0].data.forecast.at(-1)?.ds}
+        </p>
+        <div className="map-wrap">
+          <div className="forecast-plot">
+          <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={combinedData} margin={{ top: 10, right: 20, bottom: 10, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#2a2e33" />
               <XAxis
@@ -226,176 +225,90 @@ export default function ForecastComparePage() {
                 formatter={(value: unknown, name: unknown) => {
                   const label = String(name ?? "");
                   if (Array.isArray(value))
-                    return [`${Number(value[0]).toFixed(2)} — ${Number(value[1]).toFixed(2)}`, label];
-                  if (typeof value === "number") return [value.toFixed(3), label];
+                    return [`${valueLabel(Number(value[0]), metric)} — ${valueLabel(Number(value[1]), metric)}`, label];
+                  if (typeof value === "number") return [valueLabel(value, metric, 3), label];
                   return [String(value ?? ""), label];
                 }}
               />
-              <Legend />
               {lastHistoryDate && (
                 <ReferenceLine
                   x={lastHistoryDate}
-                  stroke="#555"
+                  stroke="var(--fc-history)"
                   strokeDasharray="4 4"
-                  label={{ value: lastObservationLabel(lastHistoryDate), fill: "#777", fontSize: 10 }}
                 />
               )}
 
-              {/* Nominal model bands, not validated confidence intervals */}
-              {showBands && (
-                <>
-                  <Area
-                    dataKey="ensemble_band"
-                    stroke="none"
-                    fill={MODEL_COLORS.ensemble}
-                    fillOpacity={0.1}
-                    name={bandName("Ensemble", levelOf("ensemble"))}
-                    connectNulls={false}
-                  />
-                  <Area
-                    dataKey="prophet_band"
-                    stroke="none"
-                    fill={MODEL_COLORS.prophet}
-                    fillOpacity={0.1}
-                    name={bandName("Prophet", levelOf("prophet"))}
-                    connectNulls={false}
-                  />
-                  <Area
-                    dataKey="lstm_band"
-                    stroke="none"
-                    fill={MODEL_COLORS.lstm}
-                    fillOpacity={0.1}
-                    name={bandName("LSTM", levelOf("lstm"))}
-                    connectNulls={false}
-                  />
-                </>
+              {showBands && forecasts.map(({model, data}) =>
+                <Area isAnimationActive={false} key={model} dataKey={model + "_band"} stroke="none" fill={MODEL_COLORS[model]}
+                  fillOpacity={0.1} name={bandName(MODEL_NAMES[model], data.metadata?.interval_level)}
+                  connectNulls={false} />
               )}
-
               {/* History */}
-              <Line
+              <Line isAnimationActive={false}
                 dataKey="actual"
-                stroke="#888"
+                stroke="var(--fc-history)"
                 dot={false}
                 strokeWidth={2}
                 name="History"
                 connectNulls={false}
               />
 
-              {/* Forecasts */}
-              <Line
-                dataKey="ensemble_yhat"
-                stroke={MODEL_COLORS.ensemble}
-                strokeDasharray="6 4"
-                dot={false}
-                strokeWidth={2}
-                name="Ensemble"
-                connectNulls={false}
-              />
-              <Line
-                dataKey="prophet_yhat"
-                stroke={MODEL_COLORS.prophet}
-                strokeDasharray="6 4"
-                dot={false}
-                strokeWidth={2}
-                name="Prophet"
-                connectNulls={false}
-              />
-              <Line
-                dataKey="lstm_yhat"
-                stroke={MODEL_COLORS.lstm}
-                strokeDasharray="6 4"
-                dot={false}
-                strokeWidth={2}
-                name="LSTM"
-                connectNulls={false}
-              />
+              {forecasts.map(({model}) =>
+                <Line isAnimationActive={false} key={model} dataKey={model + "_yhat"} stroke={MODEL_COLORS[model]}
+                  strokeDasharray={model === "ensemble" ? undefined : model === "prophet" ? "6 4" : "2 4"}
+                  dot={false} strokeWidth={2} name={MODEL_NAMES[model]} connectNulls={false} />
+              )}
             </ComposedChart>
           </ResponsiveContainer>
-        )}
-      </div>
+          </div>
+          <ForecastLegend metric={metric} lastDay={lastHistoryDate} rows={[
+            {label: "History", value: history.at(-1)!.y, color: "var(--fc-history)"},
+            ...forecasts.map(({model, data}) => ({
+              label: MODEL_NAMES[model], value: data.forecast.at(-1)!.yhat, color: MODEL_COLORS[model],
+              band: showBands ? bandName(MODEL_NAMES[model], data.metadata?.interval_level) : undefined,
+              detail: "Estimate for " + data.forecast.at(-1)!.ds,
+            })),
+          ]} />
+        </div>
+      </>}
 
-      {/* Performance Metrics */}
-      {currentMetrics && (
-        <div style={{ padding: "0 24px 24px" }}>
-          <h3 style={{ marginBottom: 12, fontSize: 14, color: "#aaa" }}>
-            Model Performance (Walk-Forward Validation)
-          </h3>
-          <div style={{ overflowX: "auto" }}>
-            <table style={{
-              width: "100%",
-              fontSize: 12,
-              borderCollapse: "collapse",
-              background: "#1a1d20",
-              border: "1px solid #2a2e33",
-              borderRadius: 8,
-            }}>
-              <thead>
-                <tr style={{ borderBottom: "1px solid #2a2e33" }}>
-                  <th style={{ padding: "8px 12px", textAlign: "left", color: "#aaa" }}>Model</th>
-                  <th style={{ padding: "8px 12px", textAlign: "right", color: "#aaa" }}>MAE</th>
-                  <th style={{ padding: "8px 12px", textAlign: "right", color: "#aaa" }}>RMSE</th>
-                  <th style={{ padding: "8px 12px", textAlign: "right", color: "#aaa" }}>MAPE (%)</th>
-                  <th style={{ padding: "8px 12px", textAlign: "right", color: "#aaa" }}>R²</th>
-                  <th style={{ padding: "8px 12px", textAlign: "right", color: "#aaa" }}>Train / Test</th>
-                  <th style={{ padding: "8px 12px", textAlign: "right", color: "#aaa" }}>Updated</th>
-                </tr>
-              </thead>
-              <tbody>
-                {MODELS.filter(model => currentMetrics[model]).map(model => {
-                  const m = currentMetrics[model];
-                  return (
-                    <tr key={model} style={{ borderTop: "1px solid #2a2e33" }}>
-                      <td style={{
-                        padding: "8px 12px",
-                        color: MODEL_COLORS[model],
-                        fontWeight: 600,
-                        textTransform: "capitalize",
-                      }}>
-                        {model}
-                      </td>
-                      <td style={{ padding: "8px 12px", textAlign: "right", color: "#ccc" }}>
-                        {m.mae != null ? m.mae.toFixed(2) : "—"}
-                      </td>
-                      <td style={{ padding: "8px 12px", textAlign: "right", color: "#ccc" }}>
-                        {m.rmse != null ? m.rmse.toFixed(2) : "—"}
-                      </td>
-                      <td style={{ padding: "8px 12px", textAlign: "right", color: "#ccc" }}>
-                        {m.mape != null ? `${m.mape.toFixed(2)}%` : "—"}
-                      </td>
-                      <td style={{
-                        padding: "8px 12px",
-                        textAlign: "right",
-                        color: m.r2_score == null ? "#888" : m.r2_score < 0 ? "#ef4444" : "#10b981",
-                        fontWeight: m.r2_score != null && m.r2_score < 0 ? 600 : 400,
-                      }}>
-                        {m.r2_score != null ? m.r2_score.toFixed(2) : "—"}
-                        {m.r2_score != null && m.r2_score < 0 && (
-                          <span style={{ marginLeft: 4, fontSize: 10, opacity: 0.7 }}>⚠️</span>
-                        )}
-                      </td>
-                      <td style={{ padding: "8px 12px", textAlign: "right", color: "#888", fontSize: 11 }}>
-                        {m.train_samples} / {m.test_samples ?? "—"}
-                      </td>
-                      <td style={{ padding: "8px 12px", textAlign: "right", color: "#888", fontSize: 11 }}>
-                        {new Date(m.trained_at).toLocaleDateString()}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+
+      <section aria-label="Historical model checks">
+        <h2 style={{fontSize: 18}}>Historical model checks</h2>
+        <p className="forecast-caption">Each row comes from the latest successful run for that model. Dates and test samples can differ. These figures do not rank the current projections or validate project outcomes.</p>
+        {badMetrics && <div role="alert" className="forecast-note">
+          Some model statistics could not be verified.{" "}
+          <button type="button" className="theme-toggle" disabled={metrics.isFetching} onClick={() => void metrics.refetch()}>Retry statistics</button>
+        </div>}
+        {metrics.isLoading && <p className="muted">Loading statistics…</p>}
+        {!badMetrics && !metrics.isLoading && visible.length === 0 && <p className="muted">No historical checks for this metric.</p>}
+        {currentMetrics && visible.length > 0 && <>
+          <div className="forecast-metrics" tabIndex={0} role="region" aria-label="Model statistics">
+            <table>
+              <thead><tr>{HEADERS.map(t =>
+                <th scope="col" key={t}>{t}</th>)}</tr></thead>
+              <tbody>{visible.map(model => {
+                const m = currentMetrics[model];
+                const values = [
+                  m.mae?.toFixed(2) ?? "—", m.rmse?.toFixed(2) ?? "—",
+                  m.mape == null ? "—" : m.mape.toFixed(2) + "%",
+                  m.r2_score?.toFixed(2) ?? "—",
+                  m.train_samples + " / " + (m.test_samples ?? "—"), m.trained_at.slice(0, 10),
+                ];
+                return <tr key={model}>
+                  <td className={model === "lstm" ? "acronym" : undefined}>{model}</td>
+                  {values.map((v, i) => <td data-label={HEADERS[i+1]} key={HEADERS[i+1]}>{v}</td>)}
+                </tr>;
+              })}</tbody>
             </table>
           </div>
-          {Object.values(currentMetrics).some(m => m.r2_score != null && m.r2_score < 0) && (
-            <p style={{ marginTop: 12, fontSize: 11, color: "#888", fontStyle: "italic" }}>
-              {`⚠️ Negative R² means the model did worse than predicting the mean of its test data.${
-                currentMetrics.ensemble?.test_samples != null
-                  ? ` The ensemble's test set has ${currentMetrics.ensemble.test_samples} samples.`
-                  : ""
-              } A small test set is one possible reason, not an established one.`}
-            </p>
-          )}
-        </div>
-      )}
+          <p className="forecast-caption">A dash means no result was recorded. Train / Test counts calendar rows, which may include interpolated days.</p>
+          {negative.length > 0 && <p className="forecast-note">
+            Negative R² means the model did worse than predicting the mean of its test data.
+            {negative.includes("ensemble") && ` The ensemble's test set has ${currentMetrics.ensemble.test_samples} samples.`}
+          </p>}
+        </>}
+      </section>
     </div>
   );
 }

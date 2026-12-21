@@ -32,7 +32,9 @@ import { renderWithQuery, stubChartLayout } from "@/test/utils";
 
 const FORECAST = {
   history: [1, 2, 3].map((i) => ({ ds: `2026-09-0${i}`, y: 60 + i })),
-  forecast: [4, 5].map((i) => ({ ds: `2026-09-0${i}`, yhat: 64 + i, yhat_lower: 60 + i, yhat_upper: 68 + i })),
+  forecast: Array.from({length: 30}, (_, i) => ({
+    ds: new Date(Date.UTC(2026, 8, 4+i)).toISOString().slice(0,10), yhat: 66, yhat_lower: 62, yhat_upper: 70,
+  })),
   model: "ensemble", metric: "score", confidence: "medium", metadata: null,
 };
 
@@ -55,7 +57,7 @@ const serve = (metrics: unknown, levels: Record<string, number | null | undefine
     const model = url.match(/model=(\w+)/)?.[1] ?? "";
     const body = url.includes("/forecast/metrics/latest")
       ? metrics
-      : { ...FORECAST, metadata: { interval_level: levels[model] } };
+      : { ...FORECAST, model, metadata: { interval_level: levels[model] } };
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch);
 };
@@ -175,7 +177,7 @@ describe("ForecastComparePage: the bands are nominal intervals, not confidence i
   const NOMINAL_95 = "nominal 95% interval (model-based, coverage not validated)";
   const NEUTRAL = "model interval (model-based, coverage not validated)";
   const legend = (c: HTMLElement) =>
-    Array.from(c.querySelectorAll(".recharts-legend-item-text")).map((el) => el.textContent ?? "");
+    Array.from(c.querySelectorAll(".forecast-legend [data-series]")).map((el) => el.textContent ?? "");
 
   it("names each band in the legend from the level its response states", async () => {
     serve({});

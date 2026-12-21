@@ -1,37 +1,15 @@
-import { checkedSeries } from "./forecastLabels";
+import { activeWeights, forecastQuery, modelKey, valueLabel } from "./forecastData";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   ComposedChart, Area, Line, XAxis, YAxis, CartesianGrid,
-  Tooltip, Legend, ResponsiveContainer, ReferenceLine,
+  Tooltip, ResponsiveContainer, ReferenceLine,
 } from "recharts";
-import { api } from "@/api/client";
 import "../map/map.css";
-import { bandLabel, historySpan, lastObservationLabel } from "./forecastLabels";
-
-/** Model-specific extras returned alongside a forecast; see app/services/forecasting. */
-type ForecastMetadata = {
-  weights?: Record<string, number>;
-  models_used?: string[];
-  total_weight?: number;
-  mc_samples?: number;
-  avg_ci_width?: number;
-  slope_per_day?: number;
-  autoregressive?: boolean;
-  interval_level?: number | null;
-};
-
-type HistPoint = { ds: string; y: number };
-type FcPoint = { ds: string; yhat: number; yhat_lower: number; yhat_upper: number };
-type ForecastResponse = {
-  history: HistPoint[];
-  forecast: FcPoint[];
-  model: string;
-  metric: string;
-  confidence?: "high" | "medium" | "low" | null;
-  metadata?: ForecastMetadata;
-};
+import "./forecast.css";
+import { ForecastLegend } from "./ForecastLegend";
+import { bandLabel, historySpan } from "./forecastLabels";
 
 const MODELS = ["ensemble", "prophet", "lstm", "linear"] as const;
 const METRICS = [
@@ -41,9 +19,9 @@ const METRICS = [
 ] as const;
 
 const CONFIDENCE_COLOR: Record<string, string> = {
-  high: "#2FE0A6",
-  medium: "#F5C84B",
-  low: "#EF4444",
+  high: "var(--fc-prediction)",
+  medium: "var(--fc-amber)",
+  low: "var(--coral)",
 };
 
 export default function ForecastPage() {
@@ -51,11 +29,12 @@ export default function ForecastPage() {
   const [model, setModel] = useState<string>("ensemble");
   const [metric, setMetric] = useState<string>("score");
 
-  const { data, isLoading, error, isFetching, refetch } = useQuery({
-    queryKey: ["forecast", horizon, model, metric],
-    queryFn: () =>
-      api<ForecastResponse>(`/forecast?horizon=${horizon}&metric=${metric}&model=${model}`).then(checkedSeries),
-  });
+  const query = useQuery(forecastQuery(horizon, model, metric));
+  const { isLoading, error, isFetching, refetch } = query;
+  const data = error || query.isPaused ? undefined : query.data;
+  const hasForecast = !!data?.forecast.length;
+  const fallback = hasForecast && data && modelKey(data.model) !== model;
+  const weights = hasForecast && data && modelKey(data.model) === "ensemble" ? activeWeights(data.metadata) : null;
 
   const band = bandLabel(data?.metadata?.interval_level);
 
@@ -82,13 +61,17 @@ export default function ForecastPage() {
   const yDomain = metric === "prob" ? [0, 1] : metric === "score" ? [0, 100] : undefined;
 
   return (
-    <div className="map-page">
+    <div className="map-page forecast-page">
       <header className="map-header">
         <div>
           <h1>Forecast</h1>
           <p className="muted">
-            {data?.model ?? "—"} model
-            {data && <> · {historySpan(data.history)} · {horizon}d projection</>}
+            Daily averages across shared evaluations. Individual project outcomes are outside this forecast.
+            {data && <> {historySpan(data.history)}</>}
+          </p>
+          {fallback && <p className="forecast-note" role="status">Requested {model}. Showing {data?.model} as a fallback.</p>}
+          <p className="forecast-caption">
+            {hasForecast && <>{data?.model} · {horizon} days ending {data?.forecast.at(-1)?.ds} · Confidence is a model grade. Accuracy has not been validated.</>}
             {isFetching && !isLoading && <span style={{ marginLeft: 8, opacity: 0.5 }}>updating…</span>}
           </p>
         </div>
@@ -103,28 +86,25 @@ export default function ForecastPage() {
             </div>
             {delta !== null && (
               <div className="stat">
-                <b>{delta >= 0 ? "+" : ""}{delta.toFixed(2)}</b>
+                <b>{delta >= 0 ? "+" : ""}{metric === "prob" ? (delta * 100).toFixed(1) + " pp" : valueLabel(delta, metric)}</b>
                 <em>Δ {horizon}d</em>
               </div>
             )}
             {lastForecast !== undefined && (
               <div className="stat">
-                <b>{lastForecast.toFixed(1)}</b>
+                <b>{valueLabel(lastForecast, metric)}</b>
                 <em>+{horizon}d est</em>
               </div>
             )}
-            {data.metadata?.weights && [data.metadata.weights.lstm, data.metadata.weights.prophet].every(w => Number.isFinite(w) && w >= 0 && w <= 1) && (
-              <div className="stat">
-                <b>L:{(data.metadata.weights.lstm * 100).toFixed(0)}% P:{(data.metadata.weights.prophet * 100).toFixed(0)}%</b>
-                <em>weights</em>
-              </div>
-            )}
+            {weights && <div className="stat forecast-weights">
+              <b>{weights}</b><em>contributing models</em>
+            </div>}
           </div>
         )}
       </header>
 
       {/* Controls */}
-      <div style={{ padding: "0 24px", display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+      <div style={{ padding: 0, display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
         {/* Horizon */}
         <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
@@ -133,7 +113,7 @@ export default function ForecastPage() {
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
                 background: h === horizon ? "var(--planet)" : "var(--bg-2)",
-                border: "1px solid var(--line-2)", color: h === horizon ? "#061b13" : "var(--text)", minHeight: 34, fontSize: 12,
+                border: "1px solid var(--line-2)", color: h === horizon ? "var(--fc-on-accent)" : "var(--text)", minHeight: 34, fontSize: 12,
               }}>
               {h}d
             </button>
@@ -147,10 +127,10 @@ export default function ForecastPage() {
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
                 background: m === model ? "var(--planet)" : "var(--bg-2)",
-                border: "1px solid var(--line-2)", color: m === model ? "#061b13" : "var(--text)", minHeight: 34, fontSize: 12,
+                border: "1px solid var(--line-2)", color: m === model ? "var(--fc-on-accent)" : "var(--text)", minHeight: 34, fontSize: 12,
                 textTransform: "capitalize",
               }}>
-              {m}
+              {m === "lstm" ? "LSTM" : m}
             </button>
           ))}
         </div>
@@ -162,7 +142,7 @@ export default function ForecastPage() {
               style={{
                 padding: "5px 12px", borderRadius: 6, cursor: "pointer",
                 background: mt.value === metric ? "var(--planet)" : "var(--bg-2)",
-                border: "1px solid var(--line-2)", color: mt.value === metric ? "#061b13" : "var(--text)", minHeight: 34, fontSize: 12,
+                border: "1px solid var(--line-2)", color: mt.value === metric ? "var(--fc-on-accent)" : "var(--text)", minHeight: 34, fontSize: 12,
               }}>
               {mt.label}
             </button>
@@ -171,11 +151,11 @@ export default function ForecastPage() {
         </div>
 
         {/* Compare Models Link */}
-        <Link to="/forecast/compare" style={{
+        <Link to={`/forecast/compare?metric=${metric}&horizon=${horizon}`} style={{
           padding: "6px 14px",
           borderRadius: 6,
-          background: "#16a34a",
-          color: "white",
+          background: "var(--planet)",
+          color: "var(--fc-on-accent)",
           textDecoration: "none",
           fontSize: 12,
           fontWeight: 600,
@@ -184,25 +164,27 @@ export default function ForecastPage() {
           gap: 6,
           border: "none",
         }}>
-          <span>⚡</span>
           Compare Models
         </Link>
       </div>
 
       {/* Chart */}
-      <div className="map-wrap" style={{ padding: 16 }}>
+      <div className="map-wrap">
         {isLoading && <p className="muted" style={{ textAlign: "center", padding: 40 }}>Loading forecast…</p>}
+        {query.isPaused && <p role="status" className="forecast-note">Offline. Reconnect to load the forecast.</p>}
         {error && <div role="alert" style={{ textAlign: "center", padding: 24 }}>
           <p>Forecast unavailable. Check the data or try again.</p>
           <button className="theme-toggle" disabled={isFetching} onClick={() => void refetch()}>Retry</button>
         </div>}
         {data && data.forecast.length === 0 && (
           <p className="muted" style={{ textAlign: "center", padding: 40 }}>
-            Not enough historical data for forecasting. At least 3 evaluations needed.
+            No projection is available. The shared series spans fewer than three calendar days.
           </p>
         )}
-        {data && data.forecast.length > 0 && (
-          <ResponsiveContainer width="100%" height={520}>
+        {data && data.forecast.length > 0 && lastHistoryDate && lastActual != null && lastForecast != null && (
+          <>
+          <div className="forecast-plot">
+          <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={rows} margin={{ top: 10, right: 20, bottom: 10, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#2a2e33" />
               <XAxis
@@ -222,39 +204,37 @@ export default function ForecastPage() {
                 formatter={(value: unknown, name: unknown) => {
                   const label = String(name ?? "");
                   if (label === band && Array.isArray(value))
-                    return [`${Number(value[0]).toFixed(2)} — ${Number(value[1]).toFixed(2)}`, label];
-                  if (typeof value === "number") return [value.toFixed(3), label];
+                    return [`${valueLabel(Number(value[0]), metric)} — ${valueLabel(Number(value[1]), metric)}`, label];
+                  if (typeof value === "number") return [valueLabel(value, metric, 3), label];
                   return [String(value ?? ""), label];
                 }}
               />
-              <Legend />
               {lastHistoryDate && (
                 <ReferenceLine
                   x={lastHistoryDate}
-                  stroke="#555"
+                  stroke="var(--fc-history)"
                   strokeDasharray="4 4"
-                  label={{ value: lastObservationLabel(lastHistoryDate), fill: "#777", fontSize: 10 }}
                 />
               )}
-              <Area
+              <Area isAnimationActive={false}
                 dataKey="band"
                 stroke="none"
-                fill="#16a34a"
+                fill="var(--fc-prediction)"
                 fillOpacity={0.12}
                 name={band}
                 connectNulls={false}
               />
-              <Line
+              <Line isAnimationActive={false}
                 dataKey="actual"
-                stroke="#3b82f6"
+                stroke="var(--fc-history)"
                 dot={false}
                 strokeWidth={2}
                 name="History"
                 connectNulls={false}
               />
-              <Line
+              <Line isAnimationActive={false}
                 dataKey="yhat"
-                stroke="#16a34a"
+                stroke="var(--fc-prediction)"
                 strokeDasharray="6 4"
                 dot={false}
                 strokeWidth={2}
@@ -263,22 +243,29 @@ export default function ForecastPage() {
               />
             </ComposedChart>
           </ResponsiveContainer>
+          </div>
+          <ForecastLegend metric={metric} lastDay={lastHistoryDate} rows={[
+            {label: "History", value: lastActual, color: "var(--fc-history)"},
+            {label: "Forecast", value: lastForecast, color: "var(--fc-prediction)", band,
+              detail: "Estimate for " + data.forecast.at(-1)!.ds},
+          ]} />
+          </>
         )}
       </div>
 
       {/* Metadata */}
-      {data?.metadata && (
-        <div style={{ padding: "0 24px 16px", fontSize: 12, color: "#888" }}>
-          {data.metadata.mc_samples && <span>MC samples: {data.metadata.mc_samples} · </span>}
+      {hasForecast && data?.metadata && (
+        <div className="forecast-caption forecast-details">
+          {data.metadata.mc_samples && <span>MC samples {data.metadata.mc_samples}</span>}
           {/* avg_ci_width is upper minus lower over the horizon (lstm.py, prophet.py):
               the full width, and not symmetric about yhat for lstm's percentile band,
               so it is shown as a width, not as a plus-or-minus. */}
           {data.metadata.avg_ci_width != null && (
-            <span>Avg interval width (upper − lower): {data.metadata.avg_ci_width.toFixed(3)} · </span>
+            <span>Avg interval width before adjustments (upper − lower) {data.metadata.avg_ci_width.toFixed(3)}</span>
           )}
-          {data.metadata.slope_per_day != null && <span>Slope: {data.metadata.slope_per_day.toFixed(4)}/day · </span>}
-          {data.metadata.models_used && <span>Models: {data.metadata.models_used.join(", ")} · </span>}
-          {data.metadata.autoregressive && <span>Autoregressive: ✓</span>}
+          {data.metadata.slope_per_day != null && <span>Daily slope {data.metadata.slope_per_day.toFixed(4)}</span>}
+          {!weights && data.metadata.models_used?.length ? <span>Models used · {data.metadata.models_used.join(", ")}</span> : null}
+          {data.metadata.autoregressive === true && <span>Autoregressive</span>}
         </div>
       )}
     </div>

@@ -5,8 +5,7 @@
  * `/forecast` returns `history` from `load_time_series`
  * (app/services/forecasting/data_loader.py): one row per calendar day from the
  * first evaluation to the last, with the days between evaluations interpolated.
- * The response does not mark which days were measured, so a row count is a
- * count of days, not of observations.
+ * Only is_observed can distinguish measured and interpolated days.
  */
 
 /**
@@ -37,33 +36,13 @@ export function lastObservationLabel(ds: string): string {
   return `last observation ${ds}`;
 }
 
-/**
- * The history's calendar span, from the dates in the data. Not an observation
- * count: the server does not send one.
- */
-export function historySpan(history: ReadonlyArray<{ ds: string }>): string {
+/** Counts refer to daily means across the shared series, never to project outcomes. */
+export function historySpan(history: ReadonlyArray<{ ds: string; is_observed?: boolean | null }>): string {
   const n = history.length;
   if (n === 0) return "no history";
   if (n === 1) return `1 calendar day, ${history[0].ds}`;
-  return `${n} calendar days, ${history[0].ds} → ${history[n - 1].ds}; days without an evaluation are interpolated`;
-}
-
-/** A successful HTTP status alone does not make a series safe to plot. */
-export function checkedSeries<T extends {
-  history: {ds:string; y:number}[];
-  forecast: {ds:string; yhat:number; yhat_lower:number; yhat_upper:number}[];
-  model:string;
-  metadata?:{ models_used?:string[]; avg_ci_width?:number; slope_per_day?:number; } | null;
-}>(result: T): T {
-  const validDate = (ds: string) => typeof ds === "string" && Number.isFinite(Date.parse(ds));
-  const meta = result?.metadata;
-  if (!result || typeof result.model !== "string"
-    || !Array.isArray(result.history) || !Array.isArray(result.forecast)
-    || !result.history.every(p => p && validDate(p.ds) && Number.isFinite(p.y))
-    || !result.forecast.every(p => p && validDate(p.ds) && [p.yhat,p.yhat_lower,p.yhat_upper].every(Number.isFinite) && p.yhat_lower <= p.yhat_upper)
-    || (meta?.models_used != null && (!Array.isArray(meta.models_used) || !meta.models_used.every(v => typeof v === "string")))
-    || [meta?.avg_ci_width,meta?.slope_per_day].some(v => v != null && !Number.isFinite(v))) {
-    throw new Error("Cannot verify forecast data.");
-  }
-  return result;
+  const span = `${n} calendar days, ${history[0].ds} → ${history[n - 1].ds}`;
+  if (history.some(p => p.is_observed == null)) return span + " · observed day count unavailable";
+  const observed = history.filter(p => p.is_observed).length;
+  return `${span} · ${observed} observed · ${n - observed} interpolated`;
 }

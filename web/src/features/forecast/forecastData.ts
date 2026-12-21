@@ -1,0 +1,116 @@
+import { apiStream, IncompleteResponseError } from "@/api/client";
+import { session } from "@/lib/session";
+
+export type ForecastResponse = {
+  history: { ds: string; y: number; is_observed?: boolean | null }[];
+  forecast: { ds: string; yhat: number; yhat_lower: number; yhat_upper: number }[];
+  model: string;
+  metric: string;
+  confidence?: "high" | "medium" | "low" | null;
+  metadata?: {
+    weights?: Record<string, number>;
+    models_used?: string[];
+    total_weight?: number;
+    mc_samples?: number;
+    avg_ci_width?: number;
+    slope_per_day?: number;
+    autoregressive?: boolean;
+    interval_level?: number | null;
+  } | null;
+};
+
+export function modelKey(name: string) {
+  return /^(linear-trend|lineartrend)$/i.test(name) ? "linear" : name.toLowerCase();
+}
+
+export async function readForecastJson<T>(path: string, signal: AbortSignal): Promise<T> {
+  const { res, epoch } = await apiStream(path, { cache: "no-store", signal });
+  if (res.status !== 200 || res.headers.has("Content-Range")) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new IncompleteResponseError("Incomplete forecast");
+  }
+  const value = await res.json();
+  session.assertCurrent(epoch);
+  return value;
+}
+
+export function validDay(ds: string) {
+  if (typeof ds !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(ds)) return false;
+  const date = new Date(ds);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === ds;
+}
+
+const fallbacks: Record<string, string[]> = {
+  linear: ["linear"], prophet: ["prophet", "linear"],
+  lstm: ["lstm", "prophet", "linear"], ensemble: ["ensemble", "prophet", "linear"],
+};
+
+export function forecastQuery(horizon: number, model: string, metric: string) {
+  return {
+    queryKey: ["forecast", horizon, model, metric],
+    retry: false,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const data = await readForecastJson<ForecastResponse>(
+        `/forecast?horizon=${horizon}&metric=${metric}&model=${model}`, signal,
+      );
+      return checkedSeries(data, horizon, model, metric);
+    },
+  };
+}
+
+/** A date must match its calendar position, including the history/forecast boundary. */
+function checkedSeries(data: ForecastResponse, horizon: number, model: string, metric: string) {
+  const max = metric === "prob" ? 1 : metric === "score" ? 100 : Infinity;
+  const inRange = (v: number) => Number.isFinite(v) && v >= 0 && v <= max;
+  let previous: number | undefined;
+  const next = (ds: string) => {
+    if (!validDay(ds)) return false;
+    const time = Date.parse(ds);
+    if (previous !== undefined && time - previous !== 86_400_000) return false;
+    previous = time;
+    return true;
+  };
+  const meta = data?.metadata;
+  if (data?.metric !== metric || typeof data.model !== "string" || !fallbacks[model].includes(modelKey(data.model))
+    || !Array.isArray(data.history) || !Array.isArray(data.forecast)
+    || (data.history.length < 3 ? data.forecast.length !== 0 : data.forecast.length !== horizon)
+    || !data.history.every(p => p && next(p.ds) && inRange(p.y) && (p.is_observed == null || typeof p.is_observed === "boolean"))
+    || data.history[0]?.is_observed === false || data.history.at(-1)?.is_observed === false
+    || !data.forecast.every(p => p && next(p.ds) && [p.yhat, p.yhat_lower, p.yhat_upper].every(inRange) && p.yhat_lower <= p.yhat_upper)
+    || (data.confidence != null && !["low", "medium", "high"].includes(data.confidence))
+    || (meta != null && (typeof meta !== "object" || Array.isArray(meta)))
+    || (meta?.models_used != null && (!Array.isArray(meta.models_used) || !meta.models_used.every(v => typeof v === "string")))
+    || (meta?.avg_ci_width != null && (!Number.isFinite(meta.avg_ci_width) || meta.avg_ci_width < 0))
+    || (meta?.slope_per_day != null && !Number.isFinite(meta.slope_per_day))
+    || (meta?.mc_samples != null && (!Number.isSafeInteger(meta.mc_samples) || meta.mc_samples < 1))) {
+    throw new IncompleteResponseError("Cannot verify forecast data.");
+  }
+  return data;
+}
+
+export function sameHistory(a: ForecastResponse, b: ForecastResponse) {
+  return a.history.length === b.history.length && a.history.every((p, i) => {
+    const other = b.history[i];
+    return p.ds === other.ds && p.y === other.y && p.is_observed === other.is_observed;
+  });
+}
+
+// The ensemble renormalizes over contributors that returned predictions.
+// Its configured weights can still include a model that failed to predict.
+export function activeWeights(meta: ForecastResponse["metadata"]) {
+  const models = meta?.models_used;
+  const weights = meta?.weights;
+  if (!models?.length || !weights) return null;
+  const keys = models.map(modelKey);
+  if (new Set(keys).size !== models.length || !keys.every(key =>
+    ["prophet", "linear", "lstm"].includes(key) && Number.isFinite(weights[key]) && weights[key] > 0 && weights[key] <= 1
+  )) return null;
+  const total = keys.reduce((sum, key) => sum + weights[key], 0);
+  if (!meta.total_weight || !Number.isFinite(meta.total_weight) || Math.abs(meta.total_weight - total) > 1e-6) return null;
+  return models.map((name, i) => name + " " + (100 * weights[keys[i]] / total).toFixed(0) + "%").join(" · ");
+}
+
+export function valueLabel(value: number, metric: string, digits = 2) {
+  if (metric === "prob") return (value * 100).toFixed(1) + "%";
+  return value.toFixed(digits) + (metric === "co2_reduction" ? " t/yr" : "");
+}

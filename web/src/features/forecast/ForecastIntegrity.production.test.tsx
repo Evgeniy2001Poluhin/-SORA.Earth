@@ -1,0 +1,146 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, waitFor, act } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { deferred, jsonResponse, renderWithQuery, routeFetch, stubChartLayout } from "@/test/utils";
+import ForecastPage from "./ForecastPage";
+import ForecastComparePage from "./ForecastComparePage";
+
+vi.mock("@/api/mock", async importOriginal => ({
+  ...await importOriginal<typeof import("@/api/mock")>(), isMock: false,
+}));
+
+const day = (i: number) => new Date(Date.UTC(2026, 8, i)).toISOString().slice(0, 10);
+function answer(model = "Ensemble", horizon = 30) {
+  return {
+    metric: "score", model, confidence: "medium",
+    history: [1, 2, 3].map(i => ({ds: day(i), y: 40 + i})),
+    forecast: Array.from({length: horizon}, (_, i) =>
+      ({ds: day(4 + i), yhat: 51, yhat_lower: 45, yhat_upper: 56})),
+  };
+}
+const path = /^\/api\/v1\/forecast\?/;
+function single() {
+  stubChartLayout();
+  return renderWithQuery(<MemoryRouter><ForecastPage /></MemoryRouter>);
+}
+function compare(body: (model: string) => unknown, metrics: unknown = {}) {
+  stubChartLayout();
+  routeFetch([
+    ["GET", path, ({url}) => jsonResponse(body(new URL(url, "http://local").searchParams.get("model")!))],
+    ["GET", "/api/v1/forecast/metrics/latest", () => jsonResponse(metrics)],
+  ]);
+  return renderWithQuery(<ForecastComparePage />);
+}
+
+describe("selected series and the actual response", () => {
+  it.each([
+    ["wrong metric", {metric: "co2_reduction"}],
+    ["short horizon", answer("Ensemble", 29)],
+    ["wrong date", {history: [{ds:"2026-02-31",y:60}]}],
+    ["gap", {history: answer().history.slice(1).reverse()}],
+    ["wrong scale", {history: answer().history.map(p => ({...p, y: 110}))}],
+    ["unknown model", {model: "Anything"}],
+    ["invalid metadata", {metadata: {mc_samples: {unexpected: true}}}],
+  ] as const)("withholds estimates for %s", async (_, changes) => {
+    routeFetch([["GET", path, () => jsonResponse({...answer(), ...changes})]]);
+    const ui = single();
+    expect(await ui.findByRole("alert")).toHaveTextContent("Forecast unavailable");
+    expect(ui.queryByText("+30d est")).toBeNull();
+  });
+
+  it("rejects a partial HTTP response even with 30 days", async () => {
+    routeFetch([["GET", path, () => jsonResponse(answer(), 206)]]);
+    expect(await single().findByRole("alert")).toHaveTextContent("Forecast unavailable");
+  });
+
+  it("distinguishes the actual model and clears estimates on failed refresh", async () => {
+    let calls = 0;
+    routeFetch([["GET", path, () => ++calls === 1 ? jsonResponse(answer("LinearTrend")) : jsonResponse({}, 503)]]);
+    const ui = single();
+    await ui.findByText("+30d est");
+    expect(ui.container.textContent).toMatch(/requested ensemble.*linear/i);
+    await act(async () => { await ui.queryClient.invalidateQueries({queryKey: ["forecast"]}); });
+    await ui.findByRole("alert");
+    expect(ui.queryByText("+30d est")).toBeNull();
+    expect(ui.container.querySelector(".recharts-wrapper")).toBeNull();
+  });
+
+  it("a late 30-day answer cannot replace a 14-day forecast", async () => {
+    const late = deferred<Response>();
+    routeFetch([["GET", path, ({url}) => url.includes("horizon=30") ? late.promise : jsonResponse(answer("Ensemble", 14))]]);
+    const ui = single();
+    fireEvent.click(ui.getByRole("button", {name: "14d"}));
+    await ui.findByText("+14d est");
+    await act(async () => late.resolve(jsonResponse(answer())));
+    expect(ui.queryByText("+30d est")).toBeNull();
+    expect(ui.getByText("+14d est")).toBeTruthy();
+  });
+
+  it("does not compare three copies of a fallback under requested names", async () => {
+    const ui = compare(() => answer("LinearTrend"));
+    expect(await ui.findByRole("alert")).toHaveTextContent(/linear/i);
+    expect(ui.container.querySelector(".recharts-wrapper")).toBeNull();
+  });
+
+  it("cannot mix histories with different values on one date", async () => {
+    const ui = compare(model => {
+      const result = answer(model);
+      if (model === "lstm") result.history[0].y++;
+      return result;
+    });
+    expect(await ui.findByRole("alert")).toHaveTextContent(/histor/i);
+    expect(ui.container.querySelector(".recharts-wrapper")).toBeNull();
+  });
+
+  it("keeps a valid plot while declining incorrect performance statistics", async () => {
+    const ui = compare(m => answer(m), {score: {prophet: {
+      trained_at: "2026-09-10T00:00:00", train_samples: 40, test_samples: 5, mae: -35, rmse: 1, mape: 2, r2_score: 9,
+    }}});
+    await waitFor(() => expect(ui.container.querySelector(".recharts-wrapper")).not.toBeNull());
+    expect(ui.container.textContent).not.toContain("-35.00");
+    expect(ui.container.textContent).not.toContain("9.00");
+    expect(ui.container.textContent).not.toMatch(/walk-forward/i);
+  });
+});
+
+it("uses the same precision in the estimate and key, and reports contributors after renormalizing", async () => {
+  const values = answer();
+  values.forecast[29].yhat = 51.27;
+  const history = values.history.map((p, i) => ({...p, is_observed: i !== 1}));
+  routeFetch([["GET", path, () => jsonResponse({...values, history, metadata: {
+    models_used: ["Prophet", "LinearTrend"], weights: {prophet: 0.3, lstm: 0.5, linear: 0.2}, total_weight: 0.5,
+  }})]]);
+  const ui = single();
+  await ui.findByText("+30d est");
+  expect(ui.getAllByText("51.27")).toHaveLength(2);
+  expect(ui.container.textContent).toContain("2 observed · 1 interpolated");
+  expect(ui.container.textContent).toContain("Prophet 60% · LinearTrend 40%");
+});
+
+it("retains two real forecasts but omits the model which fell back", async () => {
+  const ui = compare(model => answer(model === "lstm" ? "Prophet" : model));
+  expect(await ui.findByRole("alert")).toHaveTextContent("LSTM returned Prophet");
+  const legend = ui.getByRole("list", {name: "Chart legend"});
+  expect(legend).toHaveTextContent("Prophet");
+  expect(legend).toHaveTextContent("Ensemble");
+  expect(legend).not.toHaveTextContent("LSTM");
+});
+
+it("reports a statistics outage separately and retries only statistics", async () => {
+  stubChartLayout();
+  let requests = 0;
+  let metrics = 0;
+  routeFetch([
+    ["GET", path, ({ url }) => {
+      requests++;
+      return jsonResponse(answer(new URL(url, "http://local").searchParams.get("model")!));
+    }],
+    ["GET", "/api/v1/forecast/metrics/latest", () => jsonResponse(++metrics === 1 ? {score: null} : {})],
+  ]);
+  const ui = renderWithQuery(<ForecastComparePage />);
+  const refresh = await ui.findByRole("button", {name: "Retry statistics"});
+  fireEvent.click(refresh);
+  await ui.findByText(/No historical checks/);
+  expect(requests).toBe(3);
+  expect(metrics).toBe(2);
+});
