@@ -43,7 +43,7 @@ describe("WebhooksPage with TanStack Query", () => {
     renderWithQuery(<WebhooksPage />);
 
     await waitFor(() => expect(screen.getByText("https://hook.example.com/a")).toBeInTheDocument());
-    expect(screen.getByText("Active subscriptions")).toBeInTheDocument();
+    expect(screen.getByRole("heading", {name: "Subscriptions"})).toBeInTheDocument();
     expect(screen.getByText("Recent deliveries")).toBeInTheDocument();
   });
 
@@ -121,7 +121,7 @@ describe("WebhooksPage with TanStack Query", () => {
         : { ok: true, status: 200, body: url.includes("/deliveries") ? DELS : SUBS },
     );
     renderWithQuery(<WebhooksPage />);
-    await waitFor(() => expect(screen.getByText("Active subscriptions")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", {name: "Subscriptions"})).toBeInTheDocument());
 
     const box = screen.getByPlaceholderText("https://your-endpoint.com/hook");
     await userEvent.type(box, "http://insecure.example.com/hook");
@@ -139,7 +139,7 @@ describe("WebhooksPage with TanStack Query", () => {
         : { ok: true, status: 200, body: url.includes("/deliveries") ? DELS : SUBS },
     );
     renderWithQuery(<WebhooksPage />);
-    await waitFor(() => expect(screen.getByText("Active subscriptions")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", {name: "Subscriptions"})).toBeInTheDocument());
 
     const box = screen.getByPlaceholderText("https://your-endpoint.com/hook");
     await userEvent.type(box, "https://hook.example.com/b");
@@ -148,6 +148,8 @@ describe("WebhooksPage with TanStack Query", () => {
     await waitFor(() => expect(screen.getByText("whsec_abc123")).toBeInTheDocument());
     expect(box).toHaveValue("");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", {name:"Hide secret"}));
+    expect(screen.queryByText("whsec_abc123")).toBeNull();
   });
 
   it("does not present a missing secret as a secret", async () => {
@@ -157,7 +159,7 @@ describe("WebhooksPage with TanStack Query", () => {
         : { ok: true, status: 200, body: url.includes("/deliveries") ? DELS : SUBS },
     );
     renderWithQuery(<WebhooksPage />);
-    await waitFor(() => expect(screen.getByText("Active subscriptions")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", {name: "Subscriptions"})).toBeInTheDocument());
 
     await userEvent.type(screen.getByPlaceholderText("https://your-endpoint.com/hook"), "https://h.example/c");
     await userEvent.click(screen.getByRole("button", { name: "Subscribe" }));
@@ -199,7 +201,7 @@ describe("WebhooksPage with TanStack Query", () => {
 
   it("disables Subscribe until a url is entered", async () => {
     renderWithQuery(<WebhooksPage />);
-    await waitFor(() => expect(screen.getByText("Active subscriptions")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", {name: "Subscriptions"})).toBeInTheDocument());
 
     expect(screen.getByRole("button", { name: "Subscribe" })).toBeDisabled();
   });

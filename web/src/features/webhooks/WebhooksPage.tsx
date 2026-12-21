@@ -5,8 +5,15 @@ import { useAuth } from "@/store/auth";
 import { apiStream, ApiError, IncompleteResponseError } from "@/api/client";
 import { isSessionEnded, session } from "@/lib/session";
 
-type Sub = { id:number; url:string; event_type:string; active:boolean; created_at:string };
-type Del = { id:number; subscription_id:number; event_type:string; status_code:number; ok:boolean; error:string; created_at:string };
+type Subscription = { id: number; event_type: string; active: boolean; url?: string };
+type Delivery = {
+  id: number;
+  subscription_id: number;
+  event_type: string;
+  status_code: number | null;
+  ok: boolean;
+  created_at: string;
+};
 const API = "/webhooks";
 
 // Only a complete, session-bound reply can confirm a change. A failed
@@ -24,12 +31,42 @@ async function readReply<T>(path: string, init: RequestInit): Promise<T> {
   return value;
 }
 
-function checkSubscriptions(rows: Sub[]): Sub[] {
+const validId = (id: number) => Number.isSafeInteger(id) && id > 0;
+const present = (value: unknown) => typeof value === "string" && value.trim() !== "";
+
+function subscriptions(rows: Subscription[], admin: boolean): Subscription[] {
   if (!Array.isArray(rows) || new Set(rows.map(s => s?.id)).size !== rows.length ||
-      rows.some(s => !s || !Number.isSafeInteger(s.id) || s.id <= 0 ||
-        typeof s.url !== "string" || !s.url.trim() || typeof s.active !== "boolean" ||
-        typeof s.event_type !== "string" || !s.event_type.trim())) throw new IncompleteResponseError();
-  return rows;
+      rows.some(s => !s || !validId(s.id) || typeof s.active !== "boolean" ||
+        !present(s.event_type) || (admin && !present(s.url)))) throw new IncompleteResponseError();
+  // Strip any extra fields before the response reaches the query cache, even
+  // if an older server still includes the whole destination in a viewer list.
+  return rows.map(({id, event_type, active, url}) => ({
+    id, event_type, active, ...(admin ? {url} : {}),
+  }));
+}
+
+// The API emits UTC timestamps with optional microseconds. Date.parse alone
+// silently rolls e.g. 31 February into March and assumes local time with no zone.
+function utcStamp(value: string) {
+  if (typeof value !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(value)) return false;
+  const seconds = value.slice(0, 19);
+  const instant = new Date(seconds + "Z");
+  return Number.isFinite(instant.getTime()) && instant.toISOString().startsWith(seconds);
+}
+
+function deliveries(rows: Delivery[]) {
+  if (!Array.isArray(rows) || new Set(rows.map(d => d?.id)).size !== rows.length) {
+    throw new IncompleteResponseError();
+  }
+  return rows.map(row => {
+    if (!row || !validId(row.id) || !validId(row.subscription_id) ||
+        !present(row.event_type) || !utcStamp(row.created_at)) throw new IncompleteResponseError();
+    const {id, subscription_id, event_type, status_code: code, ok, created_at} = row;
+    if ((code !== null && (!Number.isInteger(code) || code < 100 || code > 599)) ||
+        ok !== (code !== null && code >= 200 && code < 300)) throw new IncompleteResponseError();
+    return {id, subscription_id, event_type, status_code: code, ok, created_at};
+  });
 }
 
 function failureText(e: unknown, fallback: string): string {
@@ -55,18 +92,20 @@ function NoAnswer({ what, failed }: { what: string; failed: boolean }) {
 
 export default function WebhooksPage() {
   const user = useAuth(s => s.user);
+  const epoch = useAuth(s => s.epoch);
   const expired = useAuth(s => s.notice === "expired");
   if (!user) return <section className="shell-access">
     <div className="eyebrow">Drift notifications</div>
     <h1 className="display">Webhook subscriptions</h1>
     {expired && <p role="alert">Sign in again to continue.</p>}
-    <p>View where model monitoring alerts are sent. Only administrators can change destinations.</p>
+    <p>Review notification status. Destination addresses and delivery records are available to administrators.</p>
     <a href="/login?next=%2Fwebhooks">Sign in to view webhook subscriptions →</a>
   </section>;
-  return <Subscriptions key={user.user_id} admin={user.role === "admin"} />;
+  const scope = [epoch, user.user_id, user.role].join("/");
+  return <Subscriptions key={scope} scope={scope} admin={user.role === "admin"} />;
 }
 
-function Subscriptions({ admin }: { admin: boolean }) {
+function Subscriptions({ admin, scope }: { admin: boolean; scope: string }) {
   const qc = useQueryClient();
   const [pending, setPending] = useState(false);
   const sending = useRef(false);
@@ -85,22 +124,22 @@ function Subscriptions({ admin }: { admin: boolean }) {
   // `data` stays undefined until the server answers. Defaulting it to [] made
   // "no answer yet" and "the server has none" the same empty list, so a request
   // still in flight, or one that failed, printed "No subscriptions yet".
-  const subsQuery = useQuery<Sub[]>({
-    queryKey: ["webhooks", "subscriptions"],
-    // The shared transport: a non-2xx is an ApiError, never a body read as data.
-    queryFn: async ({ signal }) => checkSubscriptions(await readReply<Sub[]>(API, { signal })),
+  const subsQuery = useQuery({
+    queryKey: ["webhooks", scope, "subscriptions"],
+    gcTime: 0,
+    queryFn: async ({ signal }) => subscriptions(await readReply<Subscription[]>(API, { signal }), admin),
   });
-  const delsQuery = useQuery<Del[]>({
-    queryKey: ["webhooks", "deliveries"],
+  const delsQuery = useQuery({
+    queryKey: ["webhooks", scope, "deliveries"],
+    gcTime: 0,
     enabled: admin,
-    queryFn: ({ signal }) => readReply<Del[]>(API + "/deliveries", { signal }),
+    queryFn: async ({ signal }) => deliveries(await readReply<Delivery[]>(API + "/deliveries", { signal })),
   });
-  const subs = subsQuery.data;
-  const dels = Array.isArray(delsQuery.data) && delsQuery.data.every(d => d && Number.isSafeInteger(d.id) && Number.isSafeInteger(d.subscription_id) && typeof d.event_type === "string" && typeof d.ok === "boolean" && Number.isFinite(Date.parse(d.created_at)) && (d.status_code == null || Number.isInteger(d.status_code))) ? delsQuery.data : undefined;
-  const subsError = subsQuery.error ?? (subsQuery.isSuccess && !subs ? new Error() : null);
-  const delsError = admin ? delsQuery.error ?? (delsQuery.isSuccess && !dels ? new Error() : null) : null;
-
-  const reload = () => qc.invalidateQueries({ queryKey: ["webhooks"] });
+  const subsError = subsQuery.error;
+  const delsError = admin ? delsQuery.error : null;
+  const subs = subsError ? undefined : subsQuery.data;
+  const dels = delsError ? undefined : delsQuery.data;
+  const reload = () => qc.invalidateQueries({ queryKey: ["webhooks", scope] });
 
   const reportFailure = (e: unknown, action: "Creation" | "Deletion") => {
     if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408) {
@@ -125,7 +164,9 @@ function Subscriptions({ admin }: { admin: boolean }) {
     ? ((subsError instanceof ApiError && subsError.status === 401) ||
        (delsError instanceof ApiError && delsError.status === 401)
         ? "Sign in to view webhook subscriptions"
-        : failureText(subsError ?? delsError, "could not load webhooks"))
+        : failureText(subsError ?? delsError, subsError
+          ? "Subscriptions could not be verified."
+          : "Deliveries could not be verified. Check the HTTP results and UTC timestamps."))
     : null;
 
   const add = async () => {
@@ -135,10 +176,10 @@ function Subscriptions({ admin }: { admin: boolean }) {
     setProblem(null);
     setSecret(null);
     try {
-      const d = await readReply<Sub & {secret: string}>(API, { method:"POST",
+      const d = await readReply<Subscription & {url: string; secret: string}>(API, { method:"POST",
         body: JSON.stringify({ url: url.trim(), event_type:"drift" }) });
       if (!mounted.current) return;
-      checkSubscriptions([d]);
+      subscriptions([d], true);
       if (d.event_type !== "drift" || !d.active || new URL(d.url).href !== new URL(url.trim()).href ||
           typeof d.secret !== "string" || !d.secret.trim()) throw new IncompleteResponseError();
       setSecret(d.secret);
@@ -173,33 +214,69 @@ function Subscriptions({ admin }: { admin: boolean }) {
   };
 
   return (
-    <div className="webhooks-page" style={{padding:24}}>
-      <div className="eyebrow">B2B • Drift Event Webhooks</div>
+    <div className="webhooks-page">
+      <div className="eyebrow">Model monitoring · Drift alerts</div>
       <h1>Webhook Subscriptions</h1>
-      {admin ? <div style={{display:"flex",gap:8,margin:"16px 0",flexWrap:"wrap"}}>
-        <input aria-label="Webhook destination" disabled={pending} value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://your-endpoint.com/hook"
-          style={{flex:"1 1 200px",minWidth:0,padding:10,borderRadius:8,background:"var(--bg)",color:"var(--text)",border:"1px solid var(--line-2)"}}/>
-        <button className="btn-primary" onClick={add} disabled={!url.trim() || pending || uncertain}>Subscribe</button>
-      </div> : <p>Read only. An administrator can manage destinations and review recent deliveries.</p>}
-      {admin && secret && <p style={{color:"var(--planet)",fontSize:13}}>Secret (save it, shown once): <code>{secret}</code></p>}
-      {problem && <p role="alert" style={{color:"var(--danger, #ef6666)",fontSize:13}}>{problem}</p>}
+      {admin ? <>
+        <p>Send model drift alerts to an HTTPS endpoint. Save the signing secret when you subscribe.</p>
+        <form className="wh-form" onSubmit={event => { event.preventDefault(); void add(); }}>
+          <label htmlFor="wh-url">Webhook destination</label>
+          <input id="wh-url" autoComplete="off" disabled={pending} value={url}
+            onChange={event => setUrl(event.target.value)} placeholder="https://your-endpoint.com/hook" />
+          <button type="submit" className="btn-primary" disabled={!url.trim() || pending || uncertain}>Subscribe</button>
+        </form>
+      </> : <p>Read only. Only administrators can see destination addresses and delivery records.</p>}
+      {admin && secret && <div className="wh-receipt" role="status">
+        <p>Secret (save it, shown once): <code>{secret}</code></p>
+        <button type="button" className="btn-secondary" onClick={() => setSecret(null)}>Hide secret</button>
+      </div>}
+      {problem && <p role="alert">{problem}</p>}
       {admin && (uncertain || subsError || problem) && <button type="button" className="btn-secondary"
         disabled={pending || subsQuery.isFetching} onClick={refresh}>Refresh subscriptions</button>}
-      {loadProblem && <p role="alert" style={{color:"var(--danger, #ef6666)",fontSize:13}}>Could not load webhooks: {loadProblem}</p>}
+      {loadProblem && <p role="alert">Could not load webhooks: {loadProblem}</p>}
 
-      <h3>Active subscriptions</h3>
-      {subs === undefined ? <NoAnswer what="Subscriptions" failed={!!subsError} /> :
-       subs.length===0 ? <p style={{color:"var(--muted)"}}>No subscriptions yet</p> :
-        <table style={{width:"100%",fontSize:13}}><thead><tr><th>URL</th><th>Event</th><th>Active</th><th></th></tr></thead>
-        <tbody>{subs.map(s=>(<tr key={s.id}><td>{s.url}</td><td>{s.event_type}</td><td>{s.active?"yes":"no"}</td>
-          <td>{admin && <button disabled={pending || uncertain || Boolean(subsError)} title={"Delete subscription #" + s.id} onClick={()=>del(s.id)} style={{color:"var(--danger, #ef6666)",background:"none",border:"none",cursor:"pointer"}}>delete</button>}</td></tr>))}</tbody></table>}
+      <section aria-labelledby="wh-subs">
+        <h2 id="wh-subs">Subscriptions</h2>
+        {subs === undefined ? <NoAnswer what="Subscriptions" failed={!!subsError} /> :
+          subs.length === 0 ? <p>No subscriptions yet</p> :
+          <table aria-labelledby="wh-subs">
+            <thead><tr><th>Subscription</th>{admin && <th>Destination</th>}<th>Event</th><th>Status</th>{admin && <th>Action</th>}</tr></thead>
+            <tbody>{subs.map(s => (
+              <tr key={s.id}>
+                <td data-label="Subscription">#{s.id}</td>
+                {admin && <td data-label="Destination"><span>{s.url}</span></td>}
+                <td data-label="Event">{s.event_type}</td>
+                <td data-label="Status">{s.active ? "Active" : "Inactive"}</td>
+                {admin && <td data-label="Action"><button type="button" className="wh-delete"
+                  disabled={pending || uncertain || Boolean(subsError)} title={"Delete subscription #" + s.id}
+                  onClick={() => del(s.id)}>delete</button></td>}
+              </tr>
+            ))}</tbody>
+          </table>}
+      </section>
 
-      {admin && <div style={{overflowX:"auto"}}><h3 style={{marginTop:24}}>Recent deliveries</h3>
-      {dels === undefined ? <NoAnswer what="Deliveries" failed={!!delsError} /> :
-       dels.length===0 ? <p style={{color:"var(--muted)"}}>No deliveries yet</p> :
-        <table style={{width:"100%",fontSize:13}}><thead><tr><th>Sub</th><th>Event</th><th>Status</th><th>OK</th><th>When</th></tr></thead>
-        <tbody>{dels.map(d=>(<tr key={d.id}><td>{d.subscription_id}</td><td>{d.event_type}</td>
-          <td>{d.status_code??"—"}</td><td>{d.ok?"✓":"✗"}</td><td>{new Date(d.created_at).toLocaleString()}</td></tr>))}</tbody></table>}</div>}
+      {admin && <section aria-labelledby="wh-recent">
+        <h2 id="wh-recent">Recent deliveries</h2>
+        <p>An HTTP success confirms that the endpoint accepted the request. It cannot confirm that a person read the alert.</p>
+        {delsError && <button type="button" className="btn-secondary" disabled={delsQuery.isFetching}
+          onClick={() => void delsQuery.refetch()}>Refresh deliveries</button>}
+        {dels === undefined ? <NoAnswer what="Deliveries" failed={!!delsError} /> :
+          dels.length === 0 ? <p>No deliveries yet</p> :
+          <table aria-labelledby="wh-recent">
+            <thead><tr><th>Subscription</th><th>Event</th><th>HTTP</th><th>Result</th><th>Time</th></tr></thead>
+            <tbody>{dels.map(d => (
+              <tr key={d.id}>
+                <td data-label="Subscription">#{d.subscription_id}</td>
+                <td data-label="Event">{d.event_type}</td>
+                <td data-label="HTTP">{d.status_code ?? "—"}</td>
+                <td data-label="Result"><span className="wh-result" data-ok={d.ok}>
+                  {d.status_code === null ? "No HTTP status" : d.ok ? "HTTP accepted" : "HTTP rejected"}
+                </span></td>
+                <td data-label="Time"><time dateTime={d.created_at}>{d.created_at.slice(0, 19).replace("T", " ")} UTC</time></td>
+              </tr>
+            ))}</tbody>
+          </table>}
+      </section>}
     </div>
   );
 }

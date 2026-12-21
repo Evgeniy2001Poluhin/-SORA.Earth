@@ -1,9 +1,10 @@
 """Webhook subscription management."""
+from datetime import datetime, timezone
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 
-from app.auth import require_admin, require_auth
+from app.auth import UserInfo, require_admin, require_auth
 from app.services.outbound import OutboundRefused, check_outbound_url
 
 # No validation at import. An earlier version called validate_configuration()
@@ -15,7 +16,24 @@ from pydantic import BaseModel, HttpUrl
 from sqlalchemy.orm import Session
 from app.database import SessionLocal, WebhookSubscription, WebhookDelivery
 
-router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
+
+def _private_response(response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+def _utc(value: datetime | None) -> str | None:
+    # Both webhook tables use datetime.utcnow in timezone-naive columns.
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
+router = APIRouter(
+    prefix="/api/v1/webhooks", tags=["webhooks"], dependencies=[Depends(_private_response)],
+)
+
 
 def get_db():
     db = SessionLocal()
@@ -46,11 +64,19 @@ def create_sub(body: SubIn, db: Session = Depends(get_db)):
     db.add(sub); db.commit(); db.refresh(sub)
     return {"id": sub.id, "url": sub.url, "event_type": sub.event_type, "secret": sub.secret, "active": sub.active}
 
-@router.get("", dependencies=[Depends(require_auth)])
-def list_subs(db: Session = Depends(get_db)):
-    return [{"id": s.id, "url": s.url, "event_type": s.event_type, "active": s.active,
-             "created_at": s.created_at.isoformat() if s.created_at else None}
-            for s in db.query(WebhookSubscription).all()]
+@router.get("")
+def list_subs(user: UserInfo = Depends(require_auth), db: Session = Depends(get_db)):
+    # Destination URLs can embed credentials in their paths and query strings.
+    # Select only the fields that the authenticated account may see.
+    sub = WebhookSubscription
+    fields = [sub.id, sub.event_type, sub.active, sub.created_at]
+    if user.role == "admin":
+        fields.append(sub.url)
+    return [
+        {**row._mapping, "created_at": _utc(row.created_at)}
+        for row in db.query(*fields).order_by(sub.id).all()
+    ]
+
 
 # The delivery record carries the outcome of a request this server made to an
 # address someone else chose. Served without authentication it is an oracle: ask
@@ -61,7 +87,7 @@ def list_deliveries(db: Session = Depends(get_db)):
     rows = db.query(WebhookDelivery).order_by(WebhookDelivery.id.desc()).limit(50).all()
     return [{"id": d.id, "subscription_id": d.subscription_id, "event_type": d.event_type,
              "status_code": d.status_code, "ok": d.ok, "error": d.error,
-             "created_at": d.created_at.isoformat() if d.created_at else None} for d in rows]
+             "created_at": _utc(d.created_at)} for d in rows]
 
 @router.delete("/{sub_id}", dependencies=[Depends(require_admin)])
 def delete_sub(sub_id: int, db: Session = Depends(get_db)):

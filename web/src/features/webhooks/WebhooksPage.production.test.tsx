@@ -51,14 +51,45 @@ it("does not load subscriptions or deliveries for guests", () => {
   expect(stub).not.toHaveBeenCalled();
 });
 
-it("shows subscriptions only to a signed-in non-admin and skips deliveries", async () => {
-  useAuth.setState({user:{...ADMIN, role:"viewer"}});
-  serve({status:200,body:[SUB]}, "pending");
-  renderWithQuery(<WebhooksPage />);
+it.each(["viewer", "analyst", "specialist"] as const)(
+  "hides even a legacy full URL for a signed-in %s and skips deliveries", async role => {
+    useAuth.setState({user:{...ADMIN, role}});
+    serve({status:200,body:[SUB]}, "pending");
+    renderWithQuery(<WebhooksPage />);
+    expect(await screen.findByText("drift")).toBeVisible();
+    expect(screen.getByText("#1")).toBeVisible();
+    expect(screen.queryByText(SUB.url)).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText("Recent deliveries")).toBeNull();
+    expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => String(url).includes("/deliveries"))).toBe(false);
+  },
+);
+
+it("clears the address, form and delivery records when the same account loses admin rights", async () => {
+  serve({status:200,body:[SUB]}, {status:200, body:[DEL]});
+  const { queryClient } = renderWithQuery(<WebhooksPage />);
   await screen.findByText(SUB.url);
-  expect(screen.queryByRole("button")).toBeNull();
+  await userEvent.type(screen.getByLabelText("Webhook destination"), "https://private.example/callback");
+  const metadata = {id: 1, active: true, event_type: "drift", created_at: SUB.created_at};
+  serve({status:200,body:[metadata]}, "pending");
+  act(() => { useAuth.setState({user:{...ADMIN, role:"viewer"}}); });
+  expect(screen.queryByText(SUB.url)).toBeNull();
   expect(screen.queryByText("Recent deliveries")).toBeNull();
-  expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => String(url).includes("/deliveries"))).toBe(false);
+  expect(screen.queryByLabelText("Webhook destination")).toBeNull();
+  expect(await screen.findByText("drift")).toBeVisible();
+  expect(screen.getByText("#1")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(JSON.stringify(queryClient.getQueriesData({type:"active"}))).not.toContain(SUB.url);
+});
+
+it("discards destination fields in a read-only query cache even against an older API", async () => {
+  useAuth.setState({user:{...ADMIN, role:"analyst"}});
+  serve({status:200,body:[{...SUB, extra:"synthetic-private"}]}, "pending");
+  const { queryClient } = renderWithQuery(<WebhooksPage />);
+  expect(await screen.findByText("drift")).toBeVisible();
+  const data = JSON.stringify(queryClient.getQueriesData({type:"active"}));
+  expect(data).not.toContain(SUB.url);
+  expect(data).not.toContain("synthetic-private");
 });
 
 type Answer = { status: number; body: unknown } | "pending";
