@@ -126,10 +126,11 @@ def test_the_table_refuses_what_the_code_would_never_write(scratch_db, column, v
 
 #: Every foreign key that points at `users`, and what deleting a referenced
 #: account does. The accounts migration linked nothing; project ownership
-#: (b7d41f2e9c35) added the three below. RESTRICT throughout: an account with
-#: saved evaluations or recorded access cannot be deleted, only blocked --
-#: SET NULL would erase whose a row was, CASCADE would delete it.
+#: (b7d41f2e9c35) added three references. Co-Pilot history (a6c8d359ef21)
+#: added the chat owner. RESTRICT throughout: an account with saved projects,
+#: recorded access or chats can be blocked but cannot be deleted.
 EXPECTED_REFERENCES_TO_USERS = {
+    ("copilot_chats", "fk_copilot_chats_owner", ("owner_user_id",), "RESTRICT"),
     ("evaluations", "fk_evaluations_owner_user", ("owner_user_id",), "RESTRICT"),
     ("predictions_log", "fk_predictions_log_owner_user", ("owner_user_id",), "RESTRICT"),
     ("project_access_events", "fk_project_access_events_actor", ("actor_user_id",), "RESTRICT"),
