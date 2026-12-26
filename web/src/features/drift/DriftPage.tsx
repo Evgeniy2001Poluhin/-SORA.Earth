@@ -87,6 +87,8 @@ function consistentReport(d: DriftResponse): boolean {
     Number(d.drift_score.toFixed(2)) === d.drift_score;
 }
 
+const SIMULATION_SIZE = 50;
+
 function actionFailure(e: unknown) {
   if (e instanceof OfflineCalculationError) return "You are offline. Nothing was sent. Reconnect and try again.";
   if (e instanceof ApiError && e.status === 401) return "Sign in again to manage drift settings.";
@@ -111,11 +113,23 @@ export function DriftPage() {
     ...immediateCalculationOptions,
     mutationFn: async () => {
       const r = await driftBaselineApi.fit();
-      if (!r || !["ok", "fitted"].includes(r.status) || !Number.isSafeInteger(r.n_samples) || r.n_samples <= 0) throw new Error();
+      if (!r || !["ok", "fitted"].includes(r.status)
+        || !Number.isSafeInteger(r.n_samples) || r.n_samples < 2
+        || !Array.isArray(r.features) || !r.features.length
+        || r.features.some(name => typeof name !== "string" || !name.trim() || name.trim() !== name)
+        || new Set(r.features).size !== r.features.length) {
+        throw new Error("Unconfirmed reference sample");
+      }
       return r;
     },
     onSuccess: (r) => { toast.success("Baseline fitted: " + r.n_samples + " samples"); qc.invalidateQueries({ queryKey: ["drift"] }); qc.invalidateQueries({ queryKey: ["drift-baseline"] }); },
-    onError: (e: unknown) => toast.error("Fit failed: " + actionFailure(e)),
+    onError: (e: unknown) => {
+      if (e instanceof ApiError && e.status === 422 && e.reasonCode === "invalid_baseline_data") {
+        toast.error("The reference sample was not changed. Check the training data for missing or invalid numeric values.");
+        return;
+      }
+      toast.error("Fit failed: " + actionFailure(e));
+    },
   });
   const delMut = useMutation({
     ...immediateCalculationOptions,
@@ -129,7 +143,7 @@ export function DriftPage() {
   const simMut = useMutation({
     ...immediateCalculationOptions,
     mutationFn: async (mode: "stable" | "drift") => {
-      const r = await driftBaselineApi.simulate(mode, 50);
+      const r = await driftBaselineApi.simulate(mode, SIMULATION_SIZE);
       if (r?.status !== "skipped" && !(r?.status === "simulated" && r.mode === mode && Number.isSafeInteger(r.observations) && r.observations > 0)) throw new Error();
       return r;
     },
@@ -168,6 +182,13 @@ export function DriftPage() {
   });
 
   const busy = fitMut.isPending || delMut.isPending || simMut.isPending;
+  function simulate(mode: "stable" | "drift") {
+    const scenario = mode === "stable" ? "stable inputs" : "a shift in inputs";
+    if (window.confirm(`Simulate ${scenario}? This will replace the current window with ${SIMULATION_SIZE} generated observations for everyone. Only use this in a test environment.`)) {
+      simMut.mutate(mode);
+    }
+  }
+
   if (q.isLoading) return <div className="card-body"><p style={{ color: "var(--muted)" }}>Loading drift status...</p></div>;
   const d = q.data;
   if (q.isError || !d || !consistentReport(d)) return (
@@ -258,12 +279,20 @@ export function DriftPage() {
           </div>
         </div>
         {admin ? <>
-          <button className="preset-btn" disabled={busy || !known} onClick={() => fitMut.mutate()}>{fitMut.isPending ? "Fitting..." : "Fit baseline"}</button>
+          <button className="preset-btn" disabled={busy || !known} onClick={() => {
+            if (!fitted || window.confirm("Replace the shared reference sample with statistics from the training data?")) fitMut.mutate();
+          }}>{fitMut.isPending ? "Fitting..." : "Fit baseline"}</button>
           <button className="preset-btn" disabled={busy || !fitted} onClick={() => {
-            if (window.confirm("Remove the reference sample? Monitoring will need a new baseline.")) delMut.mutate();
+            if (window.confirm("Remove the shared reference sample and all current observations? Monitoring will need a new baseline.")) delMut.mutate();
           }}>{delMut.isPending ? "Deleting..." : "Delete baseline"}</button>
-          <button className="preset-btn" disabled={busy || !fitted} onClick={() => simMut.mutate("stable")}>Simulate stable</button>
-          <button className="preset-btn" disabled={busy || !fitted} onClick={() => simMut.mutate("drift")}>Simulate drift</button>
+          <div className="drift-simulation" role="group" aria-labelledby="simulation-title">
+            <div>
+              <strong id="simulation-title">Test environment only</strong>
+              <p id="simulation-impact">Either simulation replaces the current observations with {SIMULATION_SIZE} generated examples for all users.</p>
+            </div>
+            <button className="preset-btn" aria-describedby="simulation-impact" disabled={busy || !fitted} onClick={() => simulate("stable")}>Simulate stable</button>
+            <button className="preset-btn" aria-describedby="simulation-impact" disabled={busy || !fitted} onClick={() => simulate("drift")}>Simulate drift</button>
+          </div>
         </> : <p className="drift-access">
           {role ? "Only administrators can change the baseline or simulate observations." :
             <><a href="/login?next=%2Fdrift">Sign in as an administrator</a> to manage the baseline or run simulations.</>}

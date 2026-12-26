@@ -258,6 +258,7 @@ def mock_ltrim(key, start, stop):
 mock_client = MagicMock()
 mock_client.get.side_effect = mock_get
 mock_client.set.side_effect = mock_set
+mock_client.mset.side_effect = lambda entries: all(mock_set(k, v) for k, v in entries.items())
 mock_client.setex.side_effect = lambda k, ttl, v: mock_set(k, v, ttl)
 mock_client.delete.side_effect = mock_delete
 mock_client.ping.side_effect = mock_ping

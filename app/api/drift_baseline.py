@@ -8,6 +8,8 @@ from app.schemas import (
     DriftSimulateSkipped,
     DriftSimulateUnavailable,
 )
+import math
+import numpy as np
 import pandas as pd
 import os
 import logging
@@ -24,58 +26,67 @@ NUM_FEATURES = ["budget", "co2_reduction", "social_impact", "duration_months",
                 "budget_per_month", "co2_per_dollar", "efficiency_score"]
 
 
+def invalid_baseline_data():
+    return JSONResponse(
+        status_code=422,
+        headers={"Cache-Control": "no-store"},
+        content={
+            "reason_code": "invalid_baseline_data",
+            "detail": "The training data cannot provide a usable reference sample.",
+        },
+    )
+
+
 @router.post("/mlops/drift/baseline/fit", tags=["mlops"],
              dependencies=[Depends(require_admin)])
+@redis_unavailable
 def fit_baseline():
-    """Fit the drift baseline from this platform's own training set.
+    """Replace the reference using only the platform's own training data.
 
-    **The file is not chosen by the caller any more.** `csv_path` was a query
-    parameter with the default `"data/projects.csv"` -- a path on the server,
-    relative to whatever directory the process happened to start in, supplied
-    by whoever sent the request. This endpoint has no authentication (the one
-    below it, in this same file, requires an API key), so anyone reaching the
-    site could:
-
-        ask whether a path exists      -- 404 repeated the path back
-        read a file's shape            -- `samples` is its row count, and mean
-                                          and standard deviation come back for
-                                          every column pandas read as numeric
-        exhaust the worker             -- `pd.read_csv` on a large file or a
-                                          character device, unauthenticated
-
-    Reported privately as GHSA-2xr2-4767-23gm. Removing the parameter closes
-    all three; FastAPI ignores unknown query parameters, so callers that still
-    send `?csv_path=...` keep working and are simply not obeyed.
-
-    What is deliberately **not** changed here: the endpoint is still
-    unauthenticated, and it still overwrites the process-wide drift baseline.
-    The "Fit baseline" button in the SPA calls it from the browser and only
-    sends a key when `VITE_DEV_API_KEY` was set at build time, so requiring one
-    would break that button. Whether the button should be public is a product
-    decision, and it is in the advisory rather than in this diff.
+    The caller cannot select a path. Validate the entire candidate before
+    changing either part of the shared reference.
     """
     csv_path = os.path.join(data_dir(), "projects.csv")
-    if not os.path.exists(csv_path):
-        # No path in the message. Repeating it is what made the 404 an
-        # existence oracle, and now that the path is fixed it would only tell
-        # a caller about this deployment's layout.
-        raise HTTPException(404, "training data not found")
-    df = pd.read_csv(csv_path)
+    try:
+        df = pd.read_csv(csv_path)
+    except FileNotFoundError:
+        raise HTTPException(404, "training data not found") from None
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError):
+        return invalid_baseline_data()
+
     baseline = {}
     used = []
     for c in NUM_FEATURES:
-        if c in df.columns and pd.api.types.is_numeric_dtype(df[c]):
-            v = df[c].dropna()
-            if len(v) > 0:
-                baseline[f"{c}_mean"] = float(v.mean())
-                baseline[f"{c}_std"] = float(v.std() or 1e-9)
-                used.append(c)
-    drift_detector.set_baseline(baseline)
-    drift_detector.set_baseline_n(len(df))
+        if c not in df.columns:
+            continue
+        values = df[c].dropna()
+        if values.empty:
+            continue
+        # The sample deviation needs two observations. NaN is truthy, so
+        # "std() or epsilon" does not protect a single-observation column.
+        if (len(values) < 2 or pd.api.types.is_bool_dtype(values)
+                or not pd.api.types.is_numeric_dtype(values)):
+            return invalid_baseline_data()
+        try:
+            with np.errstate(over="raise", invalid="raise"):
+                mean = float(values.mean())
+                std = float(values.std())
+        except FloatingPointError:
+            return invalid_baseline_data()
+        if not math.isfinite(mean) or not math.isfinite(std):
+            return invalid_baseline_data()
+        baseline[f"{c}_mean"] = mean
+        baseline[f"{c}_std"] = std or 1e-9
+        used.append(c)
+
+    if not used:
+        return invalid_baseline_data()
+    samples = int(df[used].notna().any(axis=1).sum())
+    drift_detector.replace_baseline(baseline, samples)
     return {
         "status": "ok",
-        "samples": len(df),
-        "n_samples": len(df),
+        "samples": samples,
+        "n_samples": samples,
         "features": used,
         "baseline_keys": sorted(baseline.keys()),
     }

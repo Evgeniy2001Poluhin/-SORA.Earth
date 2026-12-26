@@ -158,6 +158,13 @@ class DriftDetector:
         self._k_obs = "drift:observations"
         self._k_n = "drift:baseline_n"
 
+    def replace_baseline(self, baseline: dict, samples: int):
+        """Publish the measurements and their row count in one Redis command."""
+        self._r.mset({
+            self._k_base: json.dumps(baseline, allow_nan=False),
+            self._k_n: int(samples),
+        })
+
     def set_baseline(self, baseline: dict):
         self._r.set(self._k_base, json.dumps(dict(baseline or {})))
 

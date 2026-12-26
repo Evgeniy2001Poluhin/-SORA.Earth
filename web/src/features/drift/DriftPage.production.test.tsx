@@ -43,7 +43,7 @@ import { DriftPage } from "./DriftPage";
 import { LSTMProgressWidget } from "./LSTMProgressWidget";
 import { DriftTimeline } from "./DriftTimeline";
 import { isMock } from "@/api/mock";
-import { renderWithQuery } from "@/test/utils";
+import { deferred, renderWithQuery } from "@/test/utils";
 import { stubJson, stubStatus } from "@/test/http";
 
 /** Synthetic control with two changed features out of three, matching the API rounding. */
@@ -292,9 +292,13 @@ describe("the simulate button against its migrated contract", () => {
   beforeEach(() => {
     useAuth.setState({ user: { username: "test-admin", user_id: "1", role: "admin" } });
   });
-  afterEach(() => useAuth.setState({ user: null }));
+  afterEach(() => {
+    act(() => { useAuth.setState({ user: null }); });
+    vi.restoreAllMocks();
+  });
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
   /** Route each request by URL.
@@ -326,6 +330,48 @@ describe("the simulate button against its migrated contract", () => {
     toastCalls.length = 0;
   });
 
+  async function submitFit(body: unknown, status = 200) {
+    routed(null);
+    const transport = vi.mocked(globalThis.fetch);
+    const read = transport.getMockImplementation()!;
+    const pending = deferred<Response>();
+    transport.mockImplementation((input, init) => init?.method === "POST"
+      ? pending.promise : read(input, init));
+    renderWithQuery(<DriftPage />);
+    const fit = await screen.findByRole("button", { name: "Fit baseline" });
+    await waitFor(() => expect(fit).toBeEnabled());
+    await userEvent.click(fit);
+    expect(await screen.findByRole("button", { name: "Fitting..." })).toBeDisabled();
+    await act(async () => pending.resolve(Response.json(body, { status })));
+    await screen.findByRole("button", { name: "Fit baseline" });
+    expect(toastCalls).toHaveLength(1);
+    expect(fit).toBeEnabled();
+    expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    return toastCalls[0];
+  }
+
+  it.each([
+    { status: "ok", n_samples: 20, features: [] },
+    { status: "ok", n_samples: 20 },
+    { status: "ok", n_samples: 1, features: ["budget"] },
+    { status: "ok", n_samples: 20, features: ["budget", "budget"] },
+    { status: "ok", n_samples: 20, features: [" "] },
+  ])("does not confirm a fit without a usable reference: %j", async body => {
+    expect(await submitFit(body)).toEqual({ kind: "error", text: expect.stringMatching(/could not confirm/i) });
+  });
+
+  it("rejects a partial fit response even with plausible figures", async () => {
+    const body = { status: "ok", n_samples: 20, features: ["budget"] };
+    expect((await submitFit(body, 206)).kind).toBe("error");
+  });
+
+  it("explains rejected training values without displaying the server diagnostic", async () => {
+    const reply = await submitFit({ reason_code: "invalid_baseline_data", detail: "private diagnostic" }, 422);
+    expect(reply.kind).toBe("error");
+    expect(reply.text).toContain("The reference sample was not changed");
+    expect(reply.text).not.toContain("private diagnostic");
+  });
+
   it.each([
     ["Fit baseline", "POST", "/baseline/fit"],
     ["Delete baseline", "DELETE", "/baseline"],
@@ -340,7 +386,7 @@ describe("the simulate button against its migrated contract", () => {
       if (init?.method === "POST" || init?.method === "DELETE") {
         writes.push(init.method + " " + String(input).split("/mlops/drift").pop());
         if (!String(input).includes("/simulate")) {
-          return Response.json(init.method === "DELETE" ? {status:"reset"} : {status:"fitted", n_samples:500});
+          return Response.json(init.method === "DELETE" ? {status:"reset"} : {status:"fitted", n_samples:500, features:["budget"]});
         }
       }
       return read(input, init);
@@ -350,11 +396,13 @@ describe("the simulate button against its migrated contract", () => {
       renderWithQuery(<DriftPage />);
       const button = await screen.findByRole("button", {name});
       await waitFor(() => expect(button).toBeEnabled());
-      if (method === "DELETE") {
-        confirm.mockReturnValueOnce(false);
-        await userEvent.click(button);
-        expect(writes).toEqual([]);
-      }
+      confirm.mockReturnValueOnce(false);
+      await userEvent.click(button);
+      expect(writes).toEqual([]);
+      expect(confirm).toHaveBeenCalledOnce();
+      const expected = name.startsWith("Simulate") ? /replace.*50 generated observations/i
+        : method === "DELETE" ? /remove.*observations/i : /replace.*reference sample/i;
+      expect(confirm.mock.calls[0][0]).toMatch(expected);
       onlineManager.setOnline(false);
       await userEvent.click(button);
       await act(async () => { onlineManager.setOnline(true); });
@@ -677,7 +725,7 @@ describe("the MLflow timeline against its migrated contract", () => {
     stubJson({ status: "unavailable", events: [{ run_id: "should-not-render" }], count: 1, reason_code: "mlflow_unavailable" });
 
     const { container } = renderWithQuery(<DriftTimeline />);
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await waitFor(() => expect(container).toHaveTextContent("incomplete event history"));
 
     expect(container.textContent ?? "").not.toContain("should-n");
   });
@@ -911,7 +959,7 @@ describe("DriftPage names the test each block actually runs (F056)", () => {
 
 describe("monitoring permissions and missing data", () => {
   beforeEach(() => vi.restoreAllMocks());
-  afterEach(() => useAuth.setState({ user: null }));
+  afterEach(() => { act(() => { useAuth.setState({ user: null }); }); });
   it.each([null, "specialist", "analyst", "viewer"] as const)("keeps %s read-only", async role => {
     useAuth.setState({ user: role ? { username: "tester", user_id: "2", role } : null });
     stubJson({ status: "insufficient_data", drift_detected: false,

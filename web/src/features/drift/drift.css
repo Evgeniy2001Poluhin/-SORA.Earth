@@ -152,3 +152,20 @@
   .drift-page .drift-alert{display:grid;grid-template-columns:auto 1fr;gap:6px 10px}
   .drift-page .drift-alert .msg{grid-column:2}
 }
+
+.drift-simulation {
+  display: flex;
+  align-items: center;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 16px 0;
+  border-block: 1px solid var(--line-2);
+  font-size: 14px;
+}
+.drift-simulation > div { flex: 1 1 340px; }
+.drift-simulation strong { color: var(--sun); }
+.drift-simulation p { margin: 4px 0 0; color: var(--muted); line-height: 1.5; }
+@media (max-width: 430px) {
+  .drift-simulation .preset-btn { width: 100%; }
+}
