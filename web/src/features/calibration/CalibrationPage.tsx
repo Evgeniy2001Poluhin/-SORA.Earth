@@ -32,9 +32,9 @@ const LEVELS = {
   high_disagreement: "HIGH DISAGREEMENT",
 };
 const MODELS = [
-  { key: "rf_v1", label: "Random forest", color: "var(--ocean)" },
-  { key: "stacking_v2", label: "Base model", color: "var(--calib-purple)" },
-  { key: "calibrated_v2", label: "Calibrated model", color: "var(--planet)" },
+  { modelId: "rf_v1", label: "Random forest", color: "var(--ocean)" },
+  { modelId: "stacking_v2", label: "Base model", color: "var(--calib-purple)" },
+  { modelId: "calibrated_v2", label: "Calibrated model", color: "var(--planet)" },
 ] as const;
 
 function spreadOf(values: number[]) {
@@ -50,7 +50,7 @@ function modelLabel(proba: number) {
 
 function weightedLabel(data: DiscrepancyResponse) {
   const p = data.consensus.weighted_proba;
-  const rows = MODELS.map(({ key }) => data.models[key]).filter(row => row.weight > 0);
+  const rows = MODELS.map(({ modelId }) => data.models[modelId]).filter(row => row.weight > 0);
   // A rounded server summary can be 0 or 1 despite a nonzero contribution
   // from another estimate. Show a bound without inventing extra digits.
   if (p === 0 && rows.some(row => row.proba > 0)) return "<0.01%";
@@ -66,14 +66,14 @@ function weightedLabel(data: DiscrepancyResponse) {
 
 function deviationLabel(data: DiscrepancyResponse) {
   const std = data.divergence.std;
-  if (std === 0 && MODELS.some(({ key }) => data.models[key].proba !== data.models.rf_v1.proba)) {
+  if (std === 0 && MODELS.some(({ modelId }) => data.models[modelId].proba !== data.models.rf_v1.proba)) {
     return "<0.01 pp";
   }
   return (std * 100).toFixed(2) + " pp";
 }
 
 function gapLabel(data: DiscrepancyResponse) {
-  const values = MODELS.map(({ key }) => data.models[key].proba);
+  const values = MODELS.map(({ modelId }) => data.models[modelId].proba);
   const points = spreadOf(values) * 100;
   const rounded = Number(points.toFixed(2));
   // Do not round a small gap to zero or back onto a classification threshold.
@@ -213,11 +213,11 @@ export function CalibrationPage() {
               <span>Per-model probability <span className="calib-unvalidated">unvalidated</span></span>
               <span className="calib-key">Weighted estimate</span>
             </figcaption>
-            {MODELS.map(({ key, label, color }) => {
-              const row = data.models[key];
+            {MODELS.map(({ modelId, label, color }) => {
+              const row = data.models[modelId];
               return (
-                <div key={key} className="model-meta-row">
-                  <span className="calib-model" title={key}>{label}</span>
+                <div key={modelId} className="model-meta-row">
+                  <span className="calib-model" title={modelId}>{label}</span>
                   <span className="calib-weight">Weight {Number((row.weight * 100).toFixed(2))}%</span>
                   <div className="calib-track" aria-hidden="true">
                     <div style={{ backgroundColor: color, width: (row.proba * 100) + "%" }} />

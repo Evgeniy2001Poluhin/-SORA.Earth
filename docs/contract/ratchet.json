@@ -10,10 +10,11 @@
     "GET /history/{eval_id}/comparison.pdf @app/api/evaluate.py": "response_class=Response",
     "GET /history/{eval_id}/report.pdf @app/api/evaluate.py": "response_class=Response",
     "GET /metrics @app/metrics_endpoint.py": "response_class=Response",
+    "POST /report/pdf @app/api/evaluate.py": "response_class=Response",
     "WS /ws/live @app/api/infra.py": "websocket"
   },
   "counts": {
-    "considered": 179,
+    "considered": 178,
     "with_response_model": 40
   },
   "uncovered": [
@@ -149,7 +150,6 @@
     "POST /predict/explain/waterfall @app/api/explain.py",
     "POST /predict/neural @app/api/predict.py",
     "POST /predict/stacking @app/api/predict.py",
-    "POST /report/pdf @app/api/evaluate.py",
     "POST /reports/compliance-batch.pdf @app/api/reports.py",
     "POST /reports/compliance.pdf @app/api/reports.py",
     "POST /scheduler/refresh_external @app/api/scheduler_routes.py",
