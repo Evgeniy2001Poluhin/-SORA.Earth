@@ -1,5 +1,8 @@
 """Centralized data loading for forecast training."""
 
+from bisect import bisect_right
+from collections import defaultdict
+from datetime import timedelta
 import logging
 import math
 import pandas as pd
@@ -14,6 +17,66 @@ UPPER_LIMIT = {"score": 100.0, "prob": 1.0, "co2_reduction": float("inf")}
 
 class InvalidSeriesValue(ValueError):
     """The selected public series cannot be interpreted on its declared scale."""
+
+
+def _legacy_percentage_ids(db, rows):
+    """Recognize the paired percentage writes of the pre-ownership evaluate API.
+
+    At f8b000dd8, calculate_esg multiplied by 100. The evaluate handler
+    committed that exact result to predictions_log, then to evaluations.
+    No FK exists. Require exact inputs and outputs, a versioned evaluate
+    log preceding the evaluation by <1 s, and uniqueness in both directions.
+    Never infer a unit from the size of the number or the calendar date.
+    """
+    from app.database import Evaluation, PredictionLog as P
+    from app.project_access import shared_data_predicate
+
+    candidates = defaultdict(list)
+    for row in rows:
+        if (not isinstance(row, Evaluation) or row.success_probability is None
+                or row.created_at is None or row.owner_user_id is not None
+                or row.saved_at_utc is not None or row.calculation_provenance is not None):
+            continue
+        key = (row.budget, row.co2_reduction, row.social_impact, row.duration_months,
+               row.total_score, row.success_probability)
+        if all(v is not None and math.isfinite(v) for v in key):
+            candidates[key].append(row)
+    if not candidates:
+        return set()
+
+    # One projected, public-only query. No project names or private inputs.
+    logs = (db.query(P.timestamp, P.model_version, P.budget, P.co2_reduction,
+                     P.social_impact, P.duration_months, P.esg_total_score, P.probability)
+            .filter(shared_data_predicate(P), P.owner_user_id.is_(None),
+                    P.endpoint == "evaluate", P.timestamp.isnot(None))
+            .order_by(P.timestamp, P.id))
+    by_key = defaultdict(list)
+    for timestamp, version, *fields in logs:
+        key = tuple(fields)
+        if key in candidates:
+            by_key[key].append((timestamp, version))
+
+    matched = set()
+    for key, events in by_key.items():
+        times = [event[0] for event in events]
+        used = set()
+        for row in candidates[key]:
+            start = bisect_right(times, row.created_at - timedelta(seconds=1))
+            end = bisect_right(times, row.created_at)
+            if start == end:
+                continue
+            version = events[start][1] or ""
+            if (end != start + 1 or start in used
+                    or not version.startswith(("seed:", "active:")) or not version.split(":", 1)[1]):
+                raise InvalidSeriesValue("prob")
+            used.add(start)
+            matched.add(row.id)
+    # A partial log is unsafe: 0.5 may mean either 50% or half a percent.
+    # Retain the fraction contract for a pure public fraction corpus, but
+    # never blend it with an incompletely identified percentage cohort.
+    if matched and len(matched) != sum(r.success_probability is not None for r in rows):
+        raise InvalidSeriesValue("prob")
+    return matched
 
 
 def load_time_series(db: Session, metric: MetricType) -> pd.DataFrame:
@@ -80,11 +143,14 @@ def load_time_series(db: Session, metric: MetricType) -> pd.DataFrame:
     # of scope, and the magnitude of an individual row cannot prove its unit.
     field = {"score": "total_score", "prob": "success_probability",
              "co2_reduction": "co2_reduction"}[metric]
+    percentages = _legacy_percentage_ids(db, rows) if metric == "prob" else set()
     recs = []
     for row in rows:
         value = getattr(row, field)
         if value is None:
             continue
+        if percentages and row.id in percentages:
+            value = value / 100.0
         if not math.isfinite(value) or not 0 <= value <= UPPER_LIMIT[metric]:
             raise InvalidSeriesValue(metric)
         recs.append({"ds": pd.to_datetime(str(row.created_at)[:19]), "y": float(value)})

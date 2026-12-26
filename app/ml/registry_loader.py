@@ -1,5 +1,6 @@
 """Lazy-cached loader for MLflow Registry model via alias."""
 import os, threading, json, pickle, logging
+import httpx
 import mlflow
 import mlflow.sklearn
 import mlflow.artifacts
@@ -23,6 +24,41 @@ class RegistryException(Exception):
 
 _lock = threading.Lock()
 _bundle = None
+
+
+def registry_metadata():
+    """Alias metadata only. Never download an artifact or mutate MLflow defaults."""
+    identity = {"name": MODEL_NAME, "alias": MODEL_ALIAS, "version": None}
+    if os.getenv("SORA_OFFLINE") == "1":
+        return {**identity, "status": "offline"}
+
+    # Bound this lightweight request independently of the SDK's long model
+    # download timeouts and retries. Unknown errors are NOT an empty registry.
+    uri = os.getenv("MLFLOW_REGISTRY_URI") or MLFLOW_URI
+    try:
+        response = httpx.get(
+            uri.rstrip("/") + "/api/2.0/mlflow/registered-models/get",
+            params={"name": MODEL_NAME}, timeout=2, follow_redirects=False, trust_env=False,
+        )
+        body = response.json()
+        if response.status_code == 404 and body.get("error_code") == "RESOURCE_DOES_NOT_EXIST":
+            return {**identity, "status": "not_registered"}
+        response.raise_for_status()
+        model = body["registered_model"]
+        if response.status_code != 200 or model["name"] != MODEL_NAME:
+            raise ValueError("unexpected registry response")
+        aliases = model.get("aliases", [])
+        if not isinstance(aliases, list):
+            raise ValueError("invalid alias list")
+        matches = [a["version"] for a in aliases if a["alias"] == MODEL_ALIAS]
+        if not matches:
+            return {**identity, "status": "alias_missing"}
+        version, = matches
+        if not str(version).isascii() or not str(version).isdigit() or int(version) < 1:
+            raise ValueError("invalid version")
+        return {**identity, "version": str(version), "status": "registered"}
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise RegistryException("registry_unavailable", "Cannot read model registry metadata.") from exc
 
 
 def _load():

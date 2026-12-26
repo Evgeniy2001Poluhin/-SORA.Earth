@@ -118,3 +118,46 @@ def test_model_reload_still_answers_200_with_the_real_version(ml_client):
         r = ml_client.post("/api/v2/model/reload", headers=_admin_headers())
     assert r.status_code == 200
     assert r.json() == {"status": "reloaded", "version": "4"}
+
+
+@pytest.mark.parametrize("code,payload,expected,version", [
+    (404, {"error_code": "RESOURCE_DOES_NOT_EXIST"}, "not_registered", None),
+    (200, {"registered_model": {"name": "example"}}, "alias_missing", None),
+    (200, {"registered_model": {"name": "example", "aliases": [
+        {"alias": "test", "version": "2"}, {"alias": "winner", "version": "7"},
+    ]}}, "registered", "7"),
+    (403, {"error_code": "RESOURCE_DOES_NOT_EXIST"}, None, None),
+    (404, {"message": "proxy route missing"}, None, None),
+    (200, {"registered_model": {"name": "wrong"}}, None, None),
+    (200, {"registered_model": {"name": "example", "aliases": [{"alias": "winner", "version": None}]}}, None, None),
+    (200, {"registered_model": {"name": "example", "aliases": [{"alias": "winner", "version": "3"}] * 2}}, None, None),
+])
+def test_registry_metadata_never_downloads_a_model(ml_client, monkeypatch, code, payload, expected, version):
+    import httpx
+    from app.ml import registry_loader as loader
+
+    monkeypatch.setenv("SORA_OFFLINE", "0")
+    monkeypatch.setenv("MLFLOW_REGISTRY_URI", "http://registry.internal")
+    monkeypatch.setattr(loader, "MODEL_NAME", "example")
+    monkeypatch.setattr(loader, "MODEL_ALIAS", "winner")
+    response = httpx.Response(code, json=payload, request=httpx.Request("GET", "http://test"))
+    with patch.object(loader.httpx, "get", return_value=response) as get, \
+            patch.object(routes, "get_version", side_effect=AssertionError("download")):
+        result = ml_client.get("/api/v2/model/version?metadata_only=true")
+    get.assert_called_once_with("http://registry.internal/api/2.0/mlflow/registered-models/get",
+                                params={"name": "example"}, timeout=2, follow_redirects=False, trust_env=False)
+    if expected is None:
+        assert result.status_code == 503
+        assert "internal" not in result.text
+    else:
+        assert result.status_code == 200
+        assert result.json() == {"name": "example", "alias": "winner", "status": expected, "version": version}
+
+
+def test_registry_metadata_offline(ml_client, monkeypatch):
+    monkeypatch.setenv("SORA_OFFLINE", "1")
+    with patch("httpx.get", side_effect=AssertionError("network")):
+        result = ml_client.get("/api/v2/model/version?metadata_only=true")
+    assert result.status_code == 200
+    assert result.json()["status"] == "offline"
+    assert result.json()["version"] is None

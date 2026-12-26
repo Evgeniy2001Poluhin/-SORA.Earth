@@ -16,6 +16,20 @@ export function ModelBadge() {
     );
   }
 
+  if (data.status && data.status !== "registered") {
+    const [label, detail] = {
+      not_registered: ["Not set", "The configured model has not been registered."],
+      alias_missing: ["No alias", "No version is assigned to the configured alias."],
+      offline: ["Offline", "Registry lookups are disabled."],
+    }[data.status];
+    return (
+      <span className="model-badge model-badge--muted"
+        title={detail + " This optional v2 registry is separate from project evaluation. See each result for its calculation model."}>
+        <span>V2 registry · {label}</span>
+      </span>
+    );
+  }
+
   // A value the server did not send is shown as "unknown", never as a default
   // alias or a placeholder version (audit F077).
   const alias = data.alias || "unknown";

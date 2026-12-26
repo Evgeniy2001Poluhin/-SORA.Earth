@@ -2,6 +2,7 @@ import { activeWeights, changeLabel, eligibilityNote, forecastQuery, modelKey, s
 import { useForecastSelection } from "./useForecastSelection";
 import { useQuery } from "@tanstack/react-query";
 import { ForecastControls } from "./ForecastControls";
+import { ObservedDays } from "./ObservedDays";
 import {
   ComposedChart, Area, Line, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer, ReferenceLine,
@@ -68,7 +69,7 @@ export default function ForecastPage() {
           </p>
         </div>
 
-        {data && (
+        {data && hasForecast && (
           <div className="map-stats">
             <div className="stat">
               <b style={{ color: confidence ? CONFIDENCE_COLOR[confidence] : "var(--muted)" }}>
@@ -95,7 +96,7 @@ export default function ForecastPage() {
         )}
       </header>
 
-      <ForecastControls selection={selection} />
+      <ForecastControls selection={selection} historyOnly={!!data && !hasForecast} />
 
       {/* Chart */}
       <div className="map-wrap">
@@ -106,9 +107,8 @@ export default function ForecastPage() {
           <button className="theme-toggle" disabled={isFetching} onClick={() => void refetch()}>Retry</button>
         </div>}
         {data && data.forecast.length === 0 && (
-          <p className="muted" style={{ textAlign: "center", padding: 40 }}>
-            No projection is available. At least three observed days are required.
-          </p>
+          <ObservedDays history={data.history} metric={metric} refreshing={isFetching}
+            refresh={() => void refetch()} />
         )}
         {data && data.forecast.length > 0 && lastHistoryDate && lastActual != null && lastForecast != null && (
           <>

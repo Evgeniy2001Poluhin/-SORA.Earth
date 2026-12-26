@@ -2,11 +2,13 @@ import { Link } from "react-router-dom";
 import { bandLabel } from "./forecastLabels";
 import { HORIZONS, METRICS, MODELS, type useForecastSelection } from "./useForecastSelection";
 
-export function ForecastControls({selection}: {selection: ReturnType<typeof useForecastSelection>}) {
+export function ForecastControls({selection, historyOnly}: {
+  selection: ReturnType<typeof useForecastSelection>; historyOnly: boolean;
+}) {
   const {screen, horizon, metric, model, showBands, update} = selection;
   return (
     <div className="forecast-controls">
-      <fieldset>
+      <fieldset disabled={historyOnly}>
         <legend>Horizon</legend>
         <div className="forecast-days">
           {HORIZONS.map(h => (
@@ -16,7 +18,7 @@ export function ForecastControls({selection}: {selection: ReturnType<typeof useF
           ))}
         </div>
       </fieldset>
-      {screen === "single" && <fieldset>
+      {screen === "single" && <fieldset disabled={historyOnly}>
         <legend>Model</legend>
         <div className="forecast-models">
           {MODELS.map(m => (
@@ -40,7 +42,7 @@ export function ForecastControls({selection}: {selection: ReturnType<typeof useF
             Compare Models <span aria-hidden="true">→</span>
           </Link>
         : <label>
-            <input type="checkbox" checked={showBands} onChange={e => update({showBands: e.target.checked})} />
+            <input type="checkbox" disabled={historyOnly} checked={showBands} onChange={e => update({showBands: e.target.checked})} />
             Show {bandLabel(null)}
           </label>}
     </div>

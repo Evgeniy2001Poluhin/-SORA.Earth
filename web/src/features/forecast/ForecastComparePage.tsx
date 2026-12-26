@@ -1,6 +1,7 @@
 import { eligibilityNote, forecastQuery, modelKey, preciseNumber, readForecastJson, sameHistory, scaleProblem } from "./forecastData";
 import { isUtcTimestamp } from "@/lib/formatSavedAt";
 import { ForecastControls } from "./ForecastControls";
+import { ObservedDays } from "./ObservedDays";
 import { useForecastSelection } from "./useForecastSelection";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
@@ -155,7 +156,7 @@ export default function ForecastComparePage() {
         </div>
       </header>
 
-      <ForecastControls selection={selection} />
+      <ForecastControls selection={selection} historyOnly={!!history && !first?.forecast.length} />
 
       {hasError && <div role="alert" className="forecast-note">
         {queries.map(q => scaleProblem(q.error)).find(Boolean) ?? "The selected forecasts could not be verified."}{" "}
@@ -174,7 +175,10 @@ export default function ForecastComparePage() {
       </p>}
       {isLoading && <p className="muted" role="status">Loading forecasts…</p>}
       {history && !first?.forecast.length && (
-        <p className="forecast-note">No forecast is available. At least three observed days are required.</p>
+        <div className="map-wrap">
+          <ObservedDays history={history} metric={metric} refreshing={queries.some(q => q.isFetching)}
+            refresh={() => queries.forEach(q => void q.refetch())} />
+        </div>
       )}
       {forecasts.length >= 2 && history && lastHistoryDate && <>
         <p className="forecast-caption">{forecasts.map(({model, data}) =>

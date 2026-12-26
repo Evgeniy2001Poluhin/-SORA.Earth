@@ -48,9 +48,9 @@ describe("ForecastPage confidence", () => {
     // The body of the first early return, as FastAPI serialises it.
     stubJson({ history: [], forecast: [], model: "linear-trend", metric: "score", confidence: null, metadata: null });
     const { container } = renderPage();
-    await waitFor(() => expect(confidence(container)).not.toBeNull());
-    expect(confidence(container)).not.toBe("LOW");
-    expect(confidence(container)).toBe("—");
+    await waitFor(() => expect(container.textContent).toContain("0 of 3 days recorded"));
+    expect(confidence(container)).toBeNull();
+    expect(container.textContent).not.toContain("LOW");
   });
 
   it("shows the confidence the server gave", async () => {
