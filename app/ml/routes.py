@@ -11,7 +11,10 @@ import time
 
 from app.obs.request_log import log_prediction
 
-from app.ml.registry_loader import get_model, get_version, get_alias, reload as reload_model, get_bundle, RegistryException
+from app.ml.registry_loader import (
+    MODEL_NAME, get_model, get_version, get_alias, reload as reload_model,
+    get_bundle, registry_metadata, RegistryException,
+)
 from app.ml.features import build_features, UnknownCategoryError
 
 logger = logging.getLogger(__name__)
@@ -114,8 +117,15 @@ def predict(req: PredictRequest, caller: Optional[UserInfo] = Depends(optional_a
 
 
 @router.get("/model/version")
-def model_version():
+def model_version(metadata_only: bool = False):
+    """Return the loaded bundle version, or inspect only the configured registry alias.
+
+    With metadata_only, status describes registration, never inference readiness.
+    No registered version is represented by a null version and an explicit status.
+    """
     try:
+        if metadata_only:
+            return registry_metadata()
         # get_version() is None when no bundle is loaded (SORA_OFFLINE, or the
         # loader declined). str(None) used to answer the string "None" with 200.
         version = get_version()
@@ -124,7 +134,7 @@ def model_version():
                 status_code=503,
                 detail="no model bundle loaded")
         return {
-            "name": "esg-success-predictor",
+            "name": MODEL_NAME,
             "alias": get_alias(),
             "version": str(version),
         }

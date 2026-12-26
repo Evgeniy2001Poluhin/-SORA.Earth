@@ -23,8 +23,7 @@ import { ModelBadge } from "./ModelBadge";
 import { isMock } from "@/api/mock";
 import { renderWithQuery } from "@/test/utils";
 
-/** Routes the two requests `fetchModelVersion` makes. The v1 status call is
- *  best-effort enrichment; a test that needs `meta.retrained_at` passes it. */
+/** Keep v1 metadata distinct so any cross-model enrichment is detectable. */
 function stubModel(versionStatus: number, versionBody: unknown, statusBody: unknown = {}) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const isVersion = String(input).includes("/api/v2/model/version");
@@ -154,12 +153,29 @@ describe("ModelBadge stylesheet", () => {
 
 
 describe("registry and calculation metadata are independent", () => {
+  it.each([
+    ["not_registered", "Not set"], ["alias_missing", "No alias"], ["offline", "Offline"],
+  ])("separates %s from a registry outage", async (status, label) => {
+    stubModel(200, {name: "registry", alias: "champion", version: null, status});
+    const badge = await settledBadge(renderWithQuery(<ModelBadge />).container);
+    expect(badge.textContent).toBe("V2 registry · " + label);
+    expect(badge.title).toContain("separate from project evaluation");
+  });
+
+  it.each([
+    ["registered", null], ["registered", "None"], ["alias_missing", "7"], ["unexpected", null],
+  ])("rejects inconsistent registry status %s / %s", async (status, version) => {
+    stubModel(200, {name: "registry", alias: "champion", version, status});
+    const badge = await settledBadge(renderWithQuery(<ModelBadge />).container);
+    expect(badge.textContent).toBe("Registry unavailable");
+  });
+
   it("never fetches or attaches v1 model training metadata to a registry identity", async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({name:"registry-model", alias:"shadow", version:"registry-17"}), {status:200}));
     globalThis.fetch = fetch as typeof globalThis.fetch;
     const result = await fetchModelVersion();
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledWith("/api/v2/model/version");
+    expect(fetch).toHaveBeenCalledWith("/api/v2/model/version?metadata_only=true");
     expect(result).toEqual({name:"registry-model",alias:"shadow",version:"registry-17"});
   });
 });

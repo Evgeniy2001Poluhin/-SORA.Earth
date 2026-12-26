@@ -202,11 +202,42 @@ it("explains why 35 calendar days with two real values give no projection on eit
   const ui = single();
   expect(await ui.findByText(/at least three observed days/i)).toBeTruthy();
   expect(ui.container.textContent).toContain("2 observed · 33 interpolated");
+  expect(ui.getByText("2 of 3 days recorded")).toBeTruthy();
+  expect(ui.container.querySelectorAll(".observed-values time")).toHaveLength(2);
+  expect(ui.getByRole("button", {name: "180d"})).toBeDisabled();
+  expect(ui.getByRole("button", {name: "CO₂ Reduction"})).toBeEnabled();
   expect(ui.queryByText("+30d est")).toBeNull();
   ui.unmount();
   const comparison = compare(() => data);
   expect(await comparison.findByText(/at least three observed days/i)).toBeTruthy();
+  expect(comparison.getByText("2 of 3 days recorded")).toBeTruthy();
+  expect(comparison.getByRole("checkbox")).toBeDisabled();
+  expect(comparison.container.querySelectorAll(".observed-values time")).toHaveLength(2);
   expect(comparison.container.querySelector(".recharts-wrapper")).toBeNull();
+});
+
+it("shows a verified probability mean with units and recovers after new observations", async () => {
+  let ready = false;
+  routeFetch([["GET", path, ({url}) => {
+    const metric = new URL(url, "http://local").searchParams.get("metric")!;
+    if (metric === "score" && ready) return jsonResponse(answer());
+    return jsonResponse({metric, model: "linear-trend", forecast: [],
+      history: [{ds: day(1), y: metric === "prob" ? 0.175 : 62, is_observed: true}]});
+  }]]);
+  const ui = single();
+  expect(await ui.findByText("62.00")).toBeTruthy();
+  fireEvent.click(ui.getByRole("button", {name: "Success Prob · unvalidated"}));
+  expect(await ui.findByText("17.5%")).toBeTruthy();
+  expect(ui.getByText(/needs 2 more distinct days/)).toBeTruthy();
+  expect(ui.queryByText("62.00")).toBeNull();
+  fireEvent.click(ui.getByRole("button", {name: "ESG Score"}));
+  await ui.findByText("62.00");
+  await waitFor(() => expect(ui.getByRole("button", {name: "Refresh history"})).toBeEnabled());
+  ready = true;
+  fireEvent.click(ui.getByRole("button", {name: "Refresh history"}));
+  expect(await ui.findByText("+30d est")).toBeTruthy();
+  expect(ui.getByRole("button", {name: "180d"})).toBeEnabled();
+  expect(ui.queryByText("Shared history")).toBeNull();
 });
 
 it("refuses a forecast based on only two observed values even with a long calendar history", async () => {

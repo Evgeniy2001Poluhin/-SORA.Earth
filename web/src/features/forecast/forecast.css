@@ -2,6 +2,28 @@
 .forecast-page .map-header { margin-bottom: 20px; }
 .forecast-page .map-header p { line-height: 1.55; }
 .forecast-page .map-wrap { padding: 16px; margin-block: 18px; background: var(--bg-2); }
+.observed-days {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px 36px;
+  padding: clamp(0px, 1vw, 14px); font-size: 14px; line-height: 1.55;
+}
+.observed-days > div { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.observed-days h2 { font: 600 19px/1.35 var(--f-sans); }
+.observed-days h3 { font: 500 14px/1.5 var(--f-sans); color: var(--muted); }
+.observed-days p { margin-block: 8px; }
+.observed-count { font-weight: 600; color: var(--planet); }
+.observed-track { display: flex; gap: 5px; max-width: 280px; margin-bottom: 16px; }
+.observed-track span { flex: 1; background: var(--line-2); height: 5px; border-radius: 3px; }
+.observed-track span[data-filled="true"] { background: var(--planet); }
+.observed-days button { margin-top: 8px; min-height: 44px; }
+.observed-values { padding: 16px; border-radius: var(--r-md); border: 1px solid var(--line-2); }
+.observed-values dl > div {
+  font-variant-numeric: tabular-nums; display: flex; flex-wrap: wrap; gap: 4px 12px;
+  align-items: center; justify-content: space-between; margin-block: 8px;
+}
+.observed-values dd { margin: 0; font-size: 22px; font-weight: 600; }
+.forecast-page .forecast-controls :disabled { cursor: not-allowed; }
+.forecast-page .forecast-controls fieldset:disabled button { background: transparent; color: var(--muted); }
+.forecast-page .forecast-controls fieldset:disabled button[aria-pressed="true"] { border-color: var(--muted); }
 .forecast-page .stat { max-width: 100%; overflow-wrap: anywhere; }
 .forecast-page .stat.forecast-weights b { font: 600 14px/1.5 var(--f-sans); }
 .forecast-caption { margin: 8px 0 0; font-size: 13px; color: var(--muted); line-height: 1.55; }

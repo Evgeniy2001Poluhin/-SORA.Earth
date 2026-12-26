@@ -6,6 +6,7 @@ export function useModelVersion() {
     queryKey: ["model", "version"],
     queryFn: fetchModelVersion,
     staleTime: 60_000,
+    retry: false,
     refetchOnWindowFocus: false,
   });
 }
