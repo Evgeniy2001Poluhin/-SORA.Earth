@@ -22,7 +22,7 @@ export default function RegionTooltipBody({ region: r }: RegionTooltipBodyProps)
       {r.capital !== r.name && <div style={{ fontSize: 12 }}>{r.name}</div>}
       <div style={{ fontSize: 12, opacity: 0.9 }}>
         {r.district} · {(r.population / 1e6).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} млн
-        {r.esgScore != null && ` · ESG ${r.esgScore}`}
+        {r.esgScore != null ? ` · ESG ${r.esgScore}` : " · ESG · Нет балла"}
       </div>
       {r.esgBreakdown && (
         <div style={{ fontSize: 12, marginTop: 2, display: "flex", gap: 6 }}>

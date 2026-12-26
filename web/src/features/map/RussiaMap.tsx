@@ -16,7 +16,7 @@ type RegionFeature = Feature<Geometry, { code: string }>;
 
 const B: LatLngBoundsExpression = [[41, 19], [82, 185]];
 const radByPop = (p: number) => 4 + Math.min(8, Math.log10(Math.max(p, 1000)) - 3);
-const radByEsg = (s?: number) => 4 + ((s ?? 50) - 40) / 15;
+const radByEsg = (s?: number) => s == null ? 5 : Math.max(4, 4 + (s - 40) / 15);
 
 function FitOnMount() {
   const map = useMap();
@@ -118,6 +118,7 @@ export default function RussiaMap({ height = 560, mode, onSelect, visible, selec
           {geo && <GeoJSON key={layerKey} data={geo} style={geoStyle} onEachFeature={onEachFeature} />}
         </Pane>
         {visible.map(r => {
+          const missing = mode === "esg" && r.esgScore == null;
           const fill = mode === "esg" ? esgColor(r.esgScore) : FD_COLORS[r.district];
           const radius = mode === "esg" ? radByEsg(r.esgScore) : radByPop(r.population);
           return (
@@ -126,7 +127,10 @@ export default function RussiaMap({ height = 560, mode, onSelect, visible, selec
               pane={selectedCode === r.code ? "markerPane" : "overlayPane"}
               center={[r.lat, r.lon]}
               radius={radius}
-              pathOptions={{ fillColor: fill, color: "#fff", weight: selectedCode === r.code ? 3 : 1.25, fillOpacity: 0.9 }}
+              pathOptions={{
+                fillColor: fill, color: "#fff", weight: selectedCode === r.code ? 3 : 1.25,
+                fillOpacity: missing ? 0.4 : 0.9, dashArray: missing ? "3 3" : undefined,
+              }}
               eventHandlers={{
                 mouseover: ({ containerPoint }) => setHover({ code: r.code, below: containerPoint.y < 120 }),
                 mouseout: () => setHover(null),

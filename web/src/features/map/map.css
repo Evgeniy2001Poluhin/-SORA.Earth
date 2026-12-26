@@ -466,7 +466,7 @@
 }
 
 .ru-scale{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:9px 20px;border-bottom:1px solid var(--line);font-size:12px;font-variant-numeric:tabular-nums}
-.ru-scale i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.ru-scale i{display:inline-block;width:11px;height:11px;box-sizing:border-box;border:1px dashed #fff;border-radius:50%;margin-right:6px}
 .ru-bands{position:relative;display:flex;flex:0 1 420px;font-size:11px;color:var(--muted)}
 .ru-bands span{border-top:6px solid;padding-top:4px}
 .ru-bands span:first-child{border-top-left-radius:3px}
@@ -504,3 +504,12 @@ button.map-retry {
 .map-retry:disabled { border-color: var(--line-2); color: var(--muted); cursor: wait; }
 .map-retry:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .map-retry:hover:enabled { border-color: currentColor; }
+
+.map-regional-access {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-2);
+  font-size: 14px;
+  color: var(--muted);
+}
+.map-regional-access button { min-height: 44px; }

@@ -48,6 +48,16 @@ describe("the region tooltip", () => {
     expect(text).toContain("G55.4");
   });
 
+  it("distinguishes no score from a measured zero in the preview", () => {
+    const base = RUSSIA_REGIONS[0];
+    const { container, rerender } = render(<RegionTooltipBody region={base} />);
+    expect(container).toHaveTextContent("ESG · Нет балла");
+    expect(container).not.toHaveTextContent(/ESG [0-9]/);
+    rerender(<RegionTooltipBody region={{ ...base, esgScore: 0 }} />);
+    expect(container).toHaveTextContent("ESG 0");
+    expect(container).not.toHaveTextContent("Нет балла");
+  });
+
   it("shows the short-form stale warning when staleSince is set", () => {
     const staleRegion: EnrichedRussianRegion = {
       ...region,

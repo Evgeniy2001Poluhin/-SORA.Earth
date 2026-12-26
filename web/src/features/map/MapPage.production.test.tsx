@@ -387,6 +387,7 @@ describe("country rankings require one whole response", () => {
       await advance(8_200);
       expect(requests).toBe(1);
       expect(screen.getByRole("alert")).toHaveTextContent("Request limit reached");
+      expect(screen.queryByRole("button", { name: /Россия — карта регионов/ })).toBeNull();
       expect(screen.getByRole("button", { name: "Retry map" })).toBeDisabled();
       page.unmount();
       page = view();
@@ -409,10 +410,36 @@ describe("country rankings require one whole response", () => {
     }
   });
 
+  it("opens the regional map separately when country scores fail and keeps the failed request idle", async () => {
+    const countries = vi.fn(() => jsonResponse({}, 503));
+    const regions = vi.fn(() => jsonResponse({ count: 1, source: "db-esg-v1-asyncpg",
+      regions: [{ code: "RU-MOW", score_kind: "structural", score_vintage: "2024",
+        esg: { score: 82.6, e_score: 74, s_score: 80, g_score: 94 } }] }));
+    routeFetch([
+      ["GET", "/api/v1/map/countries", countries],
+      ["GET", "/api/v1/map/russia", regions],
+    ]);
+    render();
+    await screen.findByText(/ESG map unavailable/);
+    const open = screen.getByRole("button", { name: /Россия — карта регионов/ });
+    expect(regions).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    const search = screen.getByRole("textbox", { name: "Поиск региона или столицы" });
+    fireEvent.change(search, { target: { value: "Москва" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    await screen.findByText("82.6");
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(open).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Retry map" })).toBeEnabled();
+    expect(countries).toHaveBeenCalledTimes(1);
+    expect(regions).toHaveBeenCalledTimes(1);
+  });
+
   it("does not offer to repeat a denied map request", async () => {
     stubStatus(403);
     render();
     expect(await screen.findByText(/ESG map unavailable/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Россия — карта регионов/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Retry map" })).toBeNull();
   });
 });

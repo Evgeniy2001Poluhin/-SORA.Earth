@@ -119,6 +119,16 @@ export default function MapPage() {
     void queryClient.invalidateQueries({ queryKey: MAP_KEY });
   }, [nowMs, queryClient]);
 
+  const regionButton = (
+    <button ref={regionOpener} type="button" aria-haspopup="dialog" onClick={() => setRuOpen(true)}>
+      🇷🇺 Россия — карта регионов
+    </button>
+  );
+  const regionMap = ruOpen && (
+    <RussiaMapModal key="regions" open returnFocus={regionOpener} onClose={closeRussia} onSelection={remember}
+      initialCode={restored?.code} initialMode={restored && state?.regionMode === "esg" ? "esg" : "population"} />
+  );
+
   if (isPaused && (!data || error)) {
     return <div className="map-page"><p role="status" className="map-expiry-notice">
       Offline. The country map will load when you reconnect.
@@ -136,6 +146,9 @@ export default function MapPage() {
     const recovery = limited ? limitNotice : error instanceof ReadTimeoutError ? error.message : null;
     const message = !recovery ? unavailable : expiredOn === null ? recovery : unavailable + " " + recovery;
     const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
+    // Regional scores have their own endpoint. Keep access refusals and
+    // request limits in force, even when restoring a saved region selection.
+    const allowRegions = !denied && !limited;
     return <div className="map-page">
       <section className="map-recovery" aria-labelledby="map-recovery-title">
         <h1 id="map-recovery-title">
@@ -152,7 +165,12 @@ export default function MapPage() {
           aria-describedby="map-problem" onClick={() => void refetch({ cancelRefetch: false })}>
           Retry map
         </button>}
+        {allowRegions && <div className="map-tools map-regional-access">
+          <span>Regional data loads separately.</span>
+          {regionButton}
+        </div>}
       </section>
+      {allowRegions && regionMap}
     </div>;
   }
 
@@ -237,9 +255,7 @@ export default function MapPage() {
               )}
             </select>
           </label>
-          <button ref={regionOpener} type="button" aria-haspopup="dialog" onClick={() => setRuOpen(true)}>
-            🇷🇺 Россия — карта регионов
-          </button>
+          {regionButton}
         </div>
       </header>
 
@@ -385,8 +401,7 @@ export default function MapPage() {
           ))}
         </ol>
       </section>
-      {ruOpen && <RussiaMapModal open returnFocus={regionOpener} onClose={closeRussia} onSelection={remember}
-        initialCode={restored?.code} initialMode={restored && state?.regionMode === "esg" ? "esg" : "population"} />}
+      {regionMap}
     </div>
   );
 }
