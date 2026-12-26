@@ -1,3 +1,5 @@
+from math import nextafter
+
 import pytest
 from app.calibration_metrics import (
     brier_score, reliability_curve, expected_calibration_error, murphy_decomposition,
@@ -62,3 +64,23 @@ def test_validate_label_non_binary():
 def test_empty_input():
     with pytest.raises(ValueError, match="empty"):
         brier_score([], [])
+
+
+def test_all_supported_bin_edges_and_their_neighbours():
+    # Exactly k/n starts bin k. The nearest float below it must stay in k-1.
+    for bins in range(2, 51):
+        edges = [i / bins for i in range(1, bins)]
+        for direction, expected in ((0, [1] * (bins - 1) + [0]), (1, [0] + [1] * (bins - 1))):
+            values = [nextafter(x, direction) for x in edges]
+            assert reliability_curve(values, [0] * len(values), bins)["count"] == expected
+        curve = reliability_curve(edges + [0, 1], [1] * (bins + 1), bins)
+        assert curve["count"] == [1] * (bins - 1) + [2]
+
+
+@pytest.mark.parametrize("p, y", [
+    (.5, .5), (.5, -.5), (.5, 1.1), (.5, True), (False, 0), ("0.1", 1), (.5, "1"),
+])
+def test_do_not_coerce_non_binary_observations(p, y):
+    for measure in (brier_score, reliability_curve, expected_calibration_error, murphy_decomposition):
+        with pytest.raises(ValueError):
+            measure([p], [y])

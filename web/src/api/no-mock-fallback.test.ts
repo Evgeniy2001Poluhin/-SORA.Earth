@@ -36,6 +36,8 @@ import { isMock } from "./mock";
 // Shared with the production-mode tests added in #218 -- one definition, so
 // "a failure must never arrive as a plausible score" cannot drift per file.
 import { numbersIn } from "@/test/http";
+import { session, SessionChangedError } from "@/lib/session";
+import { deferred } from "@/test/utils";
 
 
 const BODY = {
@@ -93,6 +95,38 @@ describe("when the API fails", () => {
     expect(error).toBeInstanceOf(Error);
     const scores = numbersIn({ ...(error as Error) }).filter((n) => n >= 1 && n <= 100);
     expect(scores).toEqual([]);
+  });
+});
+
+describe("analysis needs the complete response from the current session", () => {
+  const calls = [
+    { name: "calculation", run: () => evaluateApi.evaluate(BODY) },
+    { name: "ranking", run: () => evaluateApi.ranking(BODY) },
+    { name: "simulation", run: () => evaluateApi.monteCarlo(BODY) },
+    { name: "explanation", run: () => evaluateApi.explain(BODY) },
+    { name: "sensitivity", run: () => evaluateApi.whatIf({ budget: 150000, co2_reduction: 340, social_impact: 9 }) },
+  ];
+
+  it.each(calls)("refuses HTTP 202 and partial HTTP 200 on $name", async ({ run }) => {
+    for (const init of [{ status: 202 }, { status: 200, headers: { "Content-Range": "bytes 0-9/36" } }]) {
+      const response = new Response(JSON.stringify({ total_score: 78 }), init);
+      const read = vi.spyOn(response, "json");
+      globalThis.fetch = vi.fn(async () => response);
+      await expect(run()).rejects.toThrow();
+      expect(read).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(calls)("discards the $name body if the account changed while reading", async ({ run }) => {
+    const body = deferred<unknown>();
+    const response = new Response(null);
+    const read = vi.spyOn(response, "json").mockReturnValue(body.promise);
+    globalThis.fetch = vi.fn(async () => response);
+    const check = expect(run()).rejects.toBeInstanceOf(SessionChangedError);
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    session.advance();
+    body.resolve({ total_score: 78 });
+    await check;
   });
 });
 
@@ -160,7 +194,7 @@ describe("the exported report", () => {
     // `res.blob()` in report.ts still hands back a Blob either way.
     const spy = vi.fn(async (input: RequestInfo | URL) => {
       void input;
-      return new Response("%PDF-1.4 real", { status: 200 });
+      return new Response("%PDF-1.4\nreal\nstartxref\n9\n%%EOF", { status: 200, headers: { "Content-Type": "application/pdf" } });
     });
     globalThis.fetch = spy as unknown as typeof fetch;
 
@@ -170,6 +204,20 @@ describe("the exported report", () => {
     expect(String(spy.mock.calls[0][0])).toContain("/api/v1/report/pdf");
     expect(await blob.text()).not.toContain("(mock)");
     expect(await blob.text()).not.toContain("72.3");
+  });
+
+  it("refuses a preview with a non-PDF type despite complete outer markers", async () => {
+    globalThis.fetch = vi.fn(async () => new Response("%PDF-1.4\npreview\nstartxref\n9\n%%EOF\n", {
+      headers: { "Content-Type": "application/json" },
+    }));
+    await expect(reportApi.pdf({ ...BODY })).rejects.toThrow(/PDF/i);
+  });
+
+  it("rejects a truncated preview even when it starts like a PDF", async () => {
+    globalThis.fetch = vi.fn(async () => new Response("%PDF-1.4\ntruncated", {
+      status: 200, headers: { "Content-Type": "application/pdf" },
+    }));
+    await expect(reportApi.pdf({ ...BODY })).rejects.toThrow(/PDF/i);
   });
 
   it("propagates a failure instead of handing over a template", async () => {

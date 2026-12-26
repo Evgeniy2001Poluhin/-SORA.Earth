@@ -23,17 +23,8 @@ model.
 from __future__ import annotations
 
 import importlib
-import sys
-import types
 
 import pytest
-
-_mlflow_stub = types.ModuleType("app.mlflow_tracking")
-_mlflow_stub.log_drift_event = lambda *a, **k: None  # type: ignore[attr-defined]
-_mlflow_stub.log_prediction = lambda *a, **k: None  # type: ignore[attr-defined]
-_mlflow_stub.log_evaluation = lambda *a, **k: None  # type: ignore[attr-defined]
-_mlflow_stub.get_experiment_stats = lambda *a, **k: {}  # type: ignore[attr-defined]
-sys.modules.setdefault("app.mlflow_tracking", _mlflow_stub)
 
 drift_module = importlib.import_module("app.api.drift")
 

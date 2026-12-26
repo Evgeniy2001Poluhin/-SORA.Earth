@@ -1,11 +1,14 @@
-import { MapContainer, TileLayer, CircleMarker, Tooltip, GeoJSON, useMap, AttributionControl } from "react-leaflet";
+import { MapContainer, TileLayer, CircleMarker, GeoJSON, Pane, useMap, AttributionControl } from "react-leaflet";
 import { Path, type LatLngBoundsExpression, type Layer, type PathOptions } from "leaflet";
 import type { Feature, FeatureCollection, Geometry } from "geojson";
 import { useEffect, useState, useMemo } from "react";
 import "leaflet/dist/leaflet.css";
 import "./map.css";
+import { ResizeMap } from "./ResizeMap";
+import { useBasemap } from "./useBasemap";
 import { TILE_URL, TILE_ATTRIBUTION, TILE_MAX_NATIVE_ZOOM } from "./tiles";
-import { RUSSIA_REGIONS, FD_COLORS, type RussianRegion, type EnrichedRussianRegion } from "@/data/russia_regions";
+import { esgColor } from "./regionScale";
+import { FD_COLORS, type RussianRegion, type EnrichedRussianRegion } from "@/data/russia_regions";
 import RegionTooltipBody from "./RegionTooltipBody";
 
 /** /geo/russia.geo.json keys each polygon by the same region code as RUSSIA_REGIONS. */
@@ -13,16 +16,7 @@ type RegionFeature = Feature<Geometry, { code: string }>;
 
 const B: LatLngBoundsExpression = [[41, 19], [82, 185]];
 const radByPop = (p: number) => 4 + Math.min(8, Math.log10(Math.max(p, 1000)) - 3);
-const radByEsg = (s?: number) => 4 + ((s ?? 50) - 40) / 15;
-
-const esgColor = (s?: number) => {
-  if (s == null) return "#808890";
-  if (s >= 80) return "#2FE0A6";
-  if (s >= 70) return "#7BC678";
-  if (s >= 60) return "#E4C04A";
-  if (s >= 50) return "#E4954A";
-  return "#E4504A";
-};
+const radByEsg = (s?: number) => s == null ? 5 : Math.max(4, 4 + (s - 40) / 15);
 
 function FitOnMount() {
   const map = useMap();
@@ -39,35 +33,31 @@ export type MapMode = "population" | "esg";
 
 interface Props {
   height?: number | string;
-  activeFD: Set<RussianRegion["district"]>;
-  search: string;
   mode: MapMode;
   onSelect: (r: RussianRegion) => void;
-  regions?: EnrichedRussianRegion[];
+  visible: EnrichedRussianRegion[];
+  selectedCode?: string;
 }
 
-export default function RussiaMap({ height = 560, activeFD, search, mode, onSelect, regions }: Props) {
-  const source: EnrichedRussianRegion[] = regions ?? RUSSIA_REGIONS;
-  const q = search.trim().toLowerCase();
-  const visible = source.filter(r =>
-    activeFD.has(r.district) &&
-    (q === "" || r.name.toLowerCase().includes(q) || r.capital.toLowerCase().includes(q))
-  );
-
+export default function RussiaMap({ height = 560, mode, onSelect, visible, selectedCode }: Props) {
+  const { ref: tileRef, eventHandlers: tileEvents, notice } = useBasemap("ru");
   const [geo, setGeo] = useState<FeatureCollection<Geometry, { code: string }> | null>(null);
   useEffect(() => {
     fetch("/geo/russia.geo.json").then(r => r.json()).then(setGeo).catch(() => setGeo(null));
   }, []);
 
-  const byCode = useMemo(() => new Map(source.map(r => [r.code, r])), [source]);
+  const byCode = useMemo(() => new Map(visible.map(r => [r.code, r])), [visible]);
+  const [hover, setHover] = useState<{ code: string; below: boolean } | null>(null);
+  const preview = hover && byCode.get(hover.code);
+  // Leaflet binds polygon hover and click handlers once per layer. Rebind
+  // when the visible set or the colour after a data retry changes.
+  const layerKey = mode + visible.map(r => r.code + (mode === "esg" ? esgColor(r.esgScore) : "")).join(",");
 
   const geoStyle = (feat?: RegionFeature): PathOptions => {
     const r = feat && byCode.get(feat.properties.code);
-    const on = r && activeFD.has(r.district) &&
-      (q === "" || r.name.toLowerCase().includes(q) || r.capital.toLowerCase().includes(q));
     const fill = !r ? "#5A6068" : mode === "esg" ? esgColor(r.esgScore) : FD_FILL[r.district];
     return { fillColor: fill, color: "rgba(255,255,255,0.22)", weight: 0.75,
-             fillOpacity: on ? 0.18 : 0.03, opacity: on ? 0.5 : 0.08 };
+             fillOpacity: r ? 0.18 : 0.03, opacity: r ? 0.5 : 0.08 };
   };
 
   const onEachFeature = (feat: RegionFeature, layer: Layer) => {
@@ -84,6 +74,13 @@ export default function RussiaMap({ height = 560, activeFD, search, mode, onSele
 
   return (
     <div className="map-wrap" style={{ height, position: "relative" }}>
+      {/* Keep the preview in the canvas, away from zoom controls and credits.
+          A Leaflet tooltip centred on the dot clips along either edge. */}
+      {hover && preview && (
+        <div role="tooltip" className="esg-tooltip ru-preview" style={hover.below ? { bottom: 22 } : { top: 10 }}>
+          <RegionTooltipBody region={preview} />
+        </div>
+      )}
       {/* `maxBounds` and no `noWrap`, deliberately and not by oversight.
           B reaches longitude 185 because Chukotka is east of the antimeridian,
           and Leaflet serves that strip from the wrapped copy of the world --
@@ -108,48 +105,42 @@ export default function RussiaMap({ height = 560, activeFD, search, mode, onSele
       >
         <AttributionControl prefix={false} />
         <FitOnMount />
+        <ResizeMap focus={visible.length === 1 ? visible[0] : visible.find(r => r.code === selectedCode)} />
         <TileLayer
+          ref={tileRef}
+          eventHandlers={tileEvents}
           url={TILE_URL}
           attribution={TILE_ATTRIBUTION}
           maxNativeZoom={TILE_MAX_NATIVE_ZOOM}
         />
-        {geo && (
-          <GeoJSON key={`${mode}-${q}-${[...activeFD].join()}`} data={geo} style={geoStyle} onEachFeature={onEachFeature} />
-        )}
+        {/* Late polygon loads and filter changes must never cover point targets. */}
+        <Pane name="region-boundaries" style={{ zIndex: 350 }}>
+          {geo && <GeoJSON key={layerKey} data={geo} style={geoStyle} onEachFeature={onEachFeature} />}
+        </Pane>
         {visible.map(r => {
+          const missing = mode === "esg" && r.esgScore == null;
           const fill = mode === "esg" ? esgColor(r.esgScore) : FD_COLORS[r.district];
           const radius = mode === "esg" ? radByEsg(r.esgScore) : radByPop(r.population);
           return (
             <CircleMarker
-              key={`${r.code}-${mode}`}
+              key={`${r.code}-${mode}-${selectedCode === r.code}`}
+              pane={selectedCode === r.code ? "markerPane" : "overlayPane"}
               center={[r.lat, r.lon]}
               radius={radius}
-              pathOptions={{ fillColor: fill, color: "#fff", weight: 1.25, fillOpacity: 0.9 }}
-              eventHandlers={{ click: () => onSelect(r) }}
-            >
-              <Tooltip direction="top" offset={[0, -6]} className="esg-tooltip">
-                <RegionTooltipBody region={r} />
-              </Tooltip>
-            </CircleMarker>
+              pathOptions={{
+                fillColor: fill, color: "#fff", weight: selectedCode === r.code ? 3 : 1.25,
+                fillOpacity: missing ? 0.4 : 0.9, dashArray: missing ? "3 3" : undefined,
+              }}
+              eventHandlers={{
+                mouseover: ({ containerPoint }) => setHover({ code: r.code, below: containerPoint.y < 120 }),
+                mouseout: () => setHover(null),
+                click: () => { setHover(null); onSelect(r); },
+              }}
+            />
           );
         })}
       </MapContainer>
-      {mode === "esg" && (
-        <div style={{
-          position: "absolute", bottom: 12, right: 12, zIndex: 500,
-          background: "rgba(11,13,15,0.85)", border: "1px solid #1f2225",
-          borderRadius: 8, padding: "8px 10px", fontSize: 11, color: "#e5e7eb",
-          backdropFilter: "blur(6px)", minWidth: 140,
-        }}>
-          <div style={{ opacity: 0.6, marginBottom: 4, fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5 }}>ESG Score</div>
-          <div style={{ height: 8, borderRadius: 4,
-            background: "linear-gradient(90deg, #E4504A 0%, #E4954A 25%, #E4C04A 50%, #7BC678 75%, #2FE0A6 100%)",
-            marginBottom: 4 }} />
-          <div style={{ display: "flex", justifyContent: "space-between", opacity: 0.7, fontSize: 10 }}>
-            <span>0</span><span>50</span><span>100</span>
-          </div>
-        </div>
-      )}
+      {notice}
     </div>
   );
 }

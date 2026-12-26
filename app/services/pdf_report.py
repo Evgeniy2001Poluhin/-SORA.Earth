@@ -1,5 +1,5 @@
 """
-PDF report generator for CSRD/ESRS compliance.
+Project preview and CSRD/ESRS compliance PDF reports.
 Uses reportlab (pure Python, no system deps).
 """
 from io import BytesIO
@@ -48,6 +48,107 @@ def _footer(canvas, doc):
     txt = f"SORA.earth, auto-generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}, page {canvas.getPageNumber()}"
     canvas.drawCentredString(A4[0] / 2, 12 * mm, txt)
     canvas.restoreState()
+
+
+class UnsupportedPreviewText(ValueError):
+    """The preview must never silently drop or substitute project text."""
+
+
+def render_project_preview(project, esg, context, model_version, average) -> bytes:
+    """Render the caller's fresh calculation, without writing a project file to disk."""
+    from html import escape
+    from pathlib import Path
+    from app.services.evaluation_provenance import format_project_number
+    from matplotlib import get_data_path
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    regular, bold = "SoraPreview", "SoraPreviewBold"
+    fonts = Path(get_data_path()) / "fonts" / "ttf"
+    for family, filename in ((regular, "DejaVuSans.ttf"), (bold, "DejaVuSans-Bold.ttf")):
+        if family not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(family, str(fonts / filename)))
+
+    def paragraph(text, size=10, *, strong=False, color=SORA_DARK, before=0):
+        font = bold if strong else regular
+        widths = pdfmetrics.getFont(font).face.charWidths
+        if any(not char.isprintable() or ord(char) not in widths for char in text):
+            raise UnsupportedPreviewText()
+        style = ParagraphStyle("preview", fontName=font, fontSize=size, leading=size * 1.4,
+                               textColor=color, spaceBefore=before, spaceAfter=4)
+        return Paragraph(escape(text), style)
+
+    def heading(text):
+        return paragraph(text, 12, strong=True, color=colors.HexColor("#09644E"), before=9)
+
+    def band(rows):
+        table = Table(rows, colWidths=[(A4[0] - 36 * mm - 12) / 3] * 3)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), SORA_BG),
+            ("LINEBEFORE", (1, 0), (-1, -1), 0.6, SORA_BORDER),
+            ("LEFTPADDING", (0, 0), (-1, -1), 10),
+            ("TOPPADDING", (0, 0), (-1, 0), 9),
+            ("BOTTOMPADDING", (0, -1), (-1, -1), 8),
+        ]))
+        return table
+
+    data = {item["name"]: item for item in context["calculation_values"]}
+    duration = data["duration_factor"]["value"]
+    weights = context["weights"]
+    country = project.region if project.region and project.region != "Europe" else "Country unspecified"
+    category = project.category if "category" in project.model_fields_set else None
+    story = [
+        paragraph("SORA.Earth   /   PROJECT ASSESSMENT     •     PREVIEW", 9, strong=True),
+        paragraph(project.name, 19, strong=True),
+        paragraph(f"{country}    /    {category or 'Category unspecified'}"),
+        Spacer(1, 5),
+        band([
+            [paragraph(label, 9) for label in ("ESG score", "Risk level", "Model estimate")],
+            [paragraph(value, 16, strong=True) for value in (
+                f"{esg['total_score']}/100", esg["risk_level"], f"{esg['success_probability']:.2f}%",
+            )],
+        ]),
+        heading("How to use this estimate"),
+        paragraph("The RandomForest estimate is experimental and unvalidated against independent "
+                  "project outcomes. It cannot confirm success or replace expert review."),
+        paragraph(f"Model version: {model_version}", 9),
+    ]
+    if average is not None:
+        story.append(paragraph(f"Additional comparison: RandomForest and neural network average {average:.2f}%. "
+                               "This average does not determine the risk level.", 9))
+    story.extend([
+        heading("Submitted project inputs"),
+        paragraph(f"Budget: ${format_project_number(project.budget)} USD    /    Duration: {project.duration_months} months"),
+        paragraph(f"CO2 reduction: {format_project_number(project.co2_reduction)} tons/year    /    "
+                  f"Social impact: {format_project_number(project.social_impact)}/10"),
+        heading("Score calculation"),
+        paragraph("    +    ".join(
+            f"{key.title()} {esg[key + '_score']} × {weights[key]:.0%}"
+            for key in ("environment", "social", "economic")
+        )),
+        paragraph(f"The weighted sum is multiplied by {duration} for duration. "
+                  "Components are rounded for display. The estimate is separate from the score.", 9),
+        paragraph(f"Method: {context['methodology_id']}    /    Benchmark: {context['benchmark_country']}", 9),
+        heading("Points to review"),
+    ])
+    for index, recommendation in enumerate(esg["recommendations"], 1):
+        story.append(paragraph(f"{index}. {recommendation}", 9))
+    sources = []
+    for key, label in (("co2_per_capita", "CO2 per capita"), ("gdp_per_capita", "GDP per capita"),
+                       ("hdi", "HDI"), ("renewable_share", "Renewable share of electricity")):
+        field = data[key]
+        period = field["period"] or "year unknown"
+        if key == "renewable_share":
+            period = f"{period}, year varies by country"
+        sources.append(f"{label} - {field['source'] or 'unknown source'}, {period}")
+    story.append(KeepTogether([heading("Benchmark sources"), paragraph("Country data: " + ". ".join(sources), 9)]))
+
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=18*mm, rightMargin=18*mm,
+                            topMargin=15*mm, bottomMargin=18*mm,
+                            title="Project assessment preview", author="SORA.Earth")
+    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
+    return buffer.getvalue()
 
 
 def render_compliance_pdf(project: dict, result: dict) -> bytes:

@@ -9,36 +9,10 @@
  * tour's step text is checked by OnboardingTour.test.tsx, which walks all five
  * steps through the rendered tour.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { HomePage } from "./HomePage";
-
-// Mock three to prevent WebGL errors in jsdom
-vi.mock("three", () => ({
-  Scene: vi.fn(() => ({ add: vi.fn() })),
-  PerspectiveCamera: vi.fn(() => ({ position: { set: vi.fn() }, aspect: 0, updateProjectionMatrix: vi.fn() })),
-  WebGLRenderer: vi.fn(() => ({
-    setSize: vi.fn(),
-    setPixelRatio: vi.fn(),
-    render: vi.fn(),
-    dispose: vi.fn(),
-    domElement: document.createElement("canvas"),
-  })),
-  Mesh: vi.fn(() => ({ add: vi.fn(), position: { set: vi.fn() }, rotation: { y: 0 } })),
-  SphereGeometry: vi.fn(),
-  MeshStandardMaterial: vi.fn(),
-  LineBasicMaterial: vi.fn(),
-  Line: vi.fn(() => ({ add: vi.fn() })),
-  BufferGeometry: vi.fn(() => ({ setFromPoints: vi.fn(() => ({ setFromPoints: vi.fn() })) })),
-  Vector3: vi.fn((x: number, y: number, z: number) => ({ x, y, z })),
-  ShaderMaterial: vi.fn(),
-  MeshBasicMaterial: vi.fn(),
-  AmbientLight: vi.fn(),
-  DirectionalLight: vi.fn(() => ({ position: { set: vi.fn() } })),
-  BackSide: 1,
-  AdditiveBlending: 2,
-}));
 
 function renderHome() {
   return render(
@@ -49,6 +23,7 @@ function renderHome() {
 }
 
 describe("HomePage production claims", () => {
+  afterEach(() => vi.unstubAllEnvs());
   it("has no KPI section", () => {
     const { container } = render(
       <MemoryRouter>
@@ -92,30 +67,45 @@ describe("HomePage production claims", () => {
 
   it("headline says ESG screening for sustainability projects", () => {
     const { container } = renderHome();
-    // The <br/> adds no text, so the two lines read as one run in textContent.
     expect(container.querySelector("h1")?.textContent).toBe(
-      "ESG screening forsustainability projects."
+      "ESG screening for sustainability projects."
     );
   });
 
-  it("hero says a fixed formula scores the figures and the ML estimate is experimental", () => {
+  it.each(["0", "1"])("separates screening from actual outcomes (pilot=%s)", (pilot) => {
+    vi.stubEnv("VITE_CLOSED_PILOT", pilot);
     const { container } = renderHome();
-    expect(container.textContent).toContain(
-      "A fixed formula scores the figures you enter against country benchmarks. Beside it sits an experimental ML success estimate with SHAP explanations. The model learned from an administrative proxy, not from verified project outcomes; it is checked daily for drift, and a retrained model replaces it only after passing a quality gate."
-    );
+    const hero = container.querySelector(".home-hero p");
+    expect(hero).toHaveTextContent("fixed formula");
+    expect(hero).toHaveTextContent("country benchmarks");
+    expect(hero).toHaveTextContent("experimental ML estimate");
+    expect(hero).toHaveTextContent("administrative proxy");
+    expect(hero).toHaveTextContent("has not been validated against actual project outcomes");
+    expect(hero).not.toHaveTextContent(/checked daily|retrained model/i);
+  });
+
+  it("describes the project fields, units and the separate save action", () => {
+    const { container } = renderHome();
+    const first = container.querySelector(".how-step");
+    for (const label of ["name", "category", "country", "USD", "CO₂", "t/yr", "1–10", "months"]) {
+      expect(first).toHaveTextContent(label);
+    }
+    expect(first).not.toHaveTextContent(/six fields/i);
+    expect(container.querySelector(".home-how")).toHaveTextContent("Calculate and save");
   });
 
   it("step 02 says the ESG total is a fixed formula and the probability is unvalidated", () => {
     const { container } = renderHome();
-    expect(container.textContent).toContain(
-      "A fixed formula returns the ESG total and its env/soc/eco breakdown. A RandomForest adds a success probability, unvalidated; the risk level combines the two."
-    );
+    const step = container.querySelectorAll(".how-step")[1];
+    expect(step).toHaveTextContent("formula scores environmental, social and economic factors");
+    expect(step).toHaveTextContent("Risk combines that score with an unvalidated RandomForest estimate");
+    expect(step).toHaveTextContent("When available, SHAP explains");
   });
 
   it("step 03 says the scores are screening indices, not measured outcomes", () => {
     const { container } = renderHome();
     expect(container.textContent).toContain(
-      "Run two projects side by side and see the gap on every axis. The scores are screening indices, not measured outcomes."
+      "Compare two projects side by side. The scores are screening indices, not measured outcomes."
     );
   });
 
@@ -131,5 +121,22 @@ describe("HomePage production claims", () => {
     ]) {
       expect(container.textContent).not.toContain(phrase);
     }
+  });
+});
+
+describe("home actions match the build", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("offers saved projects instead of the blocked API docs in the pilot", () => {
+    vi.stubEnv("VITE_CLOSED_PILOT", "1");
+    const {container} = renderHome();
+    expect(container.querySelector('a[href="/docs"]')).toBeNull();
+    expect(container.querySelector('a[href="/history"]')).toHaveTextContent("Saved evaluations");
+    expect(container.querySelectorAll('a[href="/evaluate"]')).toHaveLength(2);
+    expect(container.querySelector('a[href="/compare"]')).toBeTruthy();
+    expect(container.textContent).not.toContain("checked daily");
+  });
+  it("keeps the docs link outside the pilot", () => {
+    vi.stubEnv("VITE_CLOSED_PILOT", "0");
+    expect(renderHome().container.querySelector('a[href="/docs"]')).toHaveAttribute("rel", "noreferrer");
   });
 });

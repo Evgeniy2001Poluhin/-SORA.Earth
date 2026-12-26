@@ -59,6 +59,8 @@ class Evaluation(Base):
         index=True,
     )
 
+    comparison_note = Column(String(240), nullable=True)
+
     @property
     def variant_of_evaluation_id(self):
         snapshot = self.calculation_provenance
@@ -791,6 +793,42 @@ class User(Base):
         CheckConstraint("password_hash LIKE '$argon2id$%'",
                         name="ck_users_password_argon2id"),
     )
+
+
+class CopilotChat(Base):
+    """Only newly created conversations have a verified owner."""
+
+    __tablename__ = "copilot_chats"
+    id = Column(String(32), primary_key=True)
+    owner_user_id = Column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey("users.id", name="fk_copilot_chats_owner", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    title = Column(String(60), nullable=False)
+    created_at = Column(BigInteger, nullable=False)
+    updated_at = Column(BigInteger, nullable=False)
+    turn_count = Column(Integer, nullable=False)
+
+    __table_args__ = (
+        Index("ix_copilot_chats_owner_updated", "owner_user_id", "updated_at", "id"),
+    )
+
+
+class CopilotTurn(Base):
+    """A question and its response are stored together, in conversation order."""
+
+    __tablename__ = "copilot_turns"
+    chat_id = Column(
+        String(32),
+        sa.ForeignKey("copilot_chats.id", name="fk_copilot_turns_chat", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    turn_no = Column(Integer, primary_key=True)
+    question = Column(Text, nullable=False)
+    answer = Column(Text, nullable=False)
+    citations = Column(JSON, nullable=False)
+    created_at = Column(BigInteger, nullable=False)
 
 
 class ProjectAccessEvent(Base):

@@ -15,6 +15,7 @@ set -euo pipefail
 #                   (default: /Users/evgenijpoluhin/sora_earth_ai_platform/.venv311)
 #   E2E_PG_PORT     host port for PostgreSQL (default 15433)
 #   E2E_CONTAINER   container name (default sora-e2e-integration)
+#   E2E_CLOSED_PILOT  1 to build and test the closed-pilot banner (default 0)
 #   E2E_READY_SECONDS  backend readiness bound (default 240; importing app.main
 #                   loads torch, SHAP and the models)
 
@@ -27,13 +28,14 @@ PG_PORT="${E2E_PG_PORT:-15433}"
 BACKEND_PORT="${E2E_BACKEND_PORT:-18765}"  # never 8000: the development stack owns that
 PG_MODE="${E2E_PG_MODE:-docker}"
 SERVE_ONLY="${E2E_SERVE_ONLY:-0}"
+CLOSED_PILOT="${E2E_CLOSED_PILOT-0}"
 SKIP_BROWSER_INSTALL="${E2E_SKIP_BROWSER_INSTALL:-0}"
 PG_PASSWORD="test2026"
 DATABASE_URL="postgresql://sora:${PG_PASSWORD}@127.0.0.1:${PG_PORT}/sora_earth"
 READY_SECONDS="${E2E_READY_SECONDS:-240}"
 # Validate before making resources. Native mode never opens a PostgreSQL TCP port.
 case "$PG_MODE" in docker|native) ;; *) echo "ERROR: E2E_PG_MODE must be docker or native" >&2; exit 2 ;; esac
-for flag in "$SERVE_ONLY" "$SKIP_BROWSER_INSTALL"; do
+for flag in "$SERVE_ONLY" "$SKIP_BROWSER_INSTALL" "$CLOSED_PILOT"; do
   case "$flag" in 0|1) ;; *) echo "ERROR: flags must be 0 or 1" >&2; exit 2 ;; esac
 done
 for port in "$PG_PORT" "$BACKEND_PORT"; do
@@ -46,6 +48,11 @@ if ! [[ "$READY_SECONDS" =~ ^[0-9]{1,3}$ ]] || [ "$READY_SECONDS" -lt 1 ] || [ "
   echo "ERROR: readiness seconds must be in 1..600" >&2; exit 2
 fi
 LOG_DIR="$(mktemp -d /tmp/sora-e2e-ownership.XXXXXX)"
+# Invalidate earlier success even if setup exits before Playwright starts.
+RUN_ID="${LOG_DIR##*/}"
+if [ "$SERVE_ONLY" = 0 ]; then
+  (cd "$SCRIPT_DIR" && E2E_CLOSED_PILOT="$CLOSED_PILOT" SORA_E2E_RUN_ID="$RUN_ID" node --experimental-strip-types generate-report.ts --begin)
+fi
 UVICORN_LOG="$LOG_DIR/uvicorn.log"
 UVICORN_PID=""
 CREATED_CONTAINER=false
@@ -92,6 +99,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# A missing probe cannot establish that the port is free.
+command -v lsof >/dev/null || { echo "ERROR: lsof is required to verify the backend listener" >&2; exit 2; }
 # Refuse an occupied backend before starting either kind of database.
 if port_in_use "$BACKEND_PORT"; then echo "ERROR: backend port $BACKEND_PORT is in use" >&2; exit 2; fi
 
@@ -148,7 +157,13 @@ cd "$PROJECT_ROOT"
 echo "=== Production SPA build (VITE_API_BASE=/api/v1, mocks off) ==="
 cd "$PROJECT_ROOT/web"
 [ -d node_modules ] || "${SAFE_ENV[@]}" npm ci --no-audit --no-fund --engine-strict=false
-"${SAFE_ENV[@]}" VITE_API_BASE=/api/v1 npm run build > "$LOG_DIR/spa-build.log" 2>&1 \
+# Keep the local rehearsal's bundler pools small on shared developer machines.
+# Do not pass caller environment variables through the clean build environment.
+BUILD_ENV=("${SAFE_ENV[@]}")
+if [ "$PG_MODE" = native ]; then
+  BUILD_ENV+=(RAYON_NUM_THREADS=2 TOKIO_WORKER_THREADS=2)
+fi
+"${BUILD_ENV[@]}" VITE_API_BASE=/api/v1 VITE_CLOSED_PILOT="$CLOSED_PILOT" npm run build > "$LOG_DIR/spa-build.log" 2>&1 \
   || { tail -30 "$LOG_DIR/spa-build.log"; exit 1; }
 if grep -rqF --include='*.js' 'mockEvaluate' "$PROJECT_ROOT/app/static/spa/assets/"; then
   echo "ERROR: the SPA bundle is a mock build"; exit 1
@@ -169,22 +184,39 @@ cd "$PROJECT_ROOT"
 UVICORN_PID=$!
 
 BASE="http://127.0.0.1:$BACKEND_PORT"
+listener_pid() {
+  lsof -nP -t -a -iTCP:"$BACKEND_PORT" -sTCP:LISTEN 2>/dev/null || true
+}
+require_own_listener() {
+  if [ "$1" != "$UVICORN_PID" ]; then
+    echo "ERROR: listener does not match own backend PID" >&2
+    exit 1
+  fi
+}
+probe() {
+  curl -q --noproxy '*' --max-time 2 -sf "$BASE$1"
+}
+
 ready=false
-for _ in $(seq 1 "$READY_SECONDS"); do
+deadline=$((SECONDS + 10#$READY_SECONDS))
+while [ "$SECONDS" -lt "$deadline" ]; do
   if ! kill -0 "$UVICORN_PID" 2>/dev/null; then echo "uvicorn exited"; tail -50 "$UVICORN_LOG"; exit 1; fi
-  if curl -sf "$BASE/health" >/dev/null 2>&1; then ready=true; break; fi
+  listener="$(listener_pid)"
+  if [ -n "$listener" ]; then
+    require_own_listener "$listener"
+    if probe /health >/dev/null 2>&1; then ready=true; break; fi
+  fi
   sleep 1
 done
 [ "$ready" = true ] || { echo "Backend not ready within ${READY_SECONDS} s"; tail -50 "$UVICORN_LOG"; exit 1; }
-# The SPA itself, at every route the suite opens.
+# A partial response may contain the root marker before curl reports an error.
 for route in / /evaluate /history /login; do
-  body="$(curl -sf "$BASE$route" || true)"
-  if ! grep -qi '<div id="root"' <<<"$body"; then
-    echo "ERROR: $route does not serve the SPA"; exit 1
+  require_own_listener "$(listener_pid)"
+  if ! body="$(probe "$route")" || ! grep -qi '<div id="root"' <<<"$body"; then
+    echo "ERROR: $route does not serve the SPA" >&2; exit 1
   fi
 done
-listener="$(lsof -nP -t -a -iTCP:"$BACKEND_PORT" -sTCP:LISTEN 2>/dev/null || true)"
-[ "$listener" = "$UVICORN_PID" ] || { echo "ERROR: listener does not match own backend PID" >&2; exit 1; }
+require_own_listener "$(listener_pid)"
 echo "Backend ready, SPA served; own PID $UVICORN_PID"
 printf '{"backend_pid":%s,"backend_port":%s,"pg_mode":"%s","startup_jobs":false,"synthetic_only":true}\n' "$UVICORN_PID" "$BACKEND_PORT" "$PG_MODE" > "$LOG_DIR/ownership.json"
 if [ "$SERVE_ONLY" = 1 ]; then
@@ -196,6 +228,7 @@ fi
 echo "=== Tests ==="
 cd "$SCRIPT_DIR"
 status=0
-"${SAFE_ENV[@]}" BASE_URL="$BASE" E2E_PYTHON="$PY" npx playwright test || status=$?
-node --experimental-strip-types generate-report.ts
+"${SAFE_ENV[@]}" BASE_URL="$BASE" E2E_PYTHON="$PY" E2E_CLOSED_PILOT="$CLOSED_PILOT" \
+  SORA_E2E_RUN_ID="$RUN_ID" npx playwright test || status=$?
+E2E_CLOSED_PILOT="$CLOSED_PILOT" SORA_E2E_RUN_ID="$RUN_ID" SORA_E2E_RUNNER_EXIT="$status" node --experimental-strip-types generate-report.ts
 exit "$status"

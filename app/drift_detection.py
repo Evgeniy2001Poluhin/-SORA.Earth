@@ -158,6 +158,13 @@ class DriftDetector:
         self._k_obs = "drift:observations"
         self._k_n = "drift:baseline_n"
 
+    def replace_baseline(self, baseline: dict, samples: int):
+        """Publish the measurements and their row count in one Redis command."""
+        self._r.mset({
+            self._k_base: json.dumps(baseline, allow_nan=False),
+            self._k_n: int(samples),
+        })
+
     def set_baseline(self, baseline: dict):
         self._r.set(self._k_base, json.dumps(dict(baseline or {})))
 
@@ -224,7 +231,8 @@ class DriftDetector:
             baseline_mean = float(_base[mean_key])
             baseline_std = float(_base.get(std_key, 0.0) or 0.0)
 
-            if current_mean is None:
+            if (current_mean is None or not np.isfinite(current_mean)
+                    or not np.isfinite(baseline_mean) or not np.isfinite(baseline_std)):
                 feature_results[col] = {
                     "drift": False,
                     "reason": "no numeric observations",
@@ -252,6 +260,18 @@ class DriftDetector:
                 "severity": drift_level.lower(),
             }
 
+        # Enough rows do not imply that any input can be compared with the
+        # baseline. Reuse the unmeasured status consumed by health and alerts.
+        if not any("z_score" in feature for feature in feature_results.values()):
+            return {
+                "status": "insufficient_data",
+                "reason_code": "no_comparable_features",
+                "reason": "no comparable numeric features",
+                "observations": total,
+                "drift_detected": False,
+                "drift_score": 0.0,
+            }
+
         if len(drifted) > 0:
             try:
                 from app.mlflow_tracking import log_drift_event as _lde
@@ -273,7 +293,7 @@ class DriftDetector:
             "timestamp": datetime.utcnow().isoformat(),
             "observations": total,
             "drift_detected": len(drifted) > 0,
-            "drift_score": round(len(drifted) / max(len(feature_results), 1), 2) if feature_results else 0.0,
+            "drift_score": round(len(drifted) / len(feature_results), 2),
             "drifted_features": drifted,
             "features": feature_results,
             "feature_results": feature_results,

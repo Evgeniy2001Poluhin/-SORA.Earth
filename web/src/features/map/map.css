@@ -62,6 +62,12 @@
   border: 1px solid var(--line);
 }
 
+.map-wrap:has(> .basemap-notice){display:flex;flex-direction:column}
+.map-wrap:has(> .basemap-notice)>.leaflet-container{min-height:0;flex:1}
+.basemap-notice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;flex:none;padding:6px 12px;color:var(--text);background:var(--bg-2);border-top:1px solid var(--line-2);font-size:13px;line-height:1.35}
+.basemap-retry{border:1px solid var(--line-2);border-radius:8px;min-height:40px;padding:4px 10px;color:var(--planet);background:var(--bg-1);cursor:pointer;font:inherit}
+.basemap-retry:disabled{opacity:.65;cursor:progress}
+
 /* Map canvas always dark — markers need contrast */
 .leaflet-container {
   background: #0a0c0e;
@@ -124,7 +130,7 @@
   border-bottom: 1px solid var(--line) !important;
   width: 30px !important;
   height: 30px !important;
-  line-height: 30px mportant;
+  line-height: 30px !important;
   font-size: 18px !important;
   font-weight: 600 !important;
   text-align: center !important;
@@ -151,6 +157,18 @@
 }
 .esg-tooltip span { font-weight: 600; text-shadow: 0 1px 2px rgba(0,0,0,0.85); }
 .esg-tooltip::before { display: none !important; }
+.ru-preview {
+  position: absolute;
+  z-index: 750;
+  right: 10px;
+  pointer-events: none;
+  width: max-content;
+  max-width: min(230px, calc(100% - 72px));
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.4;
+}
 
 /* Russia map zoom ttons inside modal */
 .map-wrap .leaflet-control-zoom {
@@ -337,20 +355,161 @@
 
 /* F071/F072: a value that is not measured is shown as such, in the muted tone. */
 .esg-tooltip .tip-nodata { color: #8d9a94 !important; font-style: italic; font-weight: 400 !important; }
-/* F070: the source line. A static reference value is italic and muted, so it
-   does not read like the live figures above it. */
-.esg-tooltip .tip-source { margin-top: 4px; font-size: 11px; }
-.esg-tooltip .tip-source-static { color: #8d9a94 !important; font-style: italic; }
-.esg-tooltip .tip-status { margin-top: 4px; font-size: 11px; color: #b8c4bf !important; }
-.esg-tooltip .tip-missing { margin-top: 6px; font-size: 11px; color: #b8c4bf !important; }
-/* C8 part 3: the reasons a country is incomplete, one per line. */
-.esg-tooltip .tip-reasons { list-style: none; padding-left: 0; margin-top: 6px; }
-.esg-tooltip .tip-reasons li { margin-top: 3px; }
-/* C8 part 3: the pinned-data notice, shown when the earliest expiry is near or past. */
-.map-expiry-notice { color: #b45309; font-weight: 600; }
-/* C8 part 2: each scored input's value, year and source. Wraps, since sources are long. */
-.esg-tooltip .tip-inputs { margin: 6px 0 0; padding: 0; list-style: none; font-size: 11px; color: #b8c4bf !important; max-width: 280px; }
-.esg-tooltip .tip-inputs li { margin-top: 3px; overflow-wrap: anywhere; }
-.esg-tooltip .tip-inputs li span { color: #ffffff !important; font-weight: 600; }
 /* F073: which kind of source the aggregates use, and how many countries. */
 .map-scope { font-size: 12px; opacity: .7; margin: 4px 0 0; }
+
+/* Full source text belongs to the inspector. Leaflet tooltips inherit nowrap. */
+.map-tools,.country-actions,.map-tools label,.world-workspace .tip-name,
+.world-workspace .tip-score,.world-workspace .tip-rows>div{display:flex;align-items:center;gap:10px}
+.map-tools,.country-actions,.world-workspace .tip-rows>div{justify-content:space-between}
+.map-tools{flex-wrap:wrap}
+.map-tools label{font-size:13px;color:var(--muted)}
+.map-tools select,.map-tools button,.country-actions button{background:var(--bg-2);color:var(--text);border:1px solid var(--line-2);border-radius:8px;font:inherit;padding:8px 12px;min-height:40px}
+.map-tools select{width:min(210px,60vw);min-width:0}
+:root[data-theme="light"] .map-tools select{padding-right:34px}
+@media (max-width:540px){.map-tools select{font-size:16px}}
+.map-tools button,.country-actions button{cursor:pointer;font-size:14px}
+.map-tools button:hover,.country-actions button:hover{border-color:var(--planet)}
+.map-coverage{color:var(--text);font-size:14px;margin:6px 0}
+.map-coverage summary{cursor:pointer;width:fit-content;padding:4px 0}
+.map-coverage summary::marker{color:var(--planet)}
+.map-expiry-inputs{display:block;color:var(--text);margin-top:5px}
+.map-expiry-notice{margin:12px 0;padding:10px 14px;border:1px solid var(--line-2);border-left:3px solid var(--sun);color:var(--sun);border-radius:6px;opacity:1;font-size:13px;line-height:1.55}
+.world-workspace{display:flex;align-items:stretch;gap:12px;--map-h:clamp(370px,65vh,610px)}
+.world-stage{position:relative;isolation:isolate;flex:1;min-width:0;height:var(--map-h)}
+.country-preview{position:absolute;z-index:1010;pointer-events:none;width:204px;padding:12px 14px;border:1px solid #35443f;background:#0e1515f7;box-shadow:0 6px 24px #0005;border-radius:12px;color:#f5fbfb;font:13px/1.35 var(--f-sans)}
+.world-workspace .tip-name{font-weight:620;font-size:15px;overflow-wrap:anywhere;line-height:1.2}
+.tip-flag{border-radius:50%;width:9px;height:9px;flex-shrink:0}
+.world-workspace .tip-score{margin:5px 0}
+.tip-score-num{font-size:18px;font-weight:600}
+.tip-score-band,.tip-cta{font-size:12px;color:#b8c5c3}
+.tip-cta{margin-top:7px}
+.tip-scale{height:5px;border-radius:2px;overflow:hidden;background:var(--line-2);margin-bottom:9px}
+.tip-fill{height:100%}
+.world-workspace .tip-rows>div{font-size:13px;line-height:1.55}
+.country-details{flex:0 0 min(340px,37%);max-height:var(--map-h);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line-2);border-radius:var(--r-lg);padding:16px 18px;background:var(--bg-2);overflow-wrap:anywhere;font-size:13px}
+.country-actions{margin-bottom:16px}
+.country-availability{line-height:1.55;color:var(--muted)}
+.country-availability a{display:inline-block}
+.country-availability .map-retry{margin-top:6px}
+.country-actions>button{min-width:40px;font-size:18px;line-height:1}
+.country-actions a{background:var(--planet);color:var(--bg);font-weight:620;border-radius:9px;padding:10px 12px}
+.country-details .tip-name{font-size:20px}
+.country-details .tip-score-band,.tip-inputs,.tip-source,.tip-missing{color:var(--muted)}
+.country-details .tip-score-num{font-size:24px}
+.country-details .tip-rows>div{padding-block:10px;align-items:baseline;border-top:1px solid var(--line-2)}
+.country-details .tip-rows b{font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.country-details .tip-rows small{display:block;color:var(--muted);font-size:12px;line-height:1.45;margin-top:3px;overflow-wrap:anywhere}
+.country-details .tip-nodata{color:var(--muted);font-weight:400}
+.tip-evidence{margin-top:5px;font-size:13px;border-top:1px solid var(--line-2);overflow-wrap:anywhere}
+.tip-evidence summary{color:var(--planet);font-weight:600;cursor:pointer;padding:12px 0}
+.tip-evidence .tip-inputs{margin:0}
+.tip-inputs,.tip-reasons{list-style:none;padding:0;margin:12px 0}
+.tip-inputs li,.tip-reasons li,.tip-source{border-top:1px solid var(--line-2);padding:10px 0;line-height:1.52}
+.tip-input-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px;color:var(--text);font-size:14px;font-weight:600;line-height:1.35}
+.tip-input-heading span::first-letter,.tip-source::first-letter,.tip-deadline::first-letter{text-transform:uppercase}
+.tip-input-heading time{border:1px solid var(--line-2);border-radius:5px;padding:1px 6px;font-size:12px;font-variant-numeric:tabular-nums;flex:none}
+.tip-measure{margin:5px 0;color:var(--text)}
+.tip-measure data{color:var(--planet);font-size:16px;font-weight:620;font-variant-numeric:tabular-nums}
+.tip-citation,.tip-deadline{font-size:12px;line-height:1.5}
+.tip-deadline{display:block;margin-top:3px}
+.tip-deadline time{display:inline-block;font-variant-numeric:tabular-nums}
+.top-list li button::after{content:"";position:absolute;inset:0}
+.top-list li{position:relative}
+.top-list li button{padding:0;text-align:left;background:none;border:0;color:var(--muted);font:inherit;cursor:pointer}
+.top-list li button:focus-visible::after,.country-details:focus-visible{outline:2px solid var(--planet);outline-offset:-2px}
+.top-list li button[aria-pressed=true] b,.top-list li button:hover span{color:var(--planet)}
+.top-list .map-scope{padding:10px 18px}
+@media(max-width:820px){
+  .map-page{padding:0}
+  .world-workspace{display:block;--map-h:clamp(355px,51vh,470px)}
+  .country-details{margin-top:10px;max-height:none}
+  .map-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:8px;padding:12px}
+  .map-legend .legend-item{gap:5px;font-size:12px}
+  .map-stats{grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:8px}
+  .map-stats .stat{min-width:0;padding:12px 10px;overflow-wrap:anywhere}
+  .map-stats .stat b{font-size:19px}
+}
+
+.ru-dialog{--text:#f4f6f8;--muted:#a9b5b9;--line:#25312f;--bg-1:#0c1112;--bg-2:#151c1c;--bg-3:#202927;color:var(--text)}
+.ru-sources{margin:8px 0;padding-left:17px;font-size:13px;overflow-wrap:anywhere;line-height:1.55;color:var(--text)}
+.ru-sources li::marker{color:var(--muted)}
+.ru-note{font-size:12px;color:#aab8b6;margin:6px 0}
+.ru-dialog button{min-height:32px}
+.ru-shell{overflow:auto;overscroll-behavior:contain}
+.ru-shell> :not(.ru-canvas){flex:none}
+.ru-canvas{display:flex;flex:1 0 300px}
+.ru-canvas aside{overflow:auto}
+.ru-canvas aside:focus-visible{outline:2px solid var(--planet);outline-offset:-2px}
+/* Leaflet explicitly exempts only its default overlay from page-wide SVG
+   size limits. The polygon and selected marker panes use the same viewBox. */
+.ru-dialog .leaflet-pane > svg { max-width: none !important; max-height: none !important; }
+.ru-availability{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;padding:8px 16px;color:var(--text);background:var(--bg-2);font-size:13px;line-height:1.45;border-bottom:1px solid var(--line)}
+.ru-availability button{min-height:44px;font-size:14px!important;font-weight:600;color:var(--text)!important;border-color:var(--planet)!important}
+.ru-availability button:hover{background:var(--bg-3)!important}
+@media(max-width:850px){
+  .ru-dialog{padding:8px!important}
+  .ru-dialog>div{height:94dvh!important;max-width:100%}
+  .ru-dialog header,.ru-dialog header>div+div{flex-wrap:wrap;gap:6px!important}
+  .ru-dialog header{padding:10px 12px!important}
+  .ru-dialog header>div+div{width:100%}
+  .ru-dialog input{font-size:16px!important;flex:1 1 155px;min-width:0;width:100%!important}
+  .ru-dialog header+div{padding:8px 12px!important;gap:6px!important}
+  .ru-dialog header+div button{justify-content:center;padding-inline:4px!important;flex:1}
+  .ru-canvas{flex-direction:column;flex:1 0 auto}
+  .ru-canvas>div{flex:1 0 clamp(275px,42dvh,410px)!important;min-height:275px}
+  .ru-canvas aside{width:100%!important;flex:none;border-top:1px solid #293331;overflow:visible}
+}
+@media(max-width:600px){
+  .ru-dialog header+div{display:grid!important;grid-template-columns:repeat(4, minmax(0,1fr))}
+  .ru-dialog header+div button{font-size:11px!important;gap:3px!important}
+}
+
+.ru-scale{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;padding:9px 20px;border-bottom:1px solid var(--line);font-size:12px;font-variant-numeric:tabular-nums}
+.ru-scale i{display:inline-block;width:11px;height:11px;box-sizing:border-box;border:1px dashed #fff;border-radius:50%;margin-right:6px}
+.ru-bands{position:relative;display:flex;flex:0 1 420px;font-size:11px;color:var(--muted)}
+.ru-bands span{border-top:6px solid;padding-top:4px}
+.ru-bands span:first-child{border-top-left-radius:3px}
+.ru-bands span:nth-last-child(2){border-top-right-radius:3px}
+.ru-bands span:last-child{position:absolute;right:0;border-color:transparent}
+@media(max-width:740px){
+  .ru-scale{padding:8px 12px;justify-content:space-between}
+  .ru-bands{order:1;flex:1 1 100%}
+}
+
+.map-recovery {
+  max-width: 580px;
+  margin: clamp(24px, 8vh, 80px) auto;
+  padding: clamp(18px, 4vw, 32px);
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  background: var(--bg-2);
+  color: var(--text);
+}
+.map-recovery h1 { display: flex; align-items: center; gap: 12px; font-size: clamp(20px, 3vw, 26px); margin: 0; }
+.map-recovery svg { flex: none; color: var(--planet); }
+.map-recovery p { margin: 16px 0 0; line-height: 1.55; font-size: 15px; }
+button.map-retry {
+  margin-top: 20px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border: 1px solid var(--planet);
+  border-radius: 10px;
+  background: var(--bg-1);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.map-retry:disabled { border-color: var(--line-2); color: var(--muted); cursor: wait; }
+.map-retry:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.map-retry:hover:enabled { border-color: currentColor; }
+
+.map-regional-access {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-2);
+  font-size: 14px;
+  color: var(--muted);
+}
+.map-regional-access button { min-height: 44px; }

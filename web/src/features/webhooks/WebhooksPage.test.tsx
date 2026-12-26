@@ -1,3 +1,5 @@
+import { ADMIN } from "@/test/utils";
+import { useAuth } from "@/store/auth";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -32,6 +34,8 @@ function stubFetch(
 
 describe("WebhooksPage with TanStack Query", () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
+    useAuth.setState({ user: ADMIN });
     stubFetch((url) => ({ ok: true, status: 200, body: url.includes("/deliveries") ? DELS : SUBS }));
   });
 
@@ -39,7 +43,7 @@ describe("WebhooksPage with TanStack Query", () => {
     renderWithQuery(<WebhooksPage />);
 
     await waitFor(() => expect(screen.getByText("https://hook.example.com/a")).toBeInTheDocument());
-    expect(screen.getByText("Active subscriptions")).toBeInTheDocument();
+    expect(screen.getByRole("heading", {name: "Subscriptions"})).toBeInTheDocument();
     expect(screen.getByText("Recent deliveries")).toBeInTheDocument();
   });
 
@@ -82,7 +86,7 @@ describe("WebhooksPage with TanStack Query", () => {
     stubFetch(() => ({ ok: false, status: 403, body: { detail: "admin token required" } }));
     renderWithQuery(<WebhooksPage />);
 
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("admin token required"));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Administrator access is required"));
     // The empty state alone would be indistinguishable from having no webhooks.
     expect(screen.getByText(/Could not load webhooks/)).toBeInTheDocument();
   });
@@ -117,13 +121,13 @@ describe("WebhooksPage with TanStack Query", () => {
         : { ok: true, status: 200, body: url.includes("/deliveries") ? DELS : SUBS },
     );
     renderWithQuery(<WebhooksPage />);
-    await waitFor(() => expect(screen.getByText("Active subscriptions")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", {name: "Subscriptions"})).toBeInTheDocument());
 
     const box = screen.getByPlaceholderText("https://your-endpoint.com/hook");
     await userEvent.type(box, "http://insecure.example.com/hook");
     await userEvent.click(screen.getByRole("button", { name: "Subscribe" }));
 
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("url must be https"));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Use a valid HTTPS URL"));
     expect(box).toHaveValue("http://insecure.example.com/hook");
     expect(screen.queryByText(/shown once/)).not.toBeInTheDocument();
   });
@@ -131,11 +135,11 @@ describe("WebhooksPage with TanStack Query", () => {
   it("shows the secret once and clears the box when the subscription is accepted", async () => {
     stubFetch((url, method) =>
       method === "POST"
-        ? { ok: true, status: 201, body: { id: 2, secret: "whsec_abc123" } }
+        ? { ok: true, status: 201, body: { ...SUBS[0], url: "https://hook.example.com/b", id: 2, secret: "whsec_abc123" } }
         : { ok: true, status: 200, body: url.includes("/deliveries") ? DELS : SUBS },
     );
     renderWithQuery(<WebhooksPage />);
-    await waitFor(() => expect(screen.getByText("Active subscriptions")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", {name: "Subscriptions"})).toBeInTheDocument());
 
     const box = screen.getByPlaceholderText("https://your-endpoint.com/hook");
     await userEvent.type(box, "https://hook.example.com/b");
@@ -144,6 +148,8 @@ describe("WebhooksPage with TanStack Query", () => {
     await waitFor(() => expect(screen.getByText("whsec_abc123")).toBeInTheDocument());
     expect(box).toHaveValue("");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", {name:"Hide secret"}));
+    expect(screen.queryByText("whsec_abc123")).toBeNull();
   });
 
   it("does not present a missing secret as a secret", async () => {
@@ -153,12 +159,13 @@ describe("WebhooksPage with TanStack Query", () => {
         : { ok: true, status: 200, body: url.includes("/deliveries") ? DELS : SUBS },
     );
     renderWithQuery(<WebhooksPage />);
-    await waitFor(() => expect(screen.getByText("Active subscriptions")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", {name: "Subscriptions"})).toBeInTheDocument());
 
     await userEvent.type(screen.getByPlaceholderText("https://your-endpoint.com/hook"), "https://h.example/c");
     await userEvent.click(screen.getByRole("button", { name: "Subscribe" }));
 
-    await waitFor(() => expect(screen.getByPlaceholderText("https://your-endpoint.com/hook")).toHaveValue(""));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/creation unconfirmed/i);
+    expect(screen.getByLabelText("Webhook destination")).toHaveValue("https://h.example/c");
     expect(screen.queryByText(/shown once/)).not.toBeInTheDocument();
   });
 
@@ -171,9 +178,10 @@ describe("WebhooksPage with TanStack Query", () => {
     renderWithQuery(<WebhooksPage />);
     await waitFor(() => expect(screen.getByText("https://hook.example.com/a")).toBeInTheDocument());
 
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
     await userEvent.click(screen.getByRole("button", { name: "delete" }));
 
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("no such subscription"));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Subscription not found"));
   });
 
   it("falls back to the status when a refusal carries no detail", async () => {
@@ -185,6 +193,7 @@ describe("WebhooksPage with TanStack Query", () => {
     renderWithQuery(<WebhooksPage />);
     await waitFor(() => expect(screen.getByText("https://hook.example.com/a")).toBeInTheDocument());
 
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
     await userEvent.click(screen.getByRole("button", { name: "delete" }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("502"));
@@ -192,7 +201,7 @@ describe("WebhooksPage with TanStack Query", () => {
 
   it("disables Subscribe until a url is entered", async () => {
     renderWithQuery(<WebhooksPage />);
-    await waitFor(() => expect(screen.getByText("Active subscriptions")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", {name: "Subscriptions"})).toBeInTheDocument());
 
     expect(screen.getByRole("button", { name: "Subscribe" })).toBeDisabled();
   });
@@ -206,5 +215,64 @@ describe("WebhooksPage with TanStack Query", () => {
     expect(alert.textContent).toContain("Could not load webhooks: Sign in to view webhook subscriptions");
     expect(screen.queryByText("No subscriptions yet")).not.toBeInTheDocument();
     expect(screen.getAllByText(/unavailable/)).toHaveLength(2);
+  });
+
+  it("does not issue DELETE when the administrator cancels", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+    renderWithQuery(<WebhooksPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "delete" }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("#1"));
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(0);
+    expect(screen.getByText(SUBS[0].url)).toBeVisible();
+  });
+
+  it.each([{deleted: 2}, {deleted: true}, {}, null])("refuses an ambiguous deletion %j", async body => {
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    stubFetch((url, method) => ({
+      ok: true, status: 200, body: method === "DELETE" ? body : url.endsWith("/deliveries") ? DELS : SUBS,
+    }));
+    renderWithQuery(<WebhooksPage />);
+    await userEvent.click(await screen.findByRole("button", { name: "delete" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/deletion unconfirmed/i);
+    await userEvent.click(screen.getByRole("button", { name: "Refresh subscriptions" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("refreshes the list on a confirmed deletion", async () => {
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    let deleted = false;
+    stubFetch((url, method) => {
+      if (method === "DELETE") {
+        deleted = true;
+        return {ok:true, status:200, body:{deleted:1}};
+      }
+      return {ok:true, status:200, body:url.endsWith("/deliveries") ? DELS : deleted ? [] : SUBS};
+    });
+    renderWithQuery(<WebhooksPage />);
+    await userEvent.click(await screen.findByRole("button", {name:"delete"}));
+    expect(await screen.findByText("No subscriptions yet")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    [200, {id:0}], [200, {secret:"  "}], [200, {url:"https://other.example/"}],
+    [200, {active:false}], [200, {event_type:"other"}], [202, {}], [206, {}],
+  ] as const)("keeps the input for an invalid receipt %i %j", async (status, partial) => {
+    const destination = "https://hook.example.com/b";
+    stubFetch((url, method) => method === "POST"
+      ? {ok:true, status, body:{...SUBS[0], id:2, url:destination, secret:"untrusted-value", ...partial}}
+      : {ok:true, status:200, body:url.endsWith("/deliveries") ? DELS : SUBS});
+    renderWithQuery(<WebhooksPage />);
+    const input = screen.getByLabelText("Webhook destination");
+    await userEvent.type(input, destination);
+    await userEvent.click(screen.getByRole("button", {name:"Subscribe"}));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/creation unconfirmed/i);
+    expect(input).toHaveValue(destination);
+    expect(screen.queryByText("untrusted-value")).toBeNull();
+    expect(screen.getByRole("button", {name:"Subscribe"})).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh subscriptions" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
 });

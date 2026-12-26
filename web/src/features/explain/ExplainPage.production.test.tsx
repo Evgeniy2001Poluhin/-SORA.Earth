@@ -11,7 +11,8 @@
  * server never answered is precisely the #216 failure in a new place.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -39,15 +40,20 @@ const SERVER_EXPLANATION = {
   ],
 };
 
+// One transparent 1×1 PNG. The production route never returns SVG.
+const PNG = Uint8Array.from(atob(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+), c => c.charCodeAt(0));
+
 /** The page fires two requests at once. Answering them by URL keeps the
  *  waterfall an image and the explanation JSON, as in production. */
 function stubExplainEndpoints(payload: unknown = SERVER_EXPLANATION) {
   const stub = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("waterfall")) {
-      return new Response("<svg xmlns='http://www.w3.org/2000/svg'/>", {
+      return new Response(PNG, {
         status: 200,
-        headers: { "content-type": "image/svg+xml" },
+        headers: { "content-type": "image/png" },
       });
     }
     return new Response(JSON.stringify(payload), {
@@ -58,6 +64,11 @@ function stubExplainEndpoints(payload: unknown = SERVER_EXPLANATION) {
   globalThis.fetch = stub as unknown as typeof fetch;
   return stub;
 }
+
+beforeEach(() => {
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: vi.fn(() => "blob:test") });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: vi.fn() });
+});
 
 describe("the guard on these tests", () => {
   it("really is in production mode", () => {
@@ -133,8 +144,6 @@ describe("SHAP explain on the production path", () => {
   });
 
   it("leaves no attribution on the page when the request fails", async () => {
-    // The component's half: `onError` shows a toast and never calls setJson,
-    // so the empty state must survive a failed explain.
     stubStatus(500);
     const user = userEvent.setup();
     renderWithQuery(<ExplainPage />);
@@ -158,9 +167,115 @@ const valueFor = (feature: string) =>
 describe("ExplainPage: what the numbers and labels claim", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    // jsdom has no object-URL support, and the page needs it to show the image.
-    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: vi.fn(() => "blob:test") });
-    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: vi.fn() });
+  });
+
+  it("keeps the ensemble scale endpoints and reports a decode failure only for the forest", async () => {
+    stubExplainEndpoints({ ...SERVER_EXPLANATION, prediction: 1, prediction_proba: 1, base_value: 0 });
+    renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    fireEvent.error(await screen.findByAltText("SHAP waterfall"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Random forest image unavailable");
+    expect(screen.queryByAltText("SHAP waterfall")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Enlarge random forest chart" })).toBeNull();
+    expect(screen.getByText("1.000")).toBeInTheDocument();
+    expect(screen.getByText("0.000")).toBeInTheDocument();
+    expect(screen.getByText("server_side_feature_a")).toBeInTheDocument();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
+  });
+
+  it("enlarges the current image locally and drops it on edit", async () => {
+    const stub = stubExplainEndpoints();
+    const { container } = renderWithQuery(<ExplainPage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "MED" }));
+    const preview = await screen.findByAltText("SHAP waterfall");
+    const open = screen.getByRole("button", { name: "Enlarge random forest chart" });
+    const dialog = container.querySelector("dialog")!;
+    // jsdom does not model native modal focus or Escape handling.
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => { dialog.removeAttribute("open"); fireEvent(dialog, new Event("close")); };
+    await user.click(open);
+    const chart = screen.getByRole("dialog", { name: "Random forest · SHAP waterfall" });
+    expect(preview).toHaveAttribute("src", "blob:test");
+    expect(chart.querySelector("img")).toHaveAttribute("src", preview.getAttribute("src"));
+    const viewport = screen.getByRole("region", { name: /Full-size chart/ });
+    Object.defineProperties(viewport, { clientWidth: { value: 300 }, scrollWidth: { value: 1187 } });
+    fireEvent.keyDown(viewport, { key: "ArrowRight" });
+    expect(viewport.scrollLeft).toBe(100);
+    fireEvent.keyDown(viewport, { key: "ArrowLeft", altKey: true });
+    expect(viewport.scrollLeft).toBe(100);
+    fireEvent.keyDown(viewport, { key: "ArrowLeft" });
+    expect(viewport.scrollLeft).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(chart).not.toHaveAttribute("open");
+    expect(callsOf(stub)).toHaveLength(2);
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText("Budget USD"), { target: { value: "500" } });
+    expect(container.querySelector("dialog")).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
+    expect(open).not.toBeInTheDocument();
+  });
+
+  it("labels model inputs without losing feature identifiers", async () => {
+    stubExplainEndpoints({ ...SERVER_EXPLANATION, top_contributions: [
+      { feature: "country_gdp_per_capita", shap_value: 0.1 },
+      { feature: "duration_months", shap_value: 0.095 },
+      { feature: "new_metric", shap_value: 0.014 },
+    ] });
+    renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await screen.findByText("new_metric");
+    expect(screen.getByText("GDP per capita input")).toHaveAttribute("title", "country_gdp_per_capita");
+    expect(screen.getByText("Project duration")).toHaveAttribute("title", "duration_months");
+  });
+
+  it("distinguishes the forest waterfall from the ensemble estimate and its fixed defaults", async () => {
+    stubExplainEndpoints();
+    renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    const image = await screen.findByAltText("SHAP waterfall");
+    expect(image.closest(".explain-img-wrap")).toHaveTextContent("Random forest");
+    expect(screen.getByText(/Ensemble v2.*Top contributions/)).toBeInTheDocument();
+    expect(screen.getByText("0.611").closest(".kpi")).toHaveTextContent("Ensemble v2 probability (0–1)");
+    expect(screen.getByText(/Solar Energy.*Europe/)).toBeInTheDocument();
+    expect(screen.getByText(/unvalidated/i)).toBeInTheDocument();
+  });
+
+  it.each([
+    { prediction: 1.0001 }, { base_value: -0.0001 }, { prediction: "0.61" }, { base_value: null },
+    { prediction_proba: 0.6 }, { top_contributions: [null] }, { top_contributions: {} },
+    { top_contributions: [{ feature: "budget", shap_value: "0.5" }] },
+  ])("rejects malformed or contradictory ensemble response %#", async overrides => {
+    stubExplainEndpoints({ ...SERVER_EXPLANATION, ...overrides });
+    renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Explanation unavailable");
+    expect(screen.queryByText("server_side_feature_a")).toBeNull();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["json", 202, "application/json"], ["json", 206, "application/json"],
+    ["json", 200, "application/json"], ["image", 200, "image/png"],
+    ["image", 206, "image/png"], ["image", 202, "image/png"],
+    ["html", 200, "text/html"], ["blank", 200, "image/png"],
+    ["truncated", 200, "image/png"], ["wrong", 200, "image/png"],
+  ] as const)("refuses an incomplete pair %s %i %s", async (part, status, type) => {
+    const normal = stubExplainEndpoints();
+    globalThis.fetch = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).includes("waterfall") === (part === "json")) return normal(url);
+      const headers = new Headers({ "content-type": type });
+      if (status === 200 && (part === "image" || part === "json")) headers.set("Content-Range", "bytes 0-5/80");
+      const content = part === "json" ? JSON.stringify(SERVER_EXPLANATION)
+        : part === "blank" ? "" : part === "truncated" ? PNG.slice(0, -1) : part === "wrong" ? "x".repeat(90) : PNG;
+      return new Response(content, { status, headers });
+    }) as typeof fetch;
+    const { queryClient } = renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(screen.queryByText("server_side_feature_a")).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Explanation unavailable");
   });
 
   // F025: the subtitle's fixed latency figures are not measured on anything shown.
@@ -187,6 +302,40 @@ describe("ExplainPage: what the numbers and labels claim", () => {
   });
 
   // F027: a SHAP value the server did not send is unknown, not zero; a real zero is zero.
+  it.each([
+    [0.99989, 0.99999, ["0.99989", "0.99999", "-0.0001"]],
+    [0.0002, 0.0001, ["0.0002", "0.0001", "+0.0001"]],
+    [0.50111, 0.50112, ["0.50111", "0.50112", "-0.00001"]],
+    [0.0000001, 0, ["<0.000001", "0.000", "+1.0e-7"]],
+    [0.9999999, 1, [">0.999999", "1.000", "-1.0e-7"]],
+    [0.4, 0.4, ["0.400", "0.400", "0.000"]],
+  ] as const)("distinguishes a small effect from a zero at %s", async (prediction, baseline, expected) => {
+    stubExplainEndpoints({
+      prediction, base_value: baseline,
+      top_contributions: [
+        { feature: "tiny_gain", shap_value: 0.0001 },
+        { feature: "tiny_loss", shap_value: -0.0002 },
+        { feature: "no_effect", shap_value: 0 },
+        { feature: "unknown", shap_value: null },
+      ],
+    });
+    const { container } = renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await screen.findByText("tiny_gain");
+    expect([...container.querySelectorAll(".kpi-val")].map(el => el.textContent)).toEqual(expected);
+    expect(valueFor("tiny_gain")).toBe("+0.0001");
+    expect(valueFor("tiny_loss")).toBe("-0.0002");
+    expect(valueFor("no_effect")).toBe("0.000");
+    expect(valueFor("unknown")).toBe("—");
+    const color = (feature: string) => screen.getByText(feature).closest(".contrib-row")!
+      .querySelector<HTMLElement>(".contrib-val")!.style.color;
+    expect(color("no_effect")).not.toBe(color("tiny_gain"));
+    expect(color("no_effect")).not.toBe(color("tiny_loss"));
+    const fills = container.querySelectorAll<HTMLElement>(".contrib-fill");
+    expect([...fills].map(el => el.style.width)).toEqual(["50%", "100%", "0%", "0%"]);
+    expect(fills[0].style.background).not.toBe(fills[1].style.background);
+  });
+
   it("shows a missing SHAP value as a dash, never as 0.000, and keeps a real 0", async () => {
     stubExplainEndpoints({
       prediction: 0.611,
@@ -215,8 +364,6 @@ describe("the waterfall belongs to the session that asked for it", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     seedSession(ANALYST, "tok-ana");
-    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: vi.fn(() => "blob:test") });
-    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: vi.fn() });
   });
 
   it("carries the session's Bearer, so a signed-in waterfall stays out of the shared PNG cache", async () => {
@@ -241,13 +388,104 @@ describe("the waterfall belongs to the session that asked for it", () => {
 
     await act(async () => { await useAuth.getState().logout(); });
     await act(async () => {
-      image.resolve(new Response("<svg xmlns='http://www.w3.org/2000/svg'/>", { status: 200, headers: { "content-type": "image/svg+xml" } }));
+      image.resolve(new Response(PNG, { status: 200, headers: { "content-type": "image/png" } }));
       await new Promise((r) => setTimeout(r, 30));
     });
 
     expect(URL.createObjectURL).not.toHaveBeenCalled();
     expect(screen.queryByAltText("SHAP waterfall")).toBeNull();
     expect(screen.queryByText("server_side_feature_a")).toBeNull();
+  });
+
+  it.each([
+    ["Budget USD", "budget", "999", "1250.25"],
+    ["CO2 t/y", "co2_reduction", "10001", "0"],
+    ["Social (0-10)", "social_impact", "10.1", "0"],
+    ["Duration mo.", "duration_months", "121", "120"],
+  ])("blocks both requests for missing and out-of-bounds %s", async (label, key, invalid, valid) => {
+    const stub = stubExplainEndpoints();
+    renderWithQuery(<ExplainPage />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText(label);
+    const submit = screen.getByRole("button", { name: "Explain" });
+    for (const value of ["", invalid]) {
+      fireEvent.change(input, { target: { value } });
+      await user.click(submit);
+      expect(callsOf(stub)).toHaveLength(0);
+      expect(input).toBeInvalid();
+    }
+    fireEvent.change(input, { target: { value: valid } });
+    expect(input).toBeValid();
+    await user.click(submit);
+    await screen.findByText("server_side_feature_a");
+    expect(callsOf(stub)).toHaveLength(2);
+    for (const call of callsOf(stub)) expect(call.body).toMatchObject({ [key]: Number(valid) });
+  });
+
+  it("discards the offline click and only sends a fresh pair after explicit submission", async () => {
+    const stub = stubExplainEndpoints();
+    const { queryClient } = renderWithQuery(<ExplainPage />);
+    try {
+      onlineManager.setOnline(false);
+      await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(callsOf(stub)).toHaveLength(0);
+    expect(screen.getByRole("alert")).toHaveTextContent("offline");
+    fireEvent.change(screen.getByLabelText("Budget USD"), { target: { value: "42000" } });
+    await userEvent.click(screen.getByRole("button", { name: "Explain" }));
+    await screen.findByText("server_side_feature_a");
+    expect(callsOf(stub).map(c => c.body)).toEqual([
+      expect.objectContaining({ budget: 42000 }), expect.objectContaining({ budget: 42000 }),
+    ]);
+  });
+
+  it("withdraws the whole explanation on edit and revokes its image exactly once", async () => {
+    const stub = stubExplainEndpoints();
+    const { container, unmount } = renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await screen.findByAltText("SHAP waterfall");
+    fireEvent.change(screen.getByLabelText("Budget USD"), { target: { value: "80000" } });
+    expect(screen.queryByText("server_side_feature_a")).toBeNull();
+    expect(screen.queryByAltText("SHAP waterfall")).toBeNull();
+    expect(container.querySelector(".elapsed-pill")).toBeNull();
+    expect(screen.queryByText("0.611")).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
+    expect(callsOf(stub)).toHaveLength(2);
+    unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["json", "image"])("ignores late %s after the user edits a pending explanation", async part => {
+    const delayed = deferred<Response>();
+    const normal = stubExplainEndpoints();
+    const stub = vi.fn(async (url: RequestInfo | URL) =>
+      String(url).includes("waterfall") === (part === "image") ? delayed.promise : normal(url));
+    globalThis.fetch = stub as typeof fetch;
+    const { queryClient } = renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await waitFor(() => expect(stub).toHaveBeenCalledTimes(2));
+    fireEvent.change(screen.getByLabelText("CO2 t/y"), { target: { value: "0" } });
+    await act(async () => delayed.resolve(await normal(part === "image" ? "waterfall" : "local")));
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(screen.queryByText("server_side_feature_a")).toBeNull();
+    expect(stub).toHaveBeenCalledTimes(2);
+  });
+
+  it("never relabels a previous explanation after another preset fails", async () => {
+    stubExplainEndpoints();
+    renderWithQuery(<ExplainPage />);
+    await userEvent.click(screen.getByRole("button", { name: "MED" }));
+    await screen.findByAltText("SHAP waterfall");
+    stubStatus(500);
+    await userEvent.click(screen.getByRole("button", { name: "BIG" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Explanation unavailable");
+    expect(screen.queryByText("server_side_feature_a")).toBeNull();
+    expect(screen.queryByAltText("SHAP waterfall")).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
   });
 
   it("revokes its object URL when the page goes", async () => {
@@ -259,4 +497,90 @@ describe("the waterfall belongs to the session that asked for it", () => {
     unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
   });
+});
+
+describe("bounded explanation pair", () => {
+  it.each(["json headers", "png headers", "json body", "png body"])(
+    "stops waiting for %s and accepts only a new pair", async part => {
+      vi.useFakeTimers();
+      const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      const held = deferred<void>();
+      const normal = stubExplainEndpoints();
+      const stub = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const image = String(url).includes("waterfall");
+        const response = await normal(url);
+        if (JSON.parse(String(init?.body)).budget === 5000 && image === part.startsWith("png")) {
+          // Deliberately ignore cancellation, including during a body read.
+          if (part.endsWith("headers")) await held.promise;
+          else if (image) {
+            const bytes = await response.arrayBuffer();
+            vi.spyOn(response, "arrayBuffer").mockReturnValue(held.promise.then(() => bytes));
+          } else {
+            vi.spyOn(response, "json").mockReturnValue(held.promise.then(() => ({
+              ...SERVER_EXPLANATION, prediction: 0.99,
+            })));
+          }
+        }
+        return response;
+      });
+      globalThis.fetch = stub as typeof fetch;
+      try {
+        renderWithQuery(<ExplainPage />);
+        fireEvent.click(screen.getByRole("button", { name: "WEAK" }));
+        await advance(9999);
+        expect(screen.getByRole("button", { name: "Computing..." })).toBeDisabled();
+        expect(stub).toHaveBeenCalledTimes(2);
+        expect(stub.mock.calls.every(([, options]) => options?.signal?.aborted === false)).toBe(true);
+        await advance(51);
+        expect(screen.getByRole("alert")).toHaveTextContent("Explanation timed out");
+        expect(screen.getByRole("button", { name: "Explain" })).toBeEnabled();
+        expect(stub.mock.calls.every(([, options]) => options?.signal?.aborted)).toBe(true);
+        expect(screen.queryByText("server_side_feature_a")).toBeNull();
+        expect(URL.createObjectURL).not.toHaveBeenCalled();
+        await advance(20000);
+        expect(stub).toHaveBeenCalledTimes(2);
+        fireEvent.click(screen.getByRole("button", { name: "MED" }));
+        await advance(50);
+        expect(screen.getByText("server_side_feature_a")).toBeInTheDocument();
+        held.resolve();
+        await advance(50);
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+        expect(stub).toHaveBeenCalledTimes(4);
+      } finally {
+        held.resolve();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["edit", "preset", "unmount", "failed image"])(
+    "cancels the unfinished request on %s", async reason => {
+      const normal = stubExplainEndpoints();
+      const held = deferred<void>();
+      const stub = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (JSON.parse(String(init?.body)).budget === 5000) {
+          if (reason === "failed image" && String(url).includes("waterfall")) {
+            return new Response(null, { status: 503 });
+          }
+          await held.promise;
+        }
+        return normal(url);
+      });
+      globalThis.fetch = stub as typeof fetch;
+      const { unmount, queryClient } = renderWithQuery(<ExplainPage />);
+      await userEvent.click(screen.getByRole("button", { name: "WEAK" }));
+      await waitFor(() => expect(stub).toHaveBeenCalledTimes(2));
+      if (reason === "edit") fireEvent.change(screen.getByLabelText("Budget USD"), { target: { value: "42000" } });
+      if (reason === "preset") await userEvent.click(screen.getByRole("button", { name: "MED" }));
+      if (reason === "unmount") unmount();
+      if (reason === "failed image") expect(await screen.findByRole("alert")).toHaveTextContent("Explanation unavailable");
+      const aborted = stub.mock.calls.slice(0, 2).every(([, options]) => options?.signal?.aborted);
+      await act(async () => held.resolve());
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      expect(aborted).toBe(true);
+      expect(URL.createObjectURL).toHaveBeenCalledTimes(reason === "preset" ? 1 : 0);
+      if (reason === "preset") expect(screen.getByText("server_side_feature_a")).toBeInTheDocument();
+    },
+  );
 });

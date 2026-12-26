@@ -11,8 +11,8 @@
  * timer runs, which is what a sleeping machine does), and asserts the text the reader would see.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render } from "@testing-library/react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
 import { createAppQueryClient } from "@/app/queryClient";
@@ -154,6 +154,69 @@ afterEach(() => {
 });
 
 describe("MapPage across an expiry (C8 part 4)", () => {
+  it("waits offline before the first read, without reporting a malformed answer", async () => {
+    startClock("2026-12-31T23:59:30Z");
+    respond = () => json(payload([SWEDEN_EXPIRES]));
+    try {
+      onlineManager.setOnline(false);
+      const { container } = renderMap();
+      await settle();
+      expect(mapCalls).toBe(0);
+      expect(container.querySelector('[role="status"]')).toHaveTextContent("Offline");
+      expect(text(container)).not.toMatch(/incomplete|unavailable|0 countries/);
+      expect(container.querySelector(".map-stats")).toBeNull();
+
+      await act(async () => { onlineManager.setOnline(true); });
+      await settle();
+      expect(mapCalls).toBe(1);
+      expect(text(container)).toContain("top: 81.5");
+      expect(text(container)).not.toContain("Offline");
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+  });
+
+  it("withholds the expired selection offline and refreshes once on reconnect", async () => {
+    startClock("2026-12-31T23:59:50Z");
+    const fresh = { ...SWEDEN_EXPIRES, esg: 75, band: "advanced", earliest_expiry: "2027-06-01" };
+    respond = n => n === 1 ? json(payload([SWEDEN_EXPIRES, CHILE_LATER]))
+      : json({ ...payload([fresh, CHILE_LATER]), earliest_expiry: "2027-06-01" });
+    const { container } = renderMap();
+    await settle();
+    const picker = screen.getByRole("combobox", { name: /Country/ });
+    fireEvent.change(picker, { target: { value: "SE" } });
+    const panel = screen.getByRole("complementary", { name: "Country details" });
+    expect(panel).toHaveTextContent("81.5");
+    try {
+      await act(async () => { onlineManager.setOnline(false); });
+      await advance(15 * SECOND);
+      await settle();
+      expect(mapCalls).toBe(1);
+      expect(screen.getByRole("status")).toHaveTextContent(/Offline.*2027-01-01/);
+      expect(text(container)).not.toMatch(/81\.5|being refreshed/);
+      expect(panel).toHaveTextContent(/withheld/i);
+      expect(statValue(container, "leaders")).toBe("0");
+      expect(statValue(container, "avg ESG")).toBe("63");
+      expect(topNames(container)).toEqual(["Chile"]);
+      expect(markerFills(container)).toEqual([NEUTRAL_COLOR, BAND_COLOR.developing]);
+      await advance(2 * MINUTE);
+      await settle();
+      expect(mapCalls).toBe(1);
+      await act(async () => { onlineManager.setOnline(true); });
+      await settle();
+      expect(mapCalls).toBe(2);
+      expect(topNames(container)).toEqual(["Sweden", "Chile"]);
+      expect(picker).toHaveValue("SE");
+      expect(panel).toHaveTextContent("75");
+      expect(text(container)).not.toContain("Offline");
+      await advance(MINUTE);
+      await settle();
+      expect(mapCalls).toBe(2);
+    } finally {
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+  });
+
   it("(a) withholds a score at the expiry without a remount, refetches, and shows the server's answer", async () => {
     startClock("2026-12-31T23:59:50Z");
     const refresh = deferred<Response>();

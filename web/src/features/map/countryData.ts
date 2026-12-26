@@ -121,13 +121,14 @@ const DECIMALS: Record<string, number> = {
 };
 
 /** One scored input as a tooltip line: its value and unit, its year, its source, and when it expires. */
-export function describeInput(key: string, p: InputProvenance): { label: string; text: string } {
+export function describeInput(key: string, p: InputProvenance): { label: string; value: string; text: string } {
   const decimals = DECIMALS[key] ?? 2;
   const value = Number.isFinite(p.value) ? p.value.toFixed(decimals) : "no value";
   const unit = p.unit ? ` ${p.unit}` : "";
   const expiry = p.expires_at ? `, usable until ${p.expires_at}` : "";
   return {
     label: INPUT_LABELS[key] ?? key,
+    value,
     text: `${value}${unit}, ${p.year}, ${p.source}${expiry}`,
   };
 }
@@ -140,11 +141,16 @@ export function reasonSentence(key: string, reason: InputReason): string {
   if (reason.code === "no_observation") {
     return `${label}: no observation in the pinned source`;
   }
-  if (reason.code === "too_old" && reason.year !== undefined) {
+  if (reason.code === "table_unavailable") return `${label}: reference table unavailable`;
+  if (reason.code === "too_old") {
+    if (!reason.year) return `${label}: observation too old`;
+    if (reason.age_years == null || reason.max_age_years == null) {
+      return `${label}: observation too old (${reason.year})`;
+    }
     return `${label}: observation too old (${reason.year}, ${reason.age_years} years old; `
       + `the limit is ${reason.max_age_years} years)`;
   }
-  return `${label}: ${reason.text ?? reason.code}`;
+  return `${label}: ${reason.text?.trim() || "input unavailable"}`;
 }
 
 const DAY_MS = 86_400_000;
@@ -249,16 +255,39 @@ export function expiredSinceFetch(dates: readonly string[], nowMs: number, fetch
  *  the date is further off than `noticeDays` (default 60), or there is no date. `days` is negative
  *  once the expiry has passed. */
 export function expiryNoticeText(earliest: string | null | undefined, nowMs: number,
-  noticeDays?: number | null): string | null {
+  noticeDays?: number | null, impact?: string): string | null {
   const days = utcDaysUntil(earliest, nowMs);
   if (days === null || days > (noticeDays ?? DEFAULT_EXPIRY_NOTICE_DAYS)) return null;
-  if (days < 0) {
-    return `The pinned data expired on ${earliest}. Every country that needs an expired input is incomplete. `
-      + "A newer snapshot must be pinned before scores return.";
+  if (days <= 0) {
+    return `The pinned data expired on ${earliest} at 00:00 UTC. Countries that need expired inputs remain incomplete until the data is updated.`;
   }
-  const when = days === 0 ? "today" : days === 1 ? "in 1 day" : `in ${days} days`;
+  const when = days === 1 ? "in 1 day" : `in ${days} days`;
+  if (impact) return `The pinned data expires on ${earliest}, ${when}. ${impact}`;
   return `The pinned data expires on ${earliest}, ${when}. Scores that need an expired input go incomplete then. `
     + "A newer snapshot must be pinned before that date.";
+}
+
+/** Count a score once even when several of its required observations expire together.
+ *  Older replies may lack dates. Only claim the coverage loss we can establish. */
+export function expiryImpact(countries: MapCountry[], date: string | null | undefined, nowMs: number) {
+  const days = utcDaysUntil(date, nowMs);
+  if (!date || days === null) return null;
+  const scored = countries.filter(c => scoreOf(c) !== null);
+  const due = scored.filter(c => c.earliest_expiry === date);
+  const inputs = INPUT_ORDER.filter(key =>
+    due.some(c => c.inputs?.[key]?.expires_at === date) ||
+    (days <= 0 && countries.some(c => {
+      const reason = c.input_reasons?.[key];
+      return reason?.code === "too_old" && reason.expires_at === date;
+    })),
+  ).map(key => INPUT_LABELS[key]);
+  let impact = "";
+  if (days > 0 && due.length) {
+    const prefix = scored.some(c => !c.earliest_expiry) ? "at least " : "";
+    const count = scored.length === 1 ? "the only current score" : `${due.length} of ${scored.length} current scores`;
+    impact = `Without an update, ${prefix}${count} will be hidden at 00:00 UTC.`;
+  }
+  return { impact, inputs };
 }
 
 /** Shown while a refresh is in flight after an expiry the held data predates. */
@@ -272,18 +301,17 @@ export function expiredUnavailableText(expiredOn: string): string {
   return `ESG map unavailable: the scores expired on ${expiredOn} (UTC) and fresh data could not be loaded.`;
 }
 
-/** The text the country tooltip shows after "source:": the backend's meaning for
- *  the token when the response carries one, otherwise the raw token, or "unknown"
- *  when there is no token at all. */
+/** Keep readable descriptions. Storage paths, field names and internal tokens
+ *  are not citations. The provider and series are shown on each observation. */
 export function sourceLabelOf(
   source: string | null | undefined,
   meanings?: Readonly<Record<string, string>> | null,
 ): string {
   if (source && meanings && Object.prototype.hasOwnProperty.call(meanings, source)) {
     const meaning = meanings[source];
-    if (typeof meaning === "string" && meaning.trim() !== "") return meaning;
+    if (typeof meaning === "string" && meaning.trim() && !/[_/\\]/.test(meaning)) return meaning.trim();
   }
-  return source ? source : "unknown";
+  return source === "pinned_table" ? "Pinned reference table" : "unknown";
 }
 
 export interface MeasuredPhysical {
@@ -357,4 +385,100 @@ export function meanScore(countries: MapCountry[]): number | null {
 export function byEsgDesc(countries: MapCountry[]): MapCountry[] {
   const scored = countries.filter((c): c is MapCountry & { esg: number } => scoreOf(c) !== null);
   return scored.sort((a, b) => b.esg - a.esg);
+}
+
+export type MapData = {
+  total_countries: number;
+  scored_countries?: number;
+  bands: Record<string, string>;
+  /** Token -> meaning for each `esg_source`. Absent from older backends. */
+  esg_source_meanings?: Record<string, string>;
+  /** False when the pinned table is not loaded: every country is then incomplete. */
+  table_available?: boolean;
+  table_unavailable_reason?: string | null;
+  /** The snapshot the scores come from (ISO date). */
+  snapshot_date?: string | null;
+  /** The first day any pinned value is too old (ISO date). The countdown is counted from the page's clock. */
+  earliest_expiry?: string | null;
+  days_to_earliest_expiry?: number | null;
+  /** The notice window in days. Absent from older backends: 60. */
+  expiry_notice_days?: number | null;
+  countries: MapCountry[];
+};
+
+const optionalText = (value: unknown) => value == null || typeof value === "string";
+const validDate = (value: string | null | undefined) => value == null || utcDayStartMs(value) !== null;
+
+// Nested fields are displayed or used in expiry calculations. A malformed
+// citation is not evidence that the underlying measurement is current.
+function validEvidence(c: MapCountry): boolean {
+  const { inputs, input_reasons: reasons } = c;
+  const validAge = (age?: number) => age == null || (Number.isSafeInteger(age) && age >= 0);
+  if (inputs != null && (typeof inputs !== "object" || Array.isArray(inputs) ||
+      !Object.entries(inputs).every(([key, p]) => Object.hasOwn(INPUT_LABELS, key) && p &&
+        Number.isFinite(p.value) && typeof p.year === "string" && /^\d{4}$/.test(p.year) &&
+        typeof p.source === "string" && p.source.trim() !== "" &&
+        [p.unit, p.release, p.fetched_at].every(optionalText) &&
+        validAge(p.age_years) && validAge(p.max_age_years) && validDate(p.expires_at)))) return false;
+  return reasons == null || (typeof reasons === "object" && !Array.isArray(reasons) &&
+    Object.entries(reasons).every(([key, reason]) => Object.hasOwn(INPUT_LABELS, key) && reason &&
+      typeof reason.code === "string" && optionalText(reason.text) && optionalText(reason.year) &&
+      validAge(reason.age_years) && validAge(reason.max_age_years) && validDate(reason.expires_at)));
+}
+
+// A summary may shorten the lifetime of a score, never extend the life of
+// an individual input. Valid ISO calendar days sort chronologically.
+export function withInputDeadlines(data: MapData): MapData {
+  let earliest = data.earliest_expiry;
+  const countries = data.countries.map(country => {
+    if (country.esg === null) return country;
+    let deadline = country.earliest_expiry;
+    for (const observation of Object.values(country.inputs ?? {})) {
+      const day = observation?.expires_at;
+      if (day && (!deadline || day < deadline)) deadline = day;
+    }
+    if (deadline && (!earliest || deadline < earliest)) earliest = deadline;
+    return deadline === country.earliest_expiry ? country : { ...country, earliest_expiry: deadline };
+  });
+  return { ...data, countries, earliest_expiry: earliest };
+}
+
+// Mirror _band and the rounded maximum of _formula in app/api/map_data.py.
+// At the permitted input limits E = 100, S = 115 and G = 100, so 105 is valid.
+function consistentScore({ esg, band, esg_status, missing_inputs }: MapCountry): boolean {
+  if (esg === null) return band == null && (esg_status == null || esg_status === "incomplete");
+  if (!Number.isFinite(esg) || esg < 0 || esg > 105 || esg_status === "incomplete" || missing_inputs?.length) {
+    return false;
+  }
+  // Old unlabelled rows may have no band or the neutral legacy "mid" token.
+  if (esg_status == null && (band == null || band === "mid")) return true;
+  const expected = esg >= 80 ? "leader" : esg >= 70 ? "advanced" :
+    esg >= 60 ? "developing" : esg >= 50 ? "emerging" : "lagging";
+  return band === expected;
+}
+
+// Reject a damaged set before selection, expiry checks or aggregation. Silently
+// dropping a bad row would change both the ranking and its denominator.
+export function isCountryMap(data: MapData | null): data is MapData {
+  if (!data || !Array.isArray(data.countries) || data.total_countries !== data.countries.length ||
+      !data.bands || typeof data.bands !== "object" || Array.isArray(data.bands) ||
+      !Object.values(data.bands).every(value => typeof value === "string") ||
+      !validDate(data.earliest_expiry) || !validDate(data.snapshot_date) ||
+      !optionalText(data.table_unavailable_reason) ||
+      (data.table_available !== undefined && typeof data.table_available !== "boolean")) return false;
+
+  const codes = new Set<string>();
+  let scored = 0;
+  for (const c of data.countries) {
+    if (!c || typeof c.code !== "string" || !c.code.trim() || codes.has(c.code) ||
+        typeof c.name !== "string" || !c.name.trim() ||
+        !Number.isFinite(c.lat) || Math.abs(c.lat) > 90 || !Number.isFinite(c.lon) || Math.abs(c.lon) > 180 ||
+        !validDate(c.earliest_expiry) || ![c.band, c.esg_source, c.esg_status].every(optionalText) ||
+        (c.missing_inputs != null && (!Array.isArray(c.missing_inputs) ||
+          !c.missing_inputs.every(k => typeof k === "string" && Object.hasOwn(INPUT_LABELS, k))))) return false;
+    codes.add(c.code);
+    if (!consistentScore(c) || !validEvidence(c)) return false;
+    if (c.esg !== null) scored++;
+  }
+  return data.scored_countries === undefined || data.scored_countries === scored;
 }

@@ -1,7 +1,6 @@
 """Time series forecasting API with model caching and async execution."""
 
 import asyncio
-import hashlib
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -27,6 +26,11 @@ from app.schemas import (
     LstmStatusUnavailable,
 )
 from app.services.forecasting import ModelRegistry, forecast_cache
+from app.services.forecasting.base import (
+    LSTM_MIN_ROWS, observed_sample_count, observed_series, verify_prediction,
+)
+from app.services.forecasting.data_loader import InvalidSeriesValue, UPPER_LIMIT
+from app.services.forecasting.cache import series_fingerprint as _series_fingerprint
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["forecast"])
@@ -81,13 +85,19 @@ def _query_time_series(db: Session, metric: str) -> pd.DataFrame:
     stale here, and it stayed wrong long after the behaviour it named was gone.
     """
     from app.services.forecasting.data_loader import load_time_series
-    return load_time_series(db, metric)
+    try:
+        return load_time_series(db, metric)
+    except InvalidSeriesValue as exc:
+        raise HTTPException(503, detail={
+            "reason_code": "invalid_forecast_scale",
+            "message": "Forecast input outside the supported scale",
+        }) from exc
 
 
 def _fit_and_predict(model_name: str, metric: str, df: pd.DataFrame, horizon: int, country: str = None):
     """Fit model (with cache check) and predict. Runs in thread pool."""
     # Check cache first
-    cached = forecast_cache.get_fitted_model(model_name, metric, df)
+    cached = forecast_cache.get_fitted_model(model_name, metric, df, country=country)
     if cached:
         log.debug(f"Using cached {model_name} model")
         return cached.predict(horizon)
@@ -97,9 +107,16 @@ def _fit_and_predict(model_name: str, metric: str, df: pd.DataFrame, horizon: in
     if forecaster is None:
         raise ValueError(f"Unknown model: {model_name}")
 
-    log.info(f"Fitting {model_name} on {len(df)} samples for metric={metric}")
-    forecaster.fit(df, target_col="y", country=country)
-    forecast_cache.store_fitted_model(model_name, metric, df, forecaster)
+    # Cache identity includes the original mask. Only the ensemble needs
+    # that mask as input: it makes its own choice of frame per contributor.
+    training = df
+    if model_name == "prophet":
+        training = observed_series(df)
+    elif model_name == "lstm":
+        training = df[["ds", "y"]]  # contiguous lags, no provenance feature
+    log.info(f"Fitting {model_name} on {len(training)} rows for metric={metric}")
+    forecaster.fit(training, target_col="y", country=country)
+    forecast_cache.store_fitted_model(model_name, metric, df, forecaster, country=country)
     log.info(f"{model_name} fit complete, predicting horizon={horizon}")
     return forecaster.predict(horizon)
 
@@ -107,14 +124,15 @@ def _fit_and_predict(model_name: str, metric: str, df: pd.DataFrame, horizon: in
 @router.get("/forecast", response_model=ForecastResponse)
 async def forecast(
     horizon: int = Query(30, ge=1, le=180, description="Days ahead to forecast"),
-    metric: str = Query("score", pattern="^(score|prob|co2_reduction)$", description="Target metric"),
+    metric: str = Query("score", pattern="^(score|prob|co2_reduction)$", description="Shared daily mean. Score 0–100, prob 0–1, CO₂ tonnes per year."),
     model: str = Query("ensemble", pattern="^(ensemble|prophet|lstm|linear)$", description="Model to use"),
     country: str = Query(None, min_length=2, max_length=10, description="Country/region code for external regressors"),
     db: Session = Depends(_get_db)
 ):
     """Time series forecast with production-grade models.
 
-    Fallback chain: Ensemble -> Prophet -> LinearTrend (never fails).
+    At least three recorded days are required. If LSTM lacks enough
+    observations or a model fails, try Prophet and then a linear trend.
     Models are cached for 5 minutes to avoid retraining on repeated requests.
     """
     df = _query_time_series(db, metric)
@@ -122,17 +140,21 @@ async def forecast(
     if df.empty:
         return ForecastResponse(history=[], forecast=[], model="linear-trend", metric=metric)
 
-    history = [HistoryPoint(ds=str(d.date()), y=round(float(v), 3))
-               for d, v in zip(df["ds"], df["y"])]
+    history = [
+        HistoryPoint(ds=row.ds.date().isoformat(), y=round(float(row.y), 3),
+                     is_observed=getattr(row, "is_observed", None))
+        for row in df.itertuples(index=False)
+    ]
 
-    if len(df) < 3:
+    observations = observed_sample_count(df)
+    if observations < 3:
         return ForecastResponse(history=history, forecast=[], model="linear-trend", metric=metric)
 
-    # Try production models with async execution
+    # Check before looking up or fitting a direct LSTM, including cache hits.
+    skip_lstm = model == "lstm" and observations < LSTM_MIN_ROWS
+    reason = {"lstm_min_observations": LSTM_MIN_ROWS} if skip_lstm else {}
     if model != "linear":
-        fallback_chain = [model]
-        if model != "prophet":
-            fallback_chain.append("prophet")
+        fallback_chain = ["prophet"] if skip_lstm or model == "prophet" else [model, "prophet"]
 
         for m in fallback_chain:
             try:
@@ -141,16 +163,9 @@ async def forecast(
                     _executor, partial(_fit_and_predict, m, metric, df, horizon, country)
                 )
 
-                # Clip predictions to valid range based on metric type
-                if metric == "score":
-                    lo, hi = 0.0, 100.0
-                    min_ci_width = 5.0  # Minimum CI width for score (±2.5 points)
-                elif metric == "prob":
-                    lo, hi = 0.0, 1.0
-                    min_ci_width = 0.1  # Minimum CI width for probability (±5%)
-                else:  # co2_reduction
-                    lo, hi = 0.0, float('inf')
-                    min_ci_width = 10.0  # Minimum CI width for CO2 (±5 tons)
+                verify_prediction(result, m, df["ds"].iloc[-1].date(), horizon)
+                lo, hi = 0.0, UPPER_LIMIT[metric]
+                min_ci_width = {"score": 5.0, "prob": 0.1, "co2_reduction": 10.0}[metric]
 
                 forecast_pts = []
                 clipped_count = 0
@@ -193,7 +208,7 @@ async def forecast(
                     model=result.model_name,
                     metric=metric,
                     confidence=adjusted_confidence,
-                    metadata=result.metadata
+                    metadata={**result.metadata, **reason}
                 )
 
                 # Store forecast in history
@@ -204,8 +219,8 @@ async def forecast(
                     horizon=horizon,
                     country=country,
                     forecast=forecast_pts,
-                    confidence=result.confidence,
-                    metadata=result.metadata
+                    confidence=response.confidence,
+                    metadata=response.metadata
                 )
 
                 return response
@@ -213,7 +228,10 @@ async def forecast(
                 log.warning(f"{m} failed: {e}, trying next in fallback chain", exc_info=True)
 
     # Fallback: Linear trend
-    return _linear_forecast(df, horizon, metric, history)
+    response = _linear_forecast(df, horizon, metric, history)
+    if reason:
+        response.metadata = {**(response.metadata or {}), **reason}
+    return response
 
 
 @router.delete("/forecast/cache", response_model=ForecastCacheStats,
@@ -242,7 +260,8 @@ async def trigger_pretrain():
 def _linear_forecast(
     df: pd.DataFrame, horizon: int, metric: str, history: list[HistoryPoint]
 ) -> ForecastResponse:
-    """Fallback linear trend forecaster."""
+    """Regress on recorded values with elapsed days as the independent variable."""
+    df = observed_series(df)
     t0 = df["ds"].min()
     x = (df["ds"] - t0).dt.days.to_numpy(dtype=float)
     y = df["y"].to_numpy(dtype=float)
@@ -257,7 +276,7 @@ def _linear_forecast(
     fut_x = np.arange(last_day + 1, last_day + 1 + horizon, dtype=float)
     yhat = fit(fut_x)
 
-    lo, hi = (0.0, 100.0) if metric == "score" else (0.0, 1.0)
+    lo, hi = 0.0, UPPER_LIMIT[metric]
 
     forecast_pts = [
         ForecastPoint(
@@ -458,28 +477,22 @@ def get_latest_forecast_metrics(
     from app.database import ForecastModelMetrics
     from sqlalchemy import func
 
-    # Get latest record for each metric_name + model_type combination
-    subquery = (
+    # Rank only successful rows. A join on the maximum timestamp alone
+    # would bring a failed row back when two runs have the same timestamp.
+    metrics = ForecastModelMetrics
+    ranked = (
         db.query(
-            ForecastModelMetrics.metric_name,
-            ForecastModelMetrics.model_type,
-            func.max(ForecastModelMetrics.trained_at).label('max_trained_at')
+            metrics.id,
+            func.row_number().over(
+                partition_by=(metrics.metric_name, metrics.model_type),
+                order_by=(metrics.trained_at.desc(), metrics.id.desc()),
+            ).label("position"),
         )
-        .filter(ForecastModelMetrics.status == 'success')
-        .group_by(ForecastModelMetrics.metric_name, ForecastModelMetrics.model_type)
+        .filter(metrics.status == "success")
         .subquery()
     )
-
-    records = (
-        db.query(ForecastModelMetrics)
-        .join(
-            subquery,
-            (ForecastModelMetrics.metric_name == subquery.c.metric_name) &
-            (ForecastModelMetrics.model_type == subquery.c.model_type) &
-            (ForecastModelMetrics.trained_at == subquery.c.max_trained_at)
-        )
-        .all()
-    )
+    records = (db.query(metrics).join(ranked, metrics.id == ranked.c.id)
+               .filter(ranked.c.position == 1).all())
 
     # Group by metric_name, then model_type
     result = {}
@@ -499,26 +512,6 @@ def get_latest_forecast_metrics(
         }
 
     return result
-
-
-def _series_fingerprint(df: pd.DataFrame) -> tuple:
-    """Identify the exact frame the ensemble fit would be given.
-
-    Row count, first and last `ds`, and a SHA-256 over the column names, the row
-    order and every value of `ds`, `y` and `is_observed` (when present). The
-    digest is what makes the key exact: two frames of the same length and the
-    same endpoints but a different value in the middle are different series.
-    """
-    digest = hashlib.sha256()
-    digest.update(repr(tuple(str(c) for c in df.columns)).encode())
-    if len(df) == 0:
-        return (0, None, None, digest.hexdigest())
-    ds = pd.to_datetime(df["ds"]).to_numpy(dtype="datetime64[ns]").view("int64")
-    digest.update(ds.tobytes())
-    digest.update(df["y"].to_numpy(dtype="float64").tobytes())
-    if "is_observed" in df.columns:
-        digest.update(df["is_observed"].astype(bool).to_numpy().tobytes())
-    return (len(df), int(ds[0]), int(ds[-1]), digest.hexdigest())
 
 
 def _fit_ensemble_outcome(df: pd.DataFrame) -> dict:
@@ -601,7 +594,6 @@ def get_lstm_status(db: Session = Depends(_get_db)):
     # on the event loop and held up every other request on the worker for the
     # length of the fit; as `def` FastAPI runs the handler in its threadpool.
     from datetime import datetime, timedelta
-    from app.services.forecasting.ensemble import LSTM_MIN_ROWS, observed_sample_count
     from app.prom_metrics import sora_forecast_lstm_active
 
     # A request that fails must not leave the previous successful fit green.

@@ -33,9 +33,14 @@ describe("reasonSentence", () => {
     expect(old).not.toContain("no observation");
   });
 
-  it("falls back to the reason's own sentence for any other code", () => {
-    expect(reasonSentence("hdi", { code: "table_unavailable", text: "pinned input table unavailable: gone" }))
-      .toBe("human development index: pinned input table unavailable: gone");
+  it("does not print diagnostics when the reference table is missing", () => {
+    expect(reasonSentence("hdi", { code: "table_unavailable", text: "data/map_inputs/manifest.json: gone" }))
+      .toBe("human development index: reference table unavailable");
+  });
+
+  it("explains an old observation even when its age or limit was omitted", () => {
+    expect(reasonSentence("hdi", { code: "too_old", year: "2021" }))
+      .toBe("human development index: observation too old (2021)");
   });
 });
 
@@ -79,8 +84,10 @@ describe("expiryNoticeText", () => {
     expect(expiryNoticeText("2027-01-01", clockDaysBeforeExpiry(1), 60)).toContain("expires on 2027-01-01, in 1 day.");
   });
 
-  it("says today on the day itself", () => {
-    expect(expiryNoticeText("2027-01-01", clockDaysBeforeExpiry(0), 60)).toContain("expires on 2027-01-01, today.");
+  it("treats the first day as expired from 00:00 UTC", () => {
+    const text = expiryNoticeText("2027-01-01", clockDaysBeforeExpiry(0), 60);
+    expect(text).toContain("expired on 2027-01-01 at 00:00 UTC");
+    expect(text).not.toContain("before that date");
   });
 
   it("says the data has expired once the date has passed, and what that means", () => {

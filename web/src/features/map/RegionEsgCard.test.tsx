@@ -61,7 +61,7 @@ describe("the region ESG card", () => {
     // rendered nothing at all.
     const text = textOf();
 
-    expect(text).toContain("ESG Score");
+    expect(text).toContain("Индекс ESG");
     expect(text).toContain("58.2");
   });
 
@@ -117,6 +117,10 @@ describe("the region ESG card", () => {
     expect(text, "a constant denominator must not be shown").not.toContain("из 3");
     expect(text).not.toContain("67%");
     expect(rowValue(container, "Источников использовано")).toBe("2");
+    expect(text).toContain("Сбер/ВЭБ, базовая линия");
+    expect(text).toContain("Росстат");
+    expect(text).not.toContain("sber_veb_baseline");
+    expect(text).not.toContain("Источники оценки не указаны.");
   });
 
   it("omits the source count when the API lists no sources", () => {
@@ -129,6 +133,7 @@ describe("the region ESG card", () => {
     );
 
     expect(container.textContent ?? "").not.toContain("Источников использовано");
+    expect(container.textContent).toContain("Источники оценки не указаны.");
   });
 
   it("renders a link to the detail page when code is provided", () => {
@@ -154,4 +159,11 @@ describe("the region ESG card", () => {
     expect(text).not.toContain("Подробнее →");
     expect(container.querySelector('a[href^="/region/"]')).toBeNull();
   });
+});
+
+it("reports stored score change and stale dates in the same UTC zone as regional inputs", () => {
+  const view = textOf({updatedAt:"2026-03-01T01:30:00+03:00", staleSince:"2026-04-04T22:55:00Z"});
+  expect(view).toContain("Изменение оценки · 28.02.2026, 22:30:00 UTC");
+  expect(view).toContain("Не подтверждено с 04.04.2026 UTC");
+  expect(view).toContain("E · Экология");
 });

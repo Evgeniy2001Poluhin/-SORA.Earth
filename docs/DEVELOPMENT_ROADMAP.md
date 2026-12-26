@@ -96,16 +96,18 @@ It must be revised, not quietly followed, if any of these becomes true:
 - the retrain lifecycle contract in #199 is settled differently from phases 1–5;
 - a phase's exit criterion is found to be unreachable, as happened to M2.
 
-## Closed ESG pilot engineering track — verified 16 December 2026
+## ESG project assessment and closed pilot — 17 December 2026
 
-The owner is continuing the technical pilot while supervisor review and real
-specialist sessions are deferred. This track implements the specialist workspace
-and evidence-pack phases below. It does not declare the scientific phases done,
-start a new research/data collection run, or authorise model training/promotion.
+SORA.Earth supports decisions about real projects. Specialists need to trace
+inputs to their sources, understand assumptions, compare alternatives and
+reopen the decision with its original evidence. The closed pilot tests that
+workflow. Its training example is only for isolated rehearsal and usability
+checks. Independent outcome validation remains a separate scientific task.
 
 | Order | Work | Measured state | Next acceptance |
 |---|---|---|---|
 | Done | Isolated HTTPS pilot and five specialist accounts | Access recovered after the owner reported payment. All four pilot containers are running; backend/PostgreSQL/Redis healthy. Image `c7243893` matches the accepted PDF release. Anonymous pilot health returns401; production health200 | Preserve the isolated runtime and access scopes |
+| Done locally | Cohesive calculations, category and analysis | Runtime candidate `9c73c829`. Category is preserved from the sample through evaluation, simulation and saved provenance; report and analysis use the submitted inputs. Nine existing browser cases and two added desktop/mobile checks passed on isolated synthetic PostgreSQL | Verify the exact release image before installation |
 | Done | Saved inputs, methodology/source snapshot, linked variants and saved PDF | Implemented and installed in the pilot; originals are not recalculated or overwritten | Changes must retain ownership, provenance and report checks |
 | Done — P0 recovered | Offsite backup freshness and VPS access | Existing persistent backup/export timers succeeded at boot. Mac pull passed at 15 December21:07UTC (16 December00:07MSK); latest encrypted copy `20261215T210338Z`, one latest copy verified among14 local completed directories. Recovery notification accepted; user receipt unconfirmed | Keep the daily export and30-minute pull; this check does not claim decryption or a new restore |
 | Done | Model identity and UTC history filtering | [PR534](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/534) and [PR537](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/537); accepted installed baseline `f7af0543eab936a37f7b2dbf141265ff7530c37a`, exact CI all 11 jobs passed | Preserve the distinction between formula score, experimental probability and registry status |
@@ -113,13 +115,17 @@ start a new research/data collection run, or authorise model training/promotion.
 | Done | Saved PDF delivery follows the open card and session | [PR539](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/539) source `9d2a525f` passed all 11 CI jobs and was installed in the isolated pilot on 3 December, image `c7243893`; runtime preservation checks passed then | Signature guard is not full PDF authenticity validation; current running image matches the accepted installation |
 | Done | Integrate the pilot stack into main | [PR540](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/540) merged by owner authorization as `8033cd123c5a53d53424428b3776f13aa188acc1`; 42 commits/100 files. Post-merge CI47204102017: all 11 jobs passed; secret-scan47204102667 passed | Source integration does not itself deploy production |
 | Done locally — P1 | Specialist browser journey acceptance | Nine real-stack browser tests passed again on16December with desktop1280/mobile390. Correct control passed; wrong PDF, hidden extra save and empty saved-day response were rejected at the intended assertions. Independent narrow review found no remaining concrete issue; temporary services stopped | Preserve the stored original/variant, PDF content, no-write and access-isolation assertions |
-| Now — P2 | Publish the accepted browser journey and technical release summary | Existing E2E suite and roadmap updated; application/model/runtime code unchanged | Focused PR and exact-source CI; no application redeployment is needed for these test/documentation changes |
-| Deferred by owner | Supervisor review and 3–5 specialist sessions | No real-session success rate is claimed | Real participants, observed tasks and an explicit review of findings |
+| Done | Integrate the specialist browser checks and roadmap | [PR541](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/541) merged as `4d31c9e7fe07fb00a1f797dd23c80abe9d1fee3a`. All 11 PR jobs passed, including nine browser tests | Use the merged checks as the regression suite for the pilot |
+| Release blocked | Saved comparison and conclusion PDF | The [candidate CI run](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/actions/runs/49896886678) at `b490b4de` failed while pulling Docker Hub images. The pilot still had `c7243893` at last verification | Require all checks on the release source and verify the isolated pilot before using the comparison card |
+| Done locally | [Compare recorded benchmarks](pilot/SAVED_EVALUATION_VARIANTS.md#reference-changes) | The comparison and one-page PDF identify changes in reference values, series and periods independently of project inputs. Both use the saved evidence, including when scores are unchanged | Verify the same pair on the approved pilot release before specialist use |
+| Done locally | [Benchmark series in individual assessments](pilot/SAVED_EVALUATION_PROVENANCE.md) | Preview, saved detail and individual PDF use recorded series identifiers. A changed reference table cannot replace a captured identifier | Include the interface and PDF changes in a separately verified release. The staged release predates these changes |
+| Done locally | [Round observations](pilot/README.md) | The comparison card includes the original PDF in step 4. The summary distinguishes technical rehearsals from specialists and separates the origin of project data | Record specialist observations only after an actual session |
 | Owner decision before private projects | Data operator, retention and concrete cleanup targets | Cleanup tooling exists; no real participant cleanup was executed | Name the responsible operator and exact data/retention decision |
 | Separate scientific track | Independent outcome definition and validation | Predictive validity remains unconfirmed | Reviewed scientific protocol and admissible independent data before training or quality claims |
 
-Source and deployment states are distinct. Remote main was rechecked on
-16 December and still points to `8033cd123c5a53d53424428b3776f13aa188acc1`.
+On 16 December, the verified repository baseline became `4d31c9e7` after PR541
+merged. That PR updates tests, CI and documentation. The application version
+running in the isolated pilot is recorded below.
 The current pilot image was rechecked after access recovered on16 December:
 `c7243893` matches the accepted3December PDF installation. All four pilot
 containers are running; backend, PostgreSQL and Redis are healthy. Anonymous
@@ -160,15 +166,15 @@ must be recorded under a canonical run to be aggregatable at all.
 
 ## Now
 
-The active technical queue follows the closed ESG pilot track above. Completed
-access/backup recovery and local browser acceptance are recorded there, rather
-than assigned again. Exact-source check and merge results live with the PR and
-operational journal; this table states the remaining acceptance sequence.
+The [pilot guide](pilot/README.md) distinguishes operator rehearsals, specialist
+observations and the origin of the case data. No specialist sessions have been
+recorded.
 
 | Priority | Task | Result |
 |---|---|---|
-| P1 | Accept exact-source browser-journey CI | The published test/documentation/CI commit passes all required checks |
-| P2 | Integrate accepted changes and record the closed pilot release identity | Main, installed application, backup receipt and limitations are explicitly identified |
+| P0 | Clear the container registry obstacle and verify the candidate | All required jobs pass for the correct source. The isolated pilot preserves existing records and reproduces the saved conclusion in the comparison PDF |
+| P1 | Prepare a real project for review in an approved environment | Identify permitted data, dated sources, units, assumptions, retention, access and deletion responsibilities before any private inputs |
+| P1 | Agree the specialist round and assign responsibility | The owner records the participants, observer, access operator and person who decides whether to continue |
 
 ## Research engineering queue — paused
 
@@ -271,16 +277,20 @@ seven call sites turned out to exist where one was assumed.
 ## Immediate sequence
 
 ```
-accept exact-source CI for the specialist browser journey
-→ integrate accepted changes and record the pilot release identity
-→ owner-approved specialist pilot sessions and go/no-go
+verify the comparison release and agree the scope of the first specialist round
+→ observe 3–5 specialist sessions and resolve blocking findings
+→ record the decision to expand, repeat or stop the pilot
 ```
 
-The last step remains deferred by the owner; it is not permission to invent
-participants, send invitations or report real-session success. Scientific
-challengers, M3 evidence and crisis benchmarks belong to the separate paused
-research track. The already completed promotion/storage decisions remain
-recorded below and must not be assigned again.
+Specialist sessions start once the owner approves the round. The first decision
+is about whether the ESG workflow is usable by specialists. For regular use
+with private projects, the operator also needs approved data handling and
+acceptance of access, recovery and release procedures in the intended
+environment. The broader platform readiness criteria above require their own
+evidence. The scientific track needs an agreed outcome definition, independent
+data, and a comparison with a baseline on a held-out test before a predictive
+quality claim. Scientific challengers, M3 evidence and crisis benchmarks remain
+in the paused research track.
 
 ## Already true — do not re-plan
 

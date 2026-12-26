@@ -15,7 +15,7 @@ import { isMock } from "@/api/mock";
 import { stubStatus } from "@/test/http";
 import { createAppQueryClient, shouldRetry } from "./queryClient";
 import { SessionChangedError } from "@/lib/session";
-import { ApiError } from "@/api/client";
+import { ApiError, IncompleteResponseError } from "@/api/client";
 import { Providers } from "./providers";
 
 // This test renders through the app's real Providers to exercise the module-level query client.
@@ -49,6 +49,10 @@ describe("the real path: 401 is not retried", () => {
 });
 
 describe("shouldRetry predicate", () => {
+  it("waits for the reader to retry an incomplete response", () => {
+    expect(shouldRetry(0, new IncompleteResponseError())).toBe(false);
+  });
+
   it("returns false for ApiError with status 401", () => {
     const error = new ApiError(401, "Unauthorized", {}, null);
     expect(shouldRetry(0, error)).toBe(false);
@@ -56,6 +60,11 @@ describe("shouldRetry predicate", () => {
 
   it("returns false for ApiError with status 403", () => {
     const error = new ApiError(403, "Forbidden", {}, null);
+    expect(shouldRetry(0, error)).toBe(false);
+  });
+
+  it("does not spend more requests after a rate limit", () => {
+    const error = new ApiError(429, "limited", {}, null);
     expect(shouldRetry(0, error)).toBe(false);
   });
 

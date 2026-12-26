@@ -225,6 +225,18 @@ def test_the_skip_message_quotes_only_counts_the_answer_carries(status, detector
     )
 
 
+def test_unrelated_observations_do_not_endorse_stability_or_trigger_retraining(detector):
+    detector.set_baseline({"budget_mean": 100, "budget_std": 10})
+    _observe(detector, [{"other_field": 1.0}] * 5)
+
+    answer, observed = _run_check(detector)
+    assert answer["reason_code"] == "no_comparable_features"
+    assert len(observed) == 1
+    assert observed[0].severity == "info"
+    assert "skipped" in observed[0].message.lower()
+    assert "no comparable numeric features" in observed[0].message
+
+
 def test_a_stable_answer_is_still_reported_as_no_drift(detector):
     """Control: the measured negative must survive the fix."""
     _stable(detector)

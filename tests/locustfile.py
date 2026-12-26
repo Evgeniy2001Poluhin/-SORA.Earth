@@ -15,23 +15,21 @@ import random
 from locust import HttpUser, task, between, events
 
 COUNTRIES = [
-    "USA", "DEU", "GBR", "FRA", "JPN", "CHN", "IND", "BRA",
-    "CAN", "AUS", "KOR", "NLD", "SWE", "NOR", "FIN", "CHE",
+    "United States", "Germany", "United Kingdom", "France", "Japan", "China",
+    "India", "Brazil", "Canada", "Australia", "Netherlands", "Sweden", "Norway",
+    "Finland", "Switzerland",
 ]
 
+# Synthetic project for the public project routes. A country macro profile
+# alone contains none of the four measurements required for prediction.
 SAMPLE_PAYLOAD = {
-    "country": "DEU",
-    "year": 2022,
-    "co2_emissions": 8.1,
-    "renewable_energy_pct": 42.0,
-    "gdp_per_capita": 48000,
-    "population_density": 237,
-    "forest_area_pct": 32.7,
-    "industrial_share_gdp": 27.0,
-    "energy_intensity": 3.5,
-    "political_stability": 0.8,
-    "rule_of_law": 1.6,
+    "name": "Synthetic load test",
+    "budget": 100000,
+    "co2_reduction": 150,
+    "social_impact": 7,
+    "duration_months": 24,
 }
+
 
 TOKEN = None
 

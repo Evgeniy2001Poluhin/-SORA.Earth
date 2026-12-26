@@ -45,6 +45,11 @@ class _StubRandomForest:
         return [[0.5, 0.5]]
 
 
+def _stub_make_features(_project, *, feature_scaler=None):
+    # The stub estimator ignores its inputs.
+    return None
+
+
 @pytest.fixture(scope="module")
 def stub_model_for_grid():
     """Monkeypatch rf_model, make_features and ensemble_model_v2 for grid tests only.
@@ -60,7 +65,7 @@ def stub_model_for_grid():
     original_ensemble = app.main.ensemble_model_v2
 
     app.main.rf_model = _StubRandomForest()
-    app.main.make_features = lambda p: None  # Not called when rf_model is stub
+    app.main.make_features = _stub_make_features
     app.main.ensemble_model_v2 = None  # Not used for numeric advice
 
     yield {
@@ -94,7 +99,7 @@ def real_model(stub_model_for_grid):
 
     # Restore stub
     app.main.rf_model = _StubRandomForest()
-    app.main.make_features = lambda p: None
+    app.main.make_features = _stub_make_features
     app.main.ensemble_model_v2 = None
 
 
@@ -115,6 +120,18 @@ PATTERNS = {
     "soc_out": re.compile(r"^A Strong social rating \(70\) is out of reach in .*: at the maximum social impact of 10 the score is ([\d.]+),"),
     "eco_out": re.compile(r"^A Strong economic rating \(70\) is out of reach in .*: at any budget the score is capped at ([\d.]+),"),
 }
+
+
+@pytest.mark.parametrize("phrase", [
+    "Increase CO2 reduction from 0.25 to ",
+    "Raise social impact from 3.1234567 to ",
+    "Increase budget from $12,345.25 to ",
+])
+def test_advice_keeps_the_submitted_starting_value(stub_model_for_grid, phrase):
+    project = ProjectInput(region="France", budget=12345.25, co2_reduction=0.25,
+                           social_impact=3.1234567, duration_months=36)
+    advice = calculate_esg(project, "Europe")["recommendations"]
+    assert any(line.startswith(phrase) for line in advice), advice
 
 
 @pytest.fixture(scope="module")
@@ -333,6 +350,36 @@ def test_non_vacuity_each_advice_kind_occurs_at_least_100_times(grid_records):
             failures.append(f"{kind}={counts[kind]}")
 
     assert len(failures) == 0, f"Non-vacuity failures: {failures}. All counts: {dict(counts)}"
+
+
+@pytest.mark.parametrize("score, probability, expected", [
+    (39.99, 90, "High"), (40, 90, "Medium"), (49.99, 50, "Medium"),
+    (50, 50, "Medium"), (74.99, 90, "Medium"),
+    (75, 69.99, "Medium"), (75, 70, "Low"),
+])
+def test_risk_advice_uses_the_returned_category(
+    monkeypatch, stub_model_for_grid, score, probability, expected
+):
+    """The advice cutoff of 50 is not the High/Medium cutoff of 40."""
+    from app import main
+
+    original = main._project_scores
+
+    def with_score(*args, **kwargs):
+        _, components, cb, factors = original(*args, **kwargs)
+        return score, components, cb, factors
+
+    monkeypatch.setattr(main, "_project_scores", with_score)
+    monkeypatch.setattr(_StubRandomForest, "predict_proba",
+                        lambda self, features: [[1 - probability / 100, probability / 100]])
+    result = calculate_esg(ProjectInput(country="Sweden"))
+    assert result["total_score"] == score
+    assert result["success_probability"] == probability
+    assert result["risk_level"] == expected
+    advice = " ".join(result["recommendations"])
+    labels = re.findall(r"\b(High|Medium|Low) risk\b", advice)
+    assert labels == ([expected] if score < 50 else [])
+    assert ("candidate for assessment against green bond standards" in advice) == (expected == "Low")
 
 
 def test_green_bond_sentence_new_text(real_model):

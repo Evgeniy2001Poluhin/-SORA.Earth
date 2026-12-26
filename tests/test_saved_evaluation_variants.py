@@ -34,6 +34,7 @@ def test_new_variant_keeps_original_and_appears_in_history(client, make_account)
     stored = detail(client, owner, eid)
     assert stored["source_evaluation_id"] == source
     assert stored["variant_of_evaluation_id"] == source
+    assert child.json()["calculation_provenance"] == stored["calculation_provenance"]
     assert stored["calculation_provenance"]["variant_of"] == {"evaluation_id": source}
     assert stored["budget"] == 350000
     assert detail(client, owner, source) == before
@@ -323,3 +324,333 @@ def test_variant_pdf_does_not_infer_deleted_source_from_a_missing_navigation_poi
     assert f"Variant of evaluation: {source}" in text
     assert "Original link: Unavailable" in text
     assert "No longer available" not in text
+
+
+@pytest.mark.parametrize("original_name, variant_name", [
+    ("Оригинал — solar", "Вариант — higher budget"),
+    ("Солнечная электростанция промышленной площадки, очередь А-117",
+     "Солнечная электростанция промышленной площадки, очередь Б-218"),
+    ("Модернизация объектов теплоснабжения северного района промышленной зоны — этап А-117 с заменой насосных станций",
+     "Модернизация объектов теплоснабжения северного района промышленной зоны — этап Б-218 с заменой насосных станций"),
+], ids=["short", "shared-prefix", "two-lines"])
+def test_comparison_pdf_uses_saved_records_and_requires_access_to_both(
+    client, make_account, monkeypatch, original_name, variant_name
+):
+    import app.main as main
+
+    owner = make_account(prefix="brief-owner")
+    other = make_account(prefix="brief-other")
+    headers = bearer(owner.username)
+    source = save(client, owner, payload={**PROJECT, "name": original_name}).json()["evaluation_id"]
+    child = save(client, owner, source=source, payload={
+        **PROJECT, "name": variant_name, "budget": 350000
+    }).json()["evaluation_id"]
+    before, after = detail(client, owner, source), detail(client, owner, child)
+    path = f"/api/v1/history/{child}/comparison.pdf"
+
+    def no_calculation(*args, **kwargs):
+        pytest.fail("A saved comparison must use recorded values")
+    monkeypatch.setattr(main, "calculate_esg", no_calculation)
+    monkeypatch.setattr(external_data, "get_country_context", no_calculation)
+
+    response = client.get(path, headers=headers)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["content-disposition"] == f'attachment; filename="SORA_Comparison_{child}.pdf"'
+    pages = PdfReader(BytesIO(response.content)).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    for expected in (f"Original #{source}", f"Variant #{child}", before["name"], after["name"],
+                     "250,000 USD", "350,000 USD", "Probability estimates are unvalidated",
+                     "sora-esg-project-v1"):
+        assert expected in text
+    a, b = before["total_score"], after["total_score"]
+    change = "0.00" if abs(b - a) < 0.005 else f"{b - a:+.2f}"
+    assert f"Total ESG index {a:.2f} {b:.2f} {change}" in text
+    assert detail(client, owner, source) == before
+    assert detail(client, owner, child) == after
+    assert client.get(path).status_code == 401
+    missing = client.get(f"/api/v1/history/{source}/comparison.pdf", headers=headers)
+    assert missing.status_code == 404
+    other_response = client.get(path, headers=bearer(other.username))
+    assert other_response.status_code == 404 and other_response.json() == missing.json()
+
+    # With a stale relation to another owner's current record the original
+    # lookup must apply its own access check and disclose no project data.
+    with database.SessionLocal.begin() as db:
+        row = db.get(Evaluation, source)
+        row.owner_user_id = other.id
+    denied = client.get(path, headers=headers)
+    assert denied.status_code == 404 and denied.json() == missing.json()
+
+
+def test_comparison_pdf_explains_differing_methods_and_defaulted_input(client, make_account):
+    owner = make_account(prefix="brief-methods")
+    source = save(client, owner).json()["evaluation_id"]
+    child = save(client, owner, source=source, payload={**PROJECT, "co2_per_capita": 0}).json()["evaluation_id"]
+    response = client.get(f"/api/v1/history/{child}/comparison.pdf", headers=bearer(owner.username))
+    assert response.status_code == 200
+    pages = PdfReader(BytesIO(response.content)).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert "Score changes are withheld because the recorded methods or weights are missing or differ." in text
+    assert "The recorded calculation types differ." in text
+    assert "CO₂ per capita 7.5" in text
+    assert "Formula-based estimate" in text
+
+
+DIFFERENT_MODELS = "The probabilities came from different recorded models."
+UNKNOWN_MODEL = "A shared model identity could not be verified."
+DIFFERENT_SOURCES = "The probability sources differ between the records."
+MODEL_A = {"status": "confirmed", "identity": "model-a"}
+FORMULA = {"status": "not_applicable", "identity": "formula:macro"}
+
+
+@pytest.mark.parametrize("original_model,variant_model,expected", [
+    (MODEL_A, {"status": "confirmed", "identity": "model-b"}, DIFFERENT_MODELS),
+    (MODEL_A, {"status": "confirmed", "identity": "unknown"}, UNKNOWN_MODEL),
+    ({"identity": "model-a"}, MODEL_A, UNKNOWN_MODEL),
+    (MODEL_A, FORMULA, DIFFERENT_SOURCES),
+    (MODEL_A, MODEL_A, None),
+    (FORMULA, FORMULA, None),
+], ids=["different-models", "unknown-model", "missing-status", "model-and-formula", "same-model", "two-formulas"])
+def test_comparison_pdf_warns_when_probability_sources_differ(
+    client, make_account, original_model, variant_model, expected
+):
+    owner = make_account(prefix="brief-probability-source")
+    source = save(client, owner).json()["evaluation_id"]
+    child = save(client, owner, source=source).json()["evaluation_id"]
+    with database.SessionLocal.begin() as db:
+        for key, model in ((source, original_model), (child, variant_model)):
+            record = db.get(Evaluation, key)
+            record.calculation_provenance = {**record.calculation_provenance, "model": model}
+
+    response = client.get(f"/api/v1/history/{child}/comparison.pdf", headers=bearer(owner.username))
+    assert response.status_code == 200
+    pages = PdfReader(BytesIO(response.content)).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    for warning in (DIFFERENT_MODELS, UNKNOWN_MODEL, DIFFERENT_SOURCES):
+        assert (warning in text) == (expected == warning)
+    assert "Probability estimates are unvalidated" in text
+
+
+def test_comparison_pdf_refuses_a_stale_conclusion_before_rendering(client, make_account, monkeypatch):
+    from hashlib import sha256
+    from app.services import evaluation_report
+
+    owner = make_account(prefix="two-tabs")
+    stranger = make_account(prefix="unrelated")
+    headers = bearer(owner.username)
+    source = save(client, owner).json()["evaluation_id"]
+    variant = save(client, owner, source=source).json()["evaluation_id"]
+    path = f"/api/v1/history/{variant}/comparison"
+    field = "X-Sora-Comparison-Revision"
+
+    def revision(note):
+        return sha256(f"{source}:{variant}:{note or ''}".encode()).hexdigest()
+
+    def update(before, after):
+        response = client.put(path + "-note", headers=headers, json={"note": after, "previous_note": before})
+        assert response.status_code == 200
+
+    first, second = "Проверить бюджет", "Обновлённое заключение"
+    update(None, first)
+    displayed = client.get(path, headers=headers).json()["note"]
+    assert displayed == first
+    update(first, second)
+    pdf = path + ".pdf"
+    with monkeypatch.context() as blocked:
+        blocked.setattr(evaluation_report, "render_saved_comparison",
+                        lambda *args: pytest.fail("A stale request must not produce a PDF"))
+        for old in [revision(displayed), revision(None), "invalid", ""]:
+            refused = client.get(pdf, headers={**headers, field: old})
+            assert refused.status_code == 409
+            assert refused.headers["cache-control"] == "private, no-store"
+            assert field not in refused.headers and second not in refused.text
+        assert client.get(pdf, headers={field: revision(first)}).status_code == 401
+        assert client.get(pdf, headers={**bearer(stranger.username), field: revision(first)}).status_code == 404
+
+    fresh = client.get(pdf, headers={**headers, field: revision(second)})
+    assert fresh.status_code == 200 and fresh.headers[field] == revision(second)
+    page = PdfReader(BytesIO(fresh.content)).pages[0]
+    assert second in page.extract_text() and first not in page.extract_text()
+    update(second, None)
+    assert client.get(pdf, headers={**headers, field: revision(second)}).status_code == 409
+    assert client.get(pdf, headers={**headers, field: revision(None)}).status_code == 200
+
+
+def test_pdf_refuses_to_drop_symbols_from_a_saved_conclusion(client, make_account):
+    from hashlib import sha256
+
+    owner = make_account(prefix="glyph-owner")
+    other = make_account(prefix="glyph-other")
+    admin = make_account(prefix="glyph-admin", role="admin")
+    headers = bearer(owner.username)
+    source = save(client, owner).json()["evaluation_id"]
+    variant = save(client, owner, source=source).json()["evaluation_id"]
+    base = f"/api/v1/history/{variant}/comparison"
+    field = "X-Sora-Comparison-Revision"
+    note = "❌ Согласовать проект, участок 100 ㎡"
+    assert client.put(base + "-note", headers=headers, json={"note": note, "previous_note": None}).status_code == 200
+    revision = sha256(f"{source}:{variant}:{note}".encode()).hexdigest()
+    pdf = base + ".pdf"
+    assert client.get(pdf, headers={field: revision}).status_code == 401
+    assert client.get(pdf, headers={**bearer(other.username), field: revision}).status_code == 404
+    assert client.get(pdf, headers={**headers, field: "stale"}).status_code == 409
+    for request_headers, can_edit in (
+        (headers, True), ({**headers, field: revision}, True), (bearer(admin.username), False),
+    ):
+        rejected = client.get(pdf, headers=request_headers)
+        assert rejected.status_code == 422
+        failure = rejected.json()["detail"]
+        assert failure["reason_code"] == "unsupported_pdf_characters"
+        assert failure["section"] == "conclusion"
+        assert failure["can_edit_section"] is can_edit
+        assert rejected.headers["cache-control"] == "private, no-store"
+        assert "content-disposition" not in rejected.headers and field not in rejected.headers
+        assert "Согласовать" not in rejected.text and "❌" not in rejected.text
+    assert client.get(base, headers=headers).json()["note"] == note
+    replacement = "Не согласовывать. Проверить CO₂ ≥ 5 т/год, участок 100 м²."
+    assert client.put(base + "-note", headers=headers, json={"note": replacement, "previous_note": note}).status_code == 200
+    assert client.get(pdf, headers={**headers, field: revision}).status_code == 409
+    exported = client.get(pdf, headers=headers)
+    assert exported.status_code == 200
+    assert replacement in PdfReader(BytesIO(exported.content)).pages[0].extract_text()
+
+
+def test_pdf_refuses_to_drop_units_from_a_saved_project_name(client, make_account):
+    owner = make_account(prefix="units-owner")
+    headers = bearer(owner.username)
+    payload = {**PROJECT, "name": "Участок 100 ㎡"}
+    source = save(client, owner, payload=payload).json()["evaluation_id"]
+    variant = save(client, owner, source=source).json()["evaluation_id"]
+    for path in (f"{source}/report.pdf", f"{variant}/comparison.pdf"):
+        rejected = client.get("/api/v1/history/" + path, headers=headers)
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["reason_code"] == "unsupported_pdf_characters"
+        assert rejected.json()["detail"]["section"] == "assessment"
+        assert rejected.json()["detail"]["can_edit_section"] is False
+        assert rejected.headers["cache-control"] == "private, no-store"
+        assert "content-disposition" not in rejected.headers and "Участок" not in rejected.text
+    base = f"/api/v1/history/{variant}/comparison"
+    bad_note = "❌ Не подтверждено"
+    assert client.put(base + "-note", headers=headers, json={"note": bad_note, "previous_note": None}).status_code == 200
+    both = client.get(base + ".pdf", headers=headers)
+    assert both.status_code == 422 and both.json()["detail"]["section"] == "assessment"
+    assert both.json()["detail"]["can_edit_section"] is False
+    assert detail(client, owner, source)["name"] == payload["name"]
+
+
+def test_comparison_summary_and_conclusion_are_private_and_reopen_unchanged(client, make_account):
+    owner = make_account(prefix="conclusion-owner")
+    specialist = make_account(prefix="conclusion-other")
+    viewer = make_account(prefix="conclusion-viewer", role="viewer")
+    admin = make_account(prefix="conclusion-admin", role="admin")
+    header = bearer(owner.username)
+    source = save(client, owner, payload={**PROJECT, "co2_per_capita": 4}).json()["evaluation_id"]
+    child = save(client, owner, source=source, payload={
+        **PROJECT, "budget": 350000, "co2_per_capita": 0
+    }).json()["evaluation_id"]
+    base_path = f"/api/v1/history/{child}"
+    pair_path = base_path + "/comparison"
+    note_path = base_path + "/comparison-note"
+    before = detail(client, owner, child)
+    opened = client.get(pair_path, headers=header)
+    assert opened.status_code == 200 and opened.headers["cache-control"] == "private, no-store"
+    pair = opened.json()
+    assert pair["original"]["id"] == source and pair["variant"]["id"] == child
+    assert pair["note"] is None and pair["can_edit_note"] is True
+    assert pair["evidence"]["method_status"] == "matching"
+    assert pair["evidence"]["scores"][0]["change"] is not None
+    assert {"label": "Budget", "original": "250,000 USD", "variant": "350,000 USD"} in pair["evidence"]["changes"]
+    assert any("Variant: verify defaults for CO₂ per capita 7.5" in point for point in pair["evidence"]["review_points"])
+
+    note = "Сверить CO2 с паспортом проекта."
+    payload = {"note": "  " + note + "\n", "previous_note": None}
+    for actor, expected in ((None, 401), (specialist, 404), (viewer, 403), (admin, 404)):
+        response = client.put(note_path, headers=bearer(actor.username) if actor else {}, json=payload)
+        assert response.status_code == expected
+    assert client.get(pair_path, headers=bearer(specialist.username)).status_code == 404
+    assert client.get(base_path + "/comparison.pdf", headers=bearer(specialist.username)).status_code == 404
+    assert client.put(note_path, headers=header, json={**payload, "note": "x" * 241}).status_code == 422
+
+    saved = client.put(note_path, headers=header, json=payload)
+    assert saved.status_code == 200 and saved.json() == {"note": note}
+    assert saved.headers["cache-control"] == "private, no-store"
+    assert client.put(note_path, headers=header, json=payload).status_code == 200
+    conflict = client.put(note_path, headers=header, json={"note": "Earlier draft", "previous_note": None})
+    assert conflict.status_code == 409
+    assert client.get(pair_path, headers=header).json() == {**pair, "note": note}
+    audit_read = client.get(pair_path, headers=bearer(admin.username))
+    assert audit_read.status_code == 200 and audit_read.json()["note"] == note
+    assert audit_read.json()["can_edit_note"] is False
+    with database.SessionLocal() as db:
+        events = db.query(database.ProjectAccessEvent).filter_by(
+            actor_user_id=admin.id, action="detail", route_template="/api/v1/history/{eval_id}/comparison"
+        ).all()
+        assert len(events) == 2
+        targets = db.query(database.ProjectAccessTarget).filter(
+            database.ProjectAccessTarget.event_id.in_([event.id for event in events])
+        ).all()
+        assert {(target.resource_id, target.effect) for target in targets} == {
+            (source, "returned"), (child, "returned"),
+        }
+    assert detail(client, owner, child) == before
+    assert all("comparison_note" not in row for row in client.get("/api/v1/history", headers=header).json()["items"])
+
+    pdf = client.get(base_path + "/comparison.pdf", headers=header)
+    assert pdf.status_code == 200
+    pages = PdfReader(BytesIO(pdf.content)).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert "Decision summary" in text and "Checks before deciding" in text
+    assert "Specialist conclusion " + note in text
+    assert client.put(note_path, headers=header, json={"note": None, "previous_note": note}).status_code == 200
+    assert client.get(pair_path, headers=header).json()["note"] is None
+
+
+def test_conclusion_cannot_be_written_when_live_original_link_is_missing(client, make_account):
+    owner = make_account(prefix="conclusion-orphan")
+    source = save(client, owner).json()["evaluation_id"]
+    child = save(client, owner, source=source).json()["evaluation_id"]
+    headers = bearer(owner.username)
+    with database.SessionLocal.begin() as db:
+        db.get(Evaluation, child).source_evaluation_id = None
+    assert client.get(f"/api/v1/history/{child}/comparison", headers=headers).status_code == 404
+    assert client.put(f"/api/v1/history/{child}/comparison-note", headers=headers,
+                      json={"note": "Paragraph", "previous_note": None}).status_code == 404
+
+
+@requires_postgres
+def test_comparison_note_migration_preserves_existing_variant_and_snapshot():
+    import sqlalchemy as sa
+    from sqlalchemy.orm import sessionmaker
+    from tests.test_project_ownership_postgres import _user
+
+    with empty_scratch_database() as url:
+        _migrate(url, "d7f2c8a9e431")
+        engine = sa.create_engine(url)
+        try:
+            owner = _user(sessionmaker(bind=engine), "comparison-note-migration")
+            with engine.begin() as conn:
+                conn.execute(sa.text(
+                    "INSERT INTO evaluations (id, name, data_scope, owner_user_id) "
+                    "VALUES (801, 'Original', 'pilot', :owner)"
+                ), {"owner": owner.id})
+                conn.execute(sa.text(
+                    "INSERT INTO evaluations (id, name, data_scope, owner_user_id, total_score, "
+                    "source_evaluation_id, calculation_provenance) "
+                    "VALUES (802, 'Variant', 'pilot', :owner, 55.25, 801, CAST(:snapshot AS JSONB))"
+                ), {"owner": owner.id, "snapshot": '{"schema_version":1,"variant_of":{"evaluation_id":801}}'})
+            _migrate(url)
+            with engine.connect() as conn:
+                row = conn.execute(sa.text(
+                    "SELECT name, total_score, source_evaluation_id, calculation_provenance, comparison_note "
+                    "FROM evaluations WHERE id=802"
+                )).one()
+                assert tuple(row) == ("Variant", 55.25, 801,
+                                      {"schema_version": 1, "variant_of": {"evaluation_id": 801}}, None)
+        finally:
+            engine.dispose()

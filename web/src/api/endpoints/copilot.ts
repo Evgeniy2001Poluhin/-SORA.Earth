@@ -1,4 +1,5 @@
-import { api, apiStream } from '../client';
+import { usableExplanation } from "../forestExplanation";
+import { api, apiStream, postCalculation, IncompleteResponseError } from '../client';
 import { session, SessionChangedError } from '@/lib/session';
 import type { ExplainResponse } from '../types';
 
@@ -23,26 +24,58 @@ export interface CopilotHealth { ok: boolean; llm_enabled: boolean; explanation_
 export interface CopilotSessionSummary { id: string; title: string; created_at: number; updated_at: number; }
 export interface CopilotSessionMessage { id: string; role: 'user' | 'assistant'; content: string; citations: string[]; created_at: number; }
 export interface CopilotSessionFull extends CopilotSessionSummary { messages: CopilotSessionMessage[]; }
-/** The SHAP values a copilot request carries, read from a `/predict/explain` answer.
- *  Throws unless every entry names a feature and has a finite value: a request
- *  built from less would present attributions nobody computed. */
+/** Forward only a complete explanation of the model's own estimate. */
 export function shapValuesFromExplain(answer: ExplainResponse): CopilotShapValue[] {
-  const rows = answer?.explanation;
-  if (!Array.isArray(rows) || rows.length === 0) {
-    throw new Error('the explain answer carried no SHAP values');
+  if (!usableExplanation(answer)) {
+    throw new Error("The feature contributions could not be verified against the model estimate.");
   }
-  return rows.map((r) => {
-    if (typeof r?.feature !== 'string' || r.feature === '' || typeof r.shap_value !== 'number' || !Number.isFinite(r.shap_value)) {
-      throw new Error('the explain answer carried an unusable SHAP value');
+  return answer.explanation.map(({ feature, shap_value }) => ({ feature, shap_value }));
+}
+
+function present(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function complete(value: unknown): asserts value {
+  if (!value) throw new IncompleteResponseError("Incomplete Copilot answer");
+}
+
+function checkEvidence(sources: CopilotSource[], screen: CopilotCompliance) {
+  complete(Array.isArray(sources) && sources.every(s => s && present(s.id) && present(s.title) &&
+    present(s.category) && typeof s.excerpt === "string" && Number.isFinite(s.score)));
+  complete(screen && typeof screen.redacted_text === "string" && Number.isFinite(screen.risk_score) &&
+    screen.risk_score >= 0 && screen.risk_score <= 1 &&
+    [screen.pii_findings, screen.bias_findings, screen.policy_violations].every(Array.isArray));
+}
+
+function checkResult(r: CopilotResponse, request: CopilotRequest) {
+  complete(r && r.probability === request.probability && present(r.verdict?.label) && present(r.verdict.level) &&
+    present(r.confidence) && present(r.explanation_mode) && present(r.recommendation) &&
+    (r.executive_summary === undefined || typeof r.executive_summary === "string") &&
+    (r.session_id === undefined || present(r.session_id)) &&
+    (!request.session_id || !r.session_id || request.session_id === r.session_id) &&
+    Array.isArray(r.risks) && r.risks.every(present));
+  const seen = new Set<string>();
+  for (const sign of ["positive", "negative"] as const) {
+    const rows = r.key_drivers?.[sign];
+    complete(Array.isArray(rows));
+    for (const driver of rows) {
+      complete(driver && present(driver.feature) && present(driver.feature_label) && !seen.has(driver.feature));
+      seen.add(driver.feature);
+      const effect = request.shap_values?.find(x => x.feature === driver.feature)?.shap_value;
+      complete(typeof effect === "number" && (sign === "positive" ? effect > 0 : effect < 0) &&
+        Number.isFinite(driver.shap_value) && Math.abs(driver.shap_value! - effect) <= 0.0000500001);
     }
-    return { feature: r.feature, shap_value: r.shap_value };
-  });
+  }
+  complete(r.sources && r.compliance);
+  checkEvidence(r.sources, r.compliance);
+  return r;
 }
 
 export const copilotApi = {
   /** The model's own attributions for these inputs (the endpoint the Explain page uses). */
-  shapFor: (b: ShapInputs) => api<ExplainResponse>('/predict/explain', { method: 'POST', body: JSON.stringify(b) }),
-  explain: (b: CopilotRequest) => api<CopilotResponse>('/copilot/explain', { method: 'POST', body: JSON.stringify(b) }),
+  shapFor: (b: ShapInputs, signal?: AbortSignal) => postCalculation<ExplainResponse>('/predict/explain', b, signal),
+  explain: async (b: CopilotRequest) => checkResult(await postCalculation<CopilotResponse>('/copilot/explain', b), b),
   health: () => api<CopilotHealth>('/copilot/health'),
   listSessions: () => api<{ sessions: CopilotSessionSummary[] }>('/copilot/sessions'),
   getSession: (id: string) => api<CopilotSessionFull>('/copilot/sessions/' + encodeURIComponent(id)),
@@ -54,37 +87,66 @@ export const copilotApi = {
     const qs = opts?.speed ? ('?speed=' + encodeURIComponent(opts.speed)) : '';
     const { res, epoch } = await apiStream('/copilot/explain/stream' + qs, {
       method: 'POST',
-      body: JSON.stringify(b),
+      body: JSON.stringify(b), cache: 'no-store',
       signal: opts?.signal,
     });
-    if (!res.body) { throw new Error('Stream failed: HTTP ' + res.status); }
+    if (!res.body || res.status !== 200 || res.headers.has("Content-Range") ||
+        res.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== "text/event-stream") {
+      void res.body?.cancel().catch(() => undefined);
+      throw new IncompleteResponseError("Invalid Copilot stream");
+    }
     const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = '';
-    while (true) {
-      const { done, value } = await reader.read();
-      // A chunk that arrives after the session changed belongs to nobody here.
-      if (!session.isCurrent(epoch)) {
-        void reader.cancel().catch(() => {});
-        throw new SessionChangedError();
-      }
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const chunks = buf.split('\n\n');
-      buf = chunks.pop() ?? '';
-      for (const chunk of chunks) {
-        const line = chunk.trim();
-        if (!line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (!payload) continue;
-        if (!session.isCurrent(epoch)) {
-          void reader.cancel().catch(() => {});
-          throw new SessionChangedError();
+    const decoder = new TextDecoder("utf-8", {fatal:true});
+    let buf = "";
+    let started = false;
+    let hasText = false;
+    let terminal: Extract<CopilotStreamEvent, {type:"done"}> | undefined;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (!session.isCurrent(epoch)) throw new SessionChangedError();
+        opts?.signal?.throwIfAborted();
+        buf += decoder.decode(value, {stream:!done});
+        const chunks = buf.split(/\r?\n\r?\n/);
+        buf = chunks.pop() ?? "";
+        for (const chunk of chunks) {
+          const line = chunk.trim();
+          if (!line || line.startsWith(":")) continue;
+          complete(!terminal && line.startsWith("data:"));
+          const event: CopilotStreamEvent = JSON.parse(line.slice(5));
+          if (!session.isCurrent(epoch)) throw new SessionChangedError();
+          opts?.signal?.throwIfAborted();
+          if (event.type === "meta") {
+            complete(!started && event.probability === b.probability &&
+              (event.session_id == null || present(event.session_id)) &&
+              (!b.session_id || !event.session_id || event.session_id === b.session_id));
+            started = true;
+          } else {
+            complete(started);
+            if (event.type === "done") {
+              complete(hasText);
+              checkEvidence(event.sources, event.compliance);
+              terminal = event;
+              continue;
+            }
+            if (event.type === "token") {
+              complete(typeof event.value === "string");
+              hasText ||= present(event.value);
+            } else {
+              complete(event.type === "section" &&
+                (event.name === "executive_summary" || event.name === "recommendation"));
+            }
+          }
+          yield event;
         }
-        let event: CopilotStreamEvent;
-        try { event = JSON.parse(payload) as CopilotStreamEvent; } catch (err) { console.warn('SSE parse error:', err, payload); continue; }
-        yield event;
+        if (done) break;
       }
+      // Only publish once EOF confirms no trailing, malformed or duplicate events.
+      complete(terminal && !buf.trim());
+      yield terminal;
+    } finally {
+      void reader.cancel().catch(() => undefined);
+      reader.releaseLock();
     }
   },
 };

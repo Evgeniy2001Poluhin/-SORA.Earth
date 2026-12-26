@@ -7,8 +7,10 @@
  * number — untestable. `RussiaMapModal.tsx` had no tests at all.
  */
 import { Link } from "react-router-dom";
+import type { MapMode } from "./RussiaMap";
 import { ScoreKindNote, StaleNote } from "./ProvenanceNotes";
-import { sourcesUsedCount } from "./regionProvenance";
+import { esgColor } from "./regionScale";
+import { sourcesUsedCount, regionSourceName, regionTimestamp } from "./regionProvenance";
 
 export type RegionEsgBreakdown = {
   e_score?: number | null;
@@ -25,12 +27,13 @@ export type RegionEsgCardProps = {
   scoreKind?: string | null;
   /** The reference period of the data behind it, from the rosstat snapshot. */
   scoreVintage?: string | null;
-  /** When the score was recomputed -- not when its inputs were measured. */
+  /** When the stored score changed -- not when its inputs were measured. */
   updatedAt?: string | null;
   /** When the region's score stopped being confirmed by fresh data. */
   staleSince?: string | null;
   /** Region code for the link to the detail page. */
   code?: string | null;
+  regionMode?: MapMode;
 };
 
 function Row({ k, v, color }: { k: string; v: string; color?: string }) {
@@ -46,24 +49,24 @@ function Row({ k, v, color }: { k: string; v: string; color?: string }) {
 }
 
 export default function RegionEsgCard({
-  score, breakdown, sourcesUsed, scoreKind, scoreVintage, updatedAt, staleSince, code,
+  score, breakdown, sourcesUsed, scoreKind, scoreVintage, updatedAt, staleSince, code, regionMode,
 }: RegionEsgCardProps) {
   const sourceCount = sourcesUsedCount(sourcesUsed);
   return (
     <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid #1a1d20" }}>
-      <div style={{ fontSize: 11, opacity: 0.5, marginBottom: 2, textTransform: "uppercase", letterSpacing: 0.5 }}>
-        ESG Score
+      <div style={{ fontSize: 12, color: "var(--text)", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.5 }}>
+        Индекс ESG
       </div>
 
       <ScoreKindNote scoreKind={scoreKind} scoreVintage={scoreVintage} />
       <StaleNote staleSince={staleSince} />
 
-      <Row k="Total" v={Number(score).toFixed(1)} />
+      <Row k="Итог" v={Number(score).toFixed(1)} color={esgColor(score)} />
       {breakdown && (
         <>
-          <Row k="E (environmental)" v={Number(breakdown.e_score).toFixed(1)} color="#5A9A6F" />
-          <Row k="S (social)"        v={Number(breakdown.s_score).toFixed(1)} color="#8FB069" />
-          <Row k="G (governance)"    v={Number(breakdown.g_score).toFixed(1)} color="#C9A96E" />
+          <Row k="E · Экология" v={Number(breakdown.e_score).toFixed(1)} color={esgColor(breakdown.e_score ?? undefined)} />
+          <Row k="S · Общество" v={Number(breakdown.s_score).toFixed(1)} color={esgColor(breakdown.s_score ?? undefined)} />
+          <Row k="G · Управление" v={Number(breakdown.g_score).toFixed(1)} color={esgColor(breakdown.g_score ?? undefined)} />
         </>
       )}
 
@@ -71,21 +74,21 @@ export default function RegionEsgCard({
         <Row k="Источников использовано" v={String(sourceCount)} />
       )}
 
-      {sourcesUsed && sourcesUsed.length > 0 && (
-        <div style={{ marginTop: 8, fontSize: 11, opacity: 0.55 }}>
-          Sources: {sourcesUsed.join(", ")}
-        </div>
-      )}
+      {sourcesUsed?.length ? (
+        <ul className="ru-sources">
+          {sourcesUsed.map(source => <li key={source}>{regionSourceName(source)}</li>)}
+        </ul>
+      ) : <p className="ru-note">Источники оценки не указаны.</p>}
 
       {updatedAt && (
-        <div style={{ marginTop: 4, fontSize: 10, opacity: 0.4 }}>
-          Updated: {new Date(updatedAt).toLocaleString("ru-RU")}
+        <div style={{ marginTop: 4, fontSize: 12, color: "var(--muted)" }}>
+          Изменение оценки · {regionTimestamp(updatedAt)}
         </div>
       )}
 
       {code && (
         <div style={{ marginTop: 8 }}>
-          <Link to={`/region/${code}`} style={{ fontSize: 12, color: "#5A9A6F", textDecoration: "none" }}>
+          <Link to={`/region/${code}`} state={{ regionMode }} style={{ fontSize: 14, color: "var(--planet)", display: "inline-flex", paddingBlock: 8 }}>
             Подробнее →
           </Link>
         </div>

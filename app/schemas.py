@@ -1,7 +1,13 @@
 from datetime import datetime
+from unicodedata import category as unicode_category
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from typing import Annotated, Optional, List, Tuple, Dict, Any, Literal, Union
+
+PROJECT_BUDGET_MAX = 100_000_000_000
+PROJECT_CO2_MAX = 10_000
+PROJECT_DURATION_MAX = 120
+
 
 class ProjectInput(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
@@ -10,14 +16,14 @@ class ProjectInput(BaseModel):
     budget: float = Field(
         default=50000,
         ge=1000,
-        le=100_000_000_000,
+        le=PROJECT_BUDGET_MAX,
         alias="budget_usd",
         description="Budget in USD (range: $1K to $100B based on training data)"
     )
     co2_reduction: float = Field(
         default=50,
         ge=0,
-        le=10000,
+        le=PROJECT_CO2_MAX,
         alias="co2_reduction_tons_per_year",
         description="CO2 reduction tons/year (max 10K tons based on training data)"
     )
@@ -31,7 +37,7 @@ class ProjectInput(BaseModel):
     duration_months: int = Field(
         default=12,
         ge=1,
-        le=120,
+        le=PROJECT_DURATION_MAX,
         alias="project_duration_months",
         description="Duration in months (1-120 range from training data)"
     )
@@ -46,7 +52,7 @@ class ProjectInput(BaseModel):
         """Validate budget is within training data range to prevent extrapolation."""
         if v < 1000:
             raise ValueError(f"budget ${v:,.0f} below training range (min $1,000)")
-        if v > 100_000_000_000:
+        if v > PROJECT_BUDGET_MAX:
             raise ValueError(f"budget ${v:,.0f} exceeds training range (max $100B)")
         return v
 
@@ -56,7 +62,7 @@ class ProjectInput(BaseModel):
         """Validate CO2 is within training data range."""
         if v < 0:
             raise ValueError("co2_reduction cannot be negative")
-        if v > 10000:
+        if v > PROJECT_CO2_MAX:
             raise ValueError(f"co2_reduction {v:,.1f} tons exceeds training range (max 10K tons/year)")
         return v
 
@@ -134,6 +140,7 @@ class ForecastPoint(BaseModel):
 class HistoryPoint(BaseModel):
     ds: str
     y: float
+    is_observed: Optional[bool] = Field(None, description="True for a recorded daily mean, false for interpolation, null if unknown.")
 
 
 class ForecastResponse(BaseModel):
@@ -945,7 +952,7 @@ class UncertaintyDetail(BaseModel):
 
 
 class UncertaintyOk(BaseModel):
-    """The one shape this endpoint has ever returned.
+    """The serving forest and its vote distribution for one project.
 
     `confidence` and `reliability` are the same computed value under two
     names -- the handler sets both from one variable -- and both are declared
@@ -953,6 +960,7 @@ class UncertaintyOk(BaseModel):
     a relationship the handler does not guarantee against a future edit.
     """
 
+    model_identity: str
     probability: float
     prediction: UncertaintyPrediction
     tree_distribution: UncertaintyTreeDistribution
@@ -986,6 +994,10 @@ class EvaluationView(BaseModel):
     economic_score: Optional[float] = None
     success_probability: Optional[float] = None
     recommendation: Optional[str] = None
+    risk_advice_conflict: bool = Field(
+        default=False,
+        description="Present when the legacy high-risk advice contradicts the stored risk category.",
+    )
     risk_level: Optional[str] = None
     region: Optional[str] = None
     lat: Optional[float] = None
@@ -1002,6 +1014,55 @@ class EvaluationView(BaseModel):
     )
     owner_user_id: Optional[str] = None
     data_scope: Optional[str] = None
+
+
+COMPARISON_NOTE_LIMIT = 240
+
+
+class ComparisonNote(BaseModel):
+    note: str | None
+
+
+class ComparisonNoteUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: str | None = Field(max_length=COMPARISON_NOTE_LIMIT)
+    previous_note: str | None = Field(max_length=COMPARISON_NOTE_LIMIT)
+
+    @field_validator("note", "previous_note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = " ".join(value.split())
+        if any(unicode_category(char) in {"Cc", "Cs"} for char in text):
+            raise ValueError("The conclusion must contain displayable text")
+        return text or None
+
+
+class ComparisonInput(BaseModel):
+    label: str
+    original: str
+    variant: str
+
+
+class ComparisonScore(ComparisonInput):
+    change: str | None
+
+
+class ComparisonEvidence(BaseModel):
+    method_status: Literal["matching", "different", "unavailable"]
+    scores: list[ComparisonScore]
+    changes: list[ComparisonInput]
+    excluded_inputs: list[str] = Field(default_factory=list)
+    reference_changes: list[ComparisonInput] = Field(default_factory=list)
+    review_points: list[str]
+
+
+class SavedComparisonView(ComparisonNote):
+    original: EvaluationView
+    variant: EvaluationView
+    evidence: ComparisonEvidence
+    can_edit_note: bool
 
 
 class EvaluationHistoryPage(BaseModel):

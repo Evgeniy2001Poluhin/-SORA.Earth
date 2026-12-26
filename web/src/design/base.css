@@ -59,8 +59,6 @@ img,svg,canvas{display:block;max-width:100%}
 :root[data-theme="light"] .shell-nav a.active{background:rgba(123,94,42,.16);color:var(--planet-2);box-shadow:inset 0 0 0 1px rgba(123,94,42,.36);}
 :root[data-theme="light"] .status-pill{background:rgba(123,94,42,.16)!important;color:var(--planet-2)!important;border:1px solid rgba(123,94,42,.36)!important;}
 :root[data-theme="light"] .status-pill::before{background:var(--planet)!important}
-:root[data-theme="light"] .progress,:root[data-theme="light"] [class*="progress"],:root[data-theme="light"] [class*="-bar"]{background:var(--bg-3)!important;}
-:root[data-theme="light"] [class*="bar-fill"],:root[data-theme="light"] [class*="progress-fill"]{background:var(--planet)!important;}
 :root[data-theme="light"] .feature-breakdown,:root[data-theme="light"] .baseline-controls,:root[data-theme="light"] .drift-table,:root[data-theme="light"] .history-table,:root[data-theme="light"] .retrain-table,:root[data-theme="light"] .brier-panel,:root[data-theme="light"] .compliance-form,:root[data-theme="light"] .compliance-card{background:var(--bg-2)!important;color:var(--text)!important;border:1px solid var(--line)!important;}
 :root[data-theme="light"] .recharts-cartesian-axis-tick text{fill:var(--muted)!important}
 :root[data-theme="light"] .recharts-cartesian-grid line{stroke:var(--line)!important}
@@ -191,7 +189,7 @@ img,svg,canvas{display:block;max-width:100%}
 :root[data-theme="light"] [class*="diagram"] *{fill:var(--text); color:var(--text) !important;}
 
 /* === All bare buttons get visible cream-pill styling === */
-:root[data-theme="light"] button{
+:root[data-theme="light"] button:where(:not(.hist-item)){
   background:var(--bg-1) !important;
   color:var(--text) !important;
   border:1px solid var(--line-2) !important;
@@ -200,7 +198,7 @@ img,svg,canvas{display:block;max-width:100%}
   cursor:pointer;
   font-weight:500;
 }
-:root[data-theme="light"] button:hover{
+:root[data-theme="light"] button:where(:not(.hist-item)):hover{
   background:rgba(123,94,42,.14) !important;
   border-color:rgba(123,94,42,.36) !important;
 }
@@ -242,7 +240,8 @@ img,svg,canvas{display:block;max-width:100%}
 /* Filter pill group (LOW/MED/HIGH) */
 :root[data-theme="light"] [class*="risk-filter"] button,
 :root[data-theme="light"] [class*="filter-group"] button,
-:root[data-theme="light"] [role="group"] button{
+/* Preserve the selected fill behind the light foreground on pressed buttons. */
+:root[data-theme="light"] [role="group"] button:where(:not([aria-pressed="true"])){
   background:var(--bg-2) !important;
   border:1px solid var(--line) !important;
 }
@@ -267,9 +266,10 @@ img,svg,canvas{display:block;max-width:100%}
   border-color:rgba(123,94,42,.24) !important;
 }
 
-/* Smooth theme switch */
+/* Switch foreground and surface together. Animating inherited color at
+   each level leaves dark text on a dark background in WebKit. */
 html, body, .card, [class*="-card"], [class*="-panel"], table, tr, td, th, input, select, button, a{
-  transition:background-color .35s var(--ease), color .25s var(--ease), border-color .25s var(--ease), box-shadow .25s var(--ease) !important;
+  transition:border-color .25s var(--ease), box-shadow .25s var(--ease) !important;
 }
 
 /* Buttons depth */

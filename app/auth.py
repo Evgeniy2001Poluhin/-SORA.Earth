@@ -485,13 +485,10 @@ def optional_auth(authorization: str = Header(None)) -> Optional[UserInfo]:
 
 
 def refuse_specialist(user=Depends(optional_auth)):
-    """403 for a specialist on a surface outside the ownership model.
+    """Keep specialists on approved pilot surfaces only.
 
-    Copilot sessions, batch results and the prediction CSV have their own
-    storage with no owner column. Until they have one, a specialist is kept off
-    them on the server -- hiding a menu entry is not a control. Anonymous and
-    the other roles are unaffected: this adds a refusal, it does not add
-    authentication where a route had none.
+    Co-Pilot remains outside the specialist pilot even with private history.
+    The dependency preserves the verified caller for routes with a guest mode.
     """
     if user is not None and user.role == "specialist":
         raise HTTPException(status_code=403,

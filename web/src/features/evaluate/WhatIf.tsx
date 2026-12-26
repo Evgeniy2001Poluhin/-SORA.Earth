@@ -1,49 +1,119 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { onlineManager, useMutation } from "@tanstack/react-query";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceDot, ResponsiveContainer } from "recharts";
-import { evaluateApi } from "@/api/endpoints/evaluate";
-import type { EvaluateRequest, EvaluateProjectRequest } from "@/api/types";
-import { ApiError } from "@/api/client";
+import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
+import type { EvaluateRequest, EvaluateProjectRequest, WhatIfRequest } from "@/api/types";
+import { immediateCalculationOptions } from "@/app/queryClient";
+import { ApiError, ReadTimeoutError } from "@/api/client";
+import { formatProjectInput, formatRecordedNumber, isEsgScore } from "@/lib/format";
+import { projectNumberError, type ProjectNumber } from "@/lib/projectNumbers";
 import { isSessionEnded, session } from "@/lib/session";
 
 /** The evaluate form and the last scored run, both possibly incomplete. */
 type EvalInput = Partial<EvaluateRequest> & { total_score?: number };
 type Props = { form: EvalInput; lastRun: EvalInput | null };
 
+const SWEEP_OFFLINE = "Offline. Sweep stopped. Reconnect and select Run sweep to start again.";
+
 /** Sweepable numeric fields of the evaluate request. */
+type SweepPoint = { x: number; total: number | null };
+
 type SweepKey = "budget_usd" | "co2_reduction_tons_per_year" | "social_impact_score";
 
-const PARAMS: Array<{ key: SweepKey; label: string; min: number; max: number; step: number; fmt: (v: number) => string }> = [
-  { key:"budget_usd",                    label:"Budget (USD)",   min:50000, max:500000, step:10000, fmt:(v:number)=>`$${(v/1000).toFixed(0)}k` },
-  { key:"co2_reduction_tons_per_year",   label:"CO2 (t/yr)",     min:50,    max:800,    step:25,    fmt:(v:number)=>`${v} t` },
-  { key:"social_impact_score",           label:"Social (1-10)",  min:1,     max:10,     step:1,     fmt:(v:number)=>`${v}/10` },
-];
+const decimal = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+function displayNumber(n: number) {
+  if (n > 0 && n < 0.01) return "<0.01";
+  const label = decimal.format(n);
+  // Rounding must not move an input into range or a score over a threshold.
+  if (!Number.isInteger(n) && (label === decimal.format(Math.ceil(n)) || label === decimal.format(Math.floor(n)))) {
+    return formatProjectInput(n);
+  }
+  return label;
+}
+
+const PARAMS = [
+  { key: "budget_usd", label: "Budget (USD)", min: 50000, max: 500000,
+    fmt: (v: number) => "$" + displayNumber(v), tick: (v: number) => "$" + Math.round(v / 1000) + "k" },
+  { key: "co2_reduction_tons_per_year", label: "CO2 (t/yr)", min: 50, max: 800,
+    fmt: (v: number) => displayNumber(v) + " t/yr", tick: (v: number) => decimal.format(v) + " t/yr" },
+  { key: "social_impact_score", label: "Social (1-10)", min: 1, max: 10,
+    fmt: (v: number) => displayNumber(v) + "/10", tick: (v: number) => decimal.format(v) + "/10" },
+] as const;
 
 /** A finite number, and nothing a missing field would have been coerced into. */
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-const signed = (d: number, body: string) => (d > 0 ? "+" : d < 0 ? "-" : "") + body;
+const metric = {
+  budget: "budget_usd",
+  co2_reduction: "co2_reduction_tons_per_year",
+  social_impact: "social_impact_score",
+  duration_months: "project_duration_months",
+} as const satisfies Record<string, ProjectNumber>;
+
+function validMetric(key: keyof typeof metric, value: unknown): value is number {
+  if (!isNum(value)) return false;
+  // Saved projects on the API's 0–10 scale can include values below the form minimum.
+  if (key === "social_impact" && value >= 0 && value < 1) return true;
+  return projectNumberError(metric[key], value) === null;
+}
+
+function appliedChange(d: number, unit = "", currency = false) {
+  const magnitude = Math.abs(d);
+  const number = currency ? decimal.format(magnitude) : magnitude.toLocaleString("en-US");
+  if (d !== 0 && number === "0") {
+    const bound = currency ? "$0.01" : "0.001";
+    return (d > 0 ? "increase" : "decrease") + " <" + bound + unit;
+  }
+  return (d > 0 ? "+" : d < 0 ? "-" : "") + (currency ? "$" : "") + number + unit;
+}
 
 /**
- * The three perturbations /what-if computes, keyed as the response keys them.
+ * The four perturbations /what-if computes, keyed as the response keys them.
  * Each row's amount is formatted from the change the server applied (see the
  * tornado memo below), never from a percentage written into this table.
  */
 const TORNADO_ROWS = [
-  { key: "budget",        name: "Budget", amount: (d: number) => signed(d, "$" + Math.round(Math.abs(d)).toLocaleString("en-US")) },
-  { key: "co2_reduction", name: "CO2",    amount: (d: number) => signed(d, Math.abs(d) + " t/yr") },
-  { key: "social_impact", name: "Social", amount: (d: number) => signed(d, String(Math.abs(d))) },
+  { key: "budget",        name: "Budget", amount: (d: number) => appliedChange(d, "", true) },
+  { key: "co2_reduction", name: "CO2",    amount: (d: number) => appliedChange(d, " t/yr") },
+  { key: "social_impact", name: "Social", amount: (d: number) => appliedChange(d) },
+  { key: "duration_months", name: "Duration", amount: (d: number) => appliedChange(d, " mo") },
 ] as const;
 
 export function WhatIf({ form, lastRun }: Props) {
-  const wi = useMutation({ mutationFn: evaluateApi.whatIf });
+  const tornadoAbort = useRef<AbortController | null>(null);
+  const wi = useMutation({
+    ...immediateCalculationOptions,
+    mutationFn: ({ inputs, signal }: { inputs: WhatIfRequest; signal: AbortSignal }) =>
+      evaluateApi.whatIf(inputs, signal),
+  });
   const base = lastRun || form;
   const [paramKey, setParamKey] = useState<SweepKey>("budget_usd");
-  const [sweepData, setSweepData] = useState<Array<{x:number; total:number}>>([]);
+  const [sweepData, setSweepData] = useState<SweepPoint[]>([]);
   const [sweepLoading, setSweepLoading] = useState(false);
   const [sweepError, setSweepError] = useState<string | null>(null);
+  const [sweepPause, setSweepPause] = useState<number | null>(null);
+  useEffect(() => {
+    if (sweepPause === null) return;
+    // A server pause only unlocks the button. Never replay a project on a timer.
+    const timer = setTimeout(() => setSweepPause(null), sweepPause * 1000);
+    return () => clearTimeout(timer);
+  }, [sweepPause]);
   const sweepAbort = useRef<AbortController | null>(null);
-  useEffect(() => () => sweepAbort.current?.abort(), []);
+  useEffect(() => {
+    const unsubscribe = onlineManager.subscribe(online => {
+      const current = sweepAbort.current;
+      if (online || !current) return;
+      sweepAbort.current = null;
+      current.abort();
+      setSweepError(SWEEP_OFFLINE);
+      setSweepLoading(false);
+    });
+    return () => {
+      unsubscribe();
+      sweepAbort.current?.abort();
+      sweepAbort.current = null;
+    };
+  }, []);
 
   const param = PARAMS.find(p=>p.key===paramKey)!;
 
@@ -55,25 +125,35 @@ export function WhatIf({ form, lastRun }: Props) {
   const social = base?.social_impact_score ?? form.social_impact_score;
   const duration = base?.project_duration_months ?? form.project_duration_months;
   const country = base?.country ?? form.country;
-  useEffect(()=>{
-    if (!country) return;
-    // Rejects undefined, null, NaN and +/-Infinity without coercing.
-    if (![budget, co2, social].every(Number.isFinite)) return;
-    const id = setTimeout(() => {
-      wi.reset();
-      // Send only the backend Project fields; the *_usd / *_score form names
-      // are frontend-only and would be ignored by the Pydantic model.
-      wi.mutate({
-        region: country,
-        budget: budget as number,
-        co2_reduction: co2 as number,
-        social_impact: social as number,
-        ...(Number.isFinite(duration) ? { duration_months: duration as number } : {}),
-      });
-    }, 400);
-    return () => clearTimeout(id);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[budget, co2, social, duration, country]);
+  const category = base.category;
+  const tornadoRequest = useMemo(() => {
+    if (!country?.trim() || !validMetric("budget", budget) || !validMetric("co2_reduction", co2)
+        || !validMetric("social_impact", social) || !validMetric("duration_months", duration)) return null;
+    return {
+      region: country,
+      ...(category === undefined ? {} : { category }),
+      budget,
+      co2_reduction: co2,
+      social_impact: social,
+      duration_months: duration,
+    };
+  }, [budget, co2, social, duration, country, category]);
+  const { mutate: startTornado, reset: resetTornado } = wi;
+  const requestTornado = useCallback((inputs: WhatIfRequest) => {
+    tornadoAbort.current?.abort();
+    const controller = new AbortController();
+    tornadoAbort.current = controller;
+    startTornado({ inputs, signal: controller.signal });
+  }, [startTornado]);
+  useEffect(() => {
+    resetTornado();
+    if (!tornadoRequest) return;
+    const id = setTimeout(() => requestTornado(tornadoRequest), 400);
+    return () => {
+      clearTimeout(id);
+      tornadoAbort.current?.abort();
+    };
+  }, [tornadoRequest, requestTornado, resetTornado]);
 
   // Sweep: 12 points across the param range. The same 12 values are the X-axis
   // ticks, and the axis is numeric: recharts places a ReferenceDot only at a
@@ -85,84 +165,122 @@ export function WhatIf({ form, lastRun }: Props) {
   // 401 or 403, and when the component goes. Swallowing every error used to
   // keep it going -- after a 401 ended the session the remaining requests went
   // out without a Bearer, and after an account switch with the next account's.
+  const selectSweepParameter = (key: SweepKey) => {
+    if (key === paramKey) return;
+    sweepAbort.current?.abort();
+    sweepAbort.current = null;
+    setParamKey(key);
+    setSweepData([]);
+    setSweepError(null);
+    setSweepLoading(false);
+  };
+
   const runSweep = async () => {
+    if (sweepPause !== null) return;
     sweepAbort.current?.abort();
     const ctrl = new AbortController();
     sweepAbort.current = ctrl;
     const epoch = session.epoch();
     const live = () => !ctrl.signal.aborted && session.isCurrent(epoch);
     // A stopped sweep shows none of its points; only the newest sweep owns the spinner.
-    const stop = () => { if (sweepAbort.current === ctrl) setSweepLoading(false); };
-    setSweepError(null);
-    setSweepLoading(true);
-    const points: Array<{x:number; total:number}> = [];
-    const xs = sweepXs;
-    if (!country || ![budget, co2, social, duration].every(Number.isFinite)) {
+    const stop = () => {
+      if (sweepAbort.current !== ctrl) return;
+      sweepAbort.current = null;
       setSweepLoading(false);
-      return;
+    };
+    setSweepError(null);
+    setSweepData([]);
+    setSweepLoading(true);
+    const points: SweepPoint[] = [];
+    const xs = sweepXs;
+    if (!tornadoRequest || !country) return stop();
+    if (!onlineManager.isOnline()) {
+      setSweepError(SWEEP_OFFLINE);
+      return stop();
     }
     const sweepBase: EvaluateProjectRequest = {
       project_name: base?.project_name ?? "Project",
       country,
       region: country,
-      budget_usd: budget as number,
-      co2_reduction_tons_per_year: co2 as number,
-      social_impact_score: social as number,
-      project_duration_months: duration as number,
+      ...(category === undefined ? {} : { category }),
+      budget_usd: tornadoRequest.budget,
+      co2_reduction_tons_per_year: tornadoRequest.co2_reduction,
+      social_impact_score: tornadoRequest.social_impact,
+      project_duration_months: tornadoRequest.duration_months,
     };
     for (const x of xs) {
       if (!live()) return stop();
       const override: Partial<EvaluateRequest> = { [param.key]: x };
-      let r: { total_score: number } | null = null;
+      let score: number | undefined;
       try {
-        r = await evaluateApi.evaluate({ ...sweepBase, ...override }, { signal: ctrl.signal });
+        // Bound each point, including its response body. Never queue the rest
+        // of a stalled sweep or let an old answer complete a newer series.
+        const response = await evaluateApi.evaluate({ ...sweepBase, ...override }, { signal: ctrl.signal });
+        score = response?.total_score;
       } catch (e) {
         if (!live() || isSessionEnded(e)) return stop();
+        if (e instanceof ReadTimeoutError) {
+          setSweepError(`Point ${points.length + 1} of ${xs.length} timed out. Select Run sweep to start again.`);
+          return stop();
+        }
+        if (e instanceof UnexpectedSaveError) {
+          setSweepError("Sweep stopped. " + e.message);
+          return stop();
+        }
+        if (e instanceof ApiError && e.status === 429) {
+          setSweepPause(e.retryAfterSeconds);
+          setSweepError(e.retryAfterSeconds === null
+            ? "Request limit reached. Sweep stopped. Please wait before starting a new sweep."
+            : "Request limit reached. Sweep stopped. Select Run sweep to start again.");
+          return stop();
+        }
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
           // The session or the role refused it: the remaining points would be
           // refused too, or sent under a different session. Stop, and say so.
           setSweepError(e.status === 401 ? "Sweep stopped: sign in again." : "Sweep stopped: not available for your role.");
           return stop();
         }
-        // Any other failure loses this point only, as before.
+        // Other failures leave this input without a score.
       }
       if (!live()) return stop();
-      if (r) points.push({ x, total: r.total_score });
+      points.push({ x, total: isEsgScore(score) ? score : null });
     }
     setSweepData(points);
-    setSweepLoading(false);
+    if (points.every(point => point.total === null)) setSweepError("No valid scores were returned for this sweep.");
+    stop();
   };
 
-  const tornado = useMemo(()=>{
-    const v = wi.data?.variations; if(!v) return [];
-    // The label states the change the server applied: its `new_value` against
-    // the value this request sent (`wi.variables`). A label written in advance
-    // ("+20%", "+1") described what the code was meant to do, and the server
-    // does something else (CO2 is +20 t/yr, and social is clamped at 10).
-    const sent = wi.variables;
-    const rows = TORNADO_ROWS.map(row => {
-      const variation = v[row.key];
-      const before = sent?.[row.key];
-      const after = variation?.new_value;
-      const change = isNum(before) && isNum(after) ? after - before : null;
-      const delta = variation?.score_change;
-      return {
-        key: row.key,
-        label: change === null ? row.name : `${row.name} ${row.amount(change)}`,
-        delta,
-        abs: Math.abs(isNum(delta) ? delta : 0),
-      };
-    });
-    // "Every parameter changes the score by exactly zero" is a claim, not an
-    // empty state (#236). `{variations:{}}` from the server used to draw all
-    // three bars reading +0.00 — a sensitivity result nobody computed. Rows
-    // the server did not answer for are dropped, and if none survive the
-    // caller shows "Run an evaluation first" instead.
-    const answered = rows.filter(r => isNum(r.delta));
-    return answered
-      .map(r => ({ ...r, delta: r.delta as number }))
-      .sort((a,b)=>b.abs-a.abs);
-  },[wi.data, wi.variables]);
+  const sweepScoredCount = sweepData.filter(point => point.total !== null).length;
+  const baseScore = base?.total_score;
+  const sensitivityBase = wi.data?.base?.total_score;
+  const baselineMismatch = isEsgScore(baseScore) && isEsgScore(sensitivityBase) && baseScore !== sensitivityBase;
+
+  const { tornado, invalidEffects } = useMemo(() => {
+    const variations = wi.data?.variations;
+    const rows: { key: string; label: string; delta: number; abs: number }[] = [];
+    let invalidEffects = false;
+    if (variations && isEsgScore(sensitivityBase) && !baselineMismatch) {
+      for (const row of TORNADO_ROWS) {
+        // An omitted scenario has no measured effect to display, even as zero.
+        if (!Object.hasOwn(variations, row.key)) continue;
+        const variation = variations[row.key];
+        const before = wi.variables?.inputs[row.key];
+        const after = variation?.new_value;
+        const score = variation?.new_score;
+        const delta = variation?.score_change;
+        // The API reports scores and changes to two decimals. Only allow
+        // floating point noise in the subtraction, never a change of 0.01 points.
+        if (!validMetric(row.key, before) || !validMetric(row.key, after) || !isEsgScore(score) || !isNum(delta)
+            || (after === before && delta !== 0) || Math.abs(score - sensitivityBase - delta) > 1e-9) {
+          invalidEffects = true;
+          continue;
+        }
+        // Label the applied change, including any clamping by the server.
+        rows.push({ key: row.key, label: `${row.name} ${row.amount(after - before)}`, delta, abs: Math.abs(delta) });
+      }
+    }
+    return { tornado: rows.sort((a, b) => b.abs - a.abs), invalidEffects };
+  }, [wi.data, wi.variables, sensitivityBase, baselineMismatch]);
 
   const maxAbs = Math.max(0.5, ...tornado.map(t=>t.abs));
   // The baseline dot is the base form's own score at the base form's own value.
@@ -170,7 +288,15 @@ export function WhatIf({ form, lastRun }: Props) {
   // `?? 50` drew one at 50 as if it were the score, and `?? param.min` placed
   // it at an x the form never had.
   const baseX = base?.[paramKey];
-  const baseScore = base?.total_score;
+  const projectInRange = isNum(baseX) && baseX >= param.min && baseX <= param.max && isEsgScore(baseScore);
+  const sensitivityProblem = wi.error instanceof ReadTimeoutError
+    ? "Sensitivity timed out after 10 seconds. Retry when ready."
+    : wi.isError ? "Sensitivity calculation failed."
+    : wi.isSuccess && !isEsgScore(sensitivityBase) ? "Sensitivity did not return a valid ESG baseline."
+    : baselineMismatch ? "Sensitivity returned a different ESG baseline. Retry or calculate the project again."
+    : invalidEffects ? "Some score changes could not be verified and are hidden."
+    : wi.isSuccess && tornado.length === 0 ? "No sensitivity results were returned."
+    : null;
 
   return (
     <div className="card-body">
@@ -179,17 +305,27 @@ export function WhatIf({ form, lastRun }: Props) {
 
       {/* Tornado */}
       <div className="eyebrow" style={{marginBottom:12}}>Sensitivity Tornado</div>
-      {wi.isPending && <div style={{color:"var(--faint)",fontSize:13}}>Computing…</div>}
-      {!wi.isPending && tornado.length===0 && <div style={{color:"var(--faint)",fontSize:13}}>Run an evaluation first</div>}
+      {!tornadoRequest && (
+        <p className="muted">Check the country, budget, CO₂ reduction, social impact and duration before comparing scenarios.</p>
+      )}
+      {tornadoRequest && (wi.isIdle || wi.isPending) && (
+        <p className="muted" role="status">Calculating sensitivity…</p>
+      )}
+      {tornadoRequest && sensitivityProblem && (
+        <>
+          <p className="muted" role="alert">{sensitivityProblem}</p>
+          <button type="button" className="ev-retry" onClick={() => requestTornado(tornadoRequest)}>Retry sensitivity</button>
+        </>
+      )}
       <div className="wi-tornado">
         {tornado.map(t => (
           <div key={t.key} className="wi-row">
             <div className="wi-lbl mono">{t.label}</div>
             <div className="wi-track">
-              <div className={"wi-bar "+(t.delta>=0?"pos":"neg")}
+              <div className={"wi-bar " + (t.delta === 0 ? "neutral" : t.delta > 0 ? "pos" : "neg")}
                    style={{width:`${(t.abs/maxAbs)*100}%`}}/>
             </div>
-            <div className="wi-val tabular">{t.delta>=0?"+":""}{t.delta.toFixed(2)}</div>
+            <div className="wi-val tabular">{t.delta>=0?"+":""}{formatRecordedNumber(t.delta, 2)}</div>
           </div>
         ))}
       </div>
@@ -199,34 +335,70 @@ export function WhatIf({ form, lastRun }: Props) {
       <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:14}}>
         {PARAMS.map(p => (
           <button key={p.key}
-            onClick={()=>{ setParamKey(p.key); setSweepData([]); }}
+            aria-pressed={paramKey === p.key}
+            onClick={() => selectSweepParameter(p.key)}
             className={"ev-tab"+(paramKey===p.key?" active":"")}>
             {p.label}
           </button>
         ))}
         <button className="ev-btn" style={{marginLeft:"auto",padding:"8px 16px",fontSize:12}}
-          onClick={runSweep} disabled={sweepLoading || !base?.country}>
+          onClick={runSweep} disabled={sweepLoading || sweepPause !== null || !tornadoRequest}>
           {sweepLoading ? "Sweeping…" : "Run sweep"}
         </button>
       </div>
-      {sweepError && <div role="alert" style={{color:"#EF4444",fontSize:13,marginBottom:8}}>{sweepError}</div>}
-      {sweepData.length>0 && (
-        <div style={{height:260,marginTop:8}}>
-          <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
-            <LineChart data={sweepData} margin={{top:8,right:16,left:0,bottom:8}}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--line)"/>
-              <XAxis dataKey="x" type="number" domain={[param.min, param.max]} ticks={sweepXs} tickFormatter={param.fmt} stroke="#666" fontSize={11}/>
-              <YAxis domain={[0,100]} stroke="#666" fontSize={11}/>
+      {(sweepPause !== null || sweepError) && (
+        <div role="alert" className="wi-sweep-alert">
+          {sweepPause !== null
+            ? `Request limit reached. Sweep stopped. The server requested a pause of ${sweepPause} ${sweepPause === 1 ? "second" : "seconds"}.`
+            : sweepError}
+        </div>
+      )}
+      {sweepScoredCount > 0 && sweepScoredCount < sweepData.length && (
+        <div role="status" style={{ fontSize: 13, marginBottom: 8 }}>
+          {sweepScoredCount} of {sweepData.length} points scored. Gaps mark unavailable scores.
+        </div>
+      )}
+      {sweepScoredCount > 0 && (
+        <div className="wi-sweep">
+          <ResponsiveContainer width="100%" height={260} minWidth={1}>
+            <LineChart data={sweepData} margin={{ top: 14, right: 26, left: 0, bottom: 8 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--line-2)" vertical={false}/>
+              <XAxis dataKey="x" type="number" domain={[param.min, param.max]} ticks={sweepXs}
+                tickFormatter={param.tick} interval="preserveStartEnd" minTickGap={10} stroke="var(--muted)" fontSize={12}/>
+              <YAxis width={36} domain={[0,100]} stroke="var(--muted)" fontSize={12}/>
               <Tooltip
                 contentStyle={{background:"var(--bg-1)",border:"1px solid var(--line-2)",borderRadius:8,fontSize:12}}
-                formatter={(v: unknown)=>[`${Number(v).toFixed(1)}`,"Total"]}
-                labelFormatter={(v: unknown)=>`${param.label}: ${param.fmt(Number(v))}`}/>
-              <Line type="monotone" dataKey="total" stroke="#2FE0A6" strokeWidth={2} dot={{r:3,fill:"#2FE0A6"}} animationDuration={400}/>
-              {isNum(baseX) && isNum(baseScore) && (
-                <ReferenceDot x={baseX} y={baseScore} r={6} fill="#fff" stroke="#2FE0A6" strokeWidth={2}/>
+                formatter={(v: unknown)=>[displayNumber(Number(v)),"ESG score"]}
+                labelFormatter={(v: unknown)=>param.fmt(Number(v))}/>
+              <Line type="linear" dataKey="total" connectNulls={false} stroke="var(--planet)" strokeWidth={2}
+                dot={{r:3,fill:"var(--planet)"}} isAnimationActive={false}/>
+              {projectInRange && (
+                <ReferenceDot x={baseX} y={baseScore} r={6} fill="var(--bg-1)" stroke="var(--text)" strokeWidth={2}/>
               )}
             </LineChart>
           </ResponsiveContainer>
+          {isNum(baseX) && isEsgScore(baseScore) && (
+            <p>
+              {projectInRange
+                ? <>Ring · Last calculation at {param.fmt(baseX)} · ESG {displayNumber(baseScore)}/100</>
+                : <>Last calculation · {param.fmt(baseX)} is outside the sweep range. ESG {displayNumber(baseScore)}/100.</>}
+            </p>
+          )}
+          <details>
+            <summary>View {sweepData.length} values</summary>
+            <p>Only the selected input varies. Values may be rounded for display. Gaps indicate missing scores.</p>
+            <table aria-label="Sweep results">
+              <thead><tr><th scope="col">{param.label}</th><th scope="col">ESG score / 100</th></tr></thead>
+              <tbody>
+                {sweepData.map(({ x, total }) => (
+                  <tr key={x}>
+                    <th scope="row">{param.fmt(x)}</th>
+                    <td>{total === null ? "Unavailable" : displayNumber(total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
         </div>
       )}
     </div>

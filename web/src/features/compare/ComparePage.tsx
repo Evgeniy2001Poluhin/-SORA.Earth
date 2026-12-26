@@ -1,25 +1,41 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { evaluateApi } from "@/api/endpoints/evaluate";
+import { ReadTimeoutError } from "@/api/client";
+import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, EvaluateProjectRequest } from "@/api/types";
-import { SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
+import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
+import { isEsgScore } from "@/lib/format";
+import { calculationModelText, probabilitySource } from "../evaluate/calculationModel";
+import {
+  isProbabilityPercent, FORMULA_PROBABILITY_LABEL, FORMULA_PROBABILITY_NOTE,
+  SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE,
+  UNRECORDED_PROBABILITY_LABEL, UNRECORDED_PROBABILITY_NOTE,
+} from "../evaluate/successProbabilityNote";
+import { PROJECT_NUMBERS, validProjectNumbers, type ProjectNumber } from "@/lib/projectNumbers";
 import "./compare.css";
 
-const PRESETS: { id: string; label: string; body: EvaluateRequest }[] = [
-  { id: "solar",  label: "Solar",        body: { project_name: "Solar Farm",   country: "Sweden",  budget_usd: 150000, co2_reduction_tons_per_year: 120, social_impact_score: 9, project_duration_months: 18 } },
-  { id: "wind",   label: "Wind",         body: { project_name: "Offshore Wind", country: "Germany", budget_usd: 280000, co2_reduction_tons_per_year: 310, social_impact_score: 8, project_duration_months: 24 } },
-  { id: "refo",   label: "Reforest",     body: { project_name: "Boreal",       country: "Canada",  budget_usd: 80000,  co2_reduction_tons_per_year: 200, social_impact_score: 7, project_duration_months: 36 } },
-  { id: "water",  label: "Water",        body: { project_name: "Water Grid",   country: "Spain",   budget_usd: 120000, co2_reduction_tons_per_year: 60,  social_impact_score: 9, project_duration_months: 20 } },
+const PRESETS: { id: string; label: string; body: EvaluateRequest & { category: string } }[] = [
+  { id: "solar",  label: "Solar",        body: { project_name: "Solar Farm", category: "Solar Energy",   country: "Sweden",  budget_usd: 150000, co2_reduction_tons_per_year: 120, social_impact_score: 9, project_duration_months: 18 } },
+  { id: "wind",   label: "Wind",         body: { project_name: "Offshore Wind", category: "Wind Energy", country: "Germany", budget_usd: 280000, co2_reduction_tons_per_year: 310, social_impact_score: 8, project_duration_months: 24 } },
+  { id: "refo",   label: "Reforest",     body: { project_name: "Boreal", category: "Reforestation",       country: "Canada",  budget_usd: 80000,  co2_reduction_tons_per_year: 200, social_impact_score: 7, project_duration_months: 36 } },
+  { id: "water",  label: "Water",        body: { project_name: "Water Grid", category: "Water Treatment",   country: "Spain",   budget_usd: 120000, co2_reduction_tons_per_year: 60,  social_impact_score: 9, project_duration_months: 20 } },
 ];
 
 type Side = "A" | "B";
 
-function Field(props: { label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number }) {
+// The calculation returns scores to hundredths. Use the same precision
+// for the two cards, the signed B − A differences and the higher score.
+const hundredths = (n: number) => Math.round(n * 100);
+const change = (a: number, b: number) => (hundredths(b) - hundredths(a)) / 100;
+const points = (n: number) => (hundredths(n) / 100).toFixed(2).replace(/(\.\d)0$/, "$1");
+const signed = (n: number) => (n > 0 ? "+" : "") + points(n);
+
+function Field(props: { label: string; value: number; onChange: (v: number) => void; field: ProjectNumber }) {
   return (
     <label className="cmp-field">
       <span>{props.label}</span>
-      <input type="number" value={Number.isFinite(props.value) ? props.value : ""} required step={props.step ?? 1} min={props.min} max={props.max}
-        onChange={e => props.onChange(e.target.value === "" ? Number.NaN : Number(e.target.value))} />
+      <input type="number" value={Number.isFinite(props.value) ? props.value : ""} required {...PROJECT_NUMBERS[props.field]}
+        onChange={e => props.onChange(e.currentTarget.valueAsNumber)} />
     </label>
   );
 }
@@ -28,7 +44,7 @@ function PresetRow(props: { active: string; onPick: (b: EvaluateRequest, id: str
   return (
     <div className="cmp-presets">
       {PRESETS.map(p => (
-        <button key={p.id} className={"cmp-chip" + (p.id === props.active ? " active" : "")}
+        <button type="button" key={p.id} aria-pressed={p.id === props.active} className={"cmp-chip" + (p.id === props.active ? " active" : "")}
           onClick={() => props.onPick(p.body, p.id)}>{p.label}</button>
       ))}
     </div>
@@ -36,13 +52,19 @@ function PresetRow(props: { active: string; onPick: (b: EvaluateRequest, id: str
 }
 
 function Bar(props: { label: string; v: number; tone: string }) {
-  const w = Math.max(0, Math.min(100, props.v));
+  const value = hundredths(props.v) / 100;
   return (
-    <div className="cmp-bar">
-      <div className="cmp-bar-head"><span>{props.label}</span><span className="tabular">{props.v.toFixed(1)}</span></div>
-      <div className="cmp-bar-track"><span className={"cmp-bar-fill " + props.tone} style={{ width: w + "%" }} /></div>
+    <div className="cmp-metric" role="meter" aria-label={props.label}
+      aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}>
+      <div className="cmp-metric-head"><span>{props.label}</span><span className="tabular">{points(value)}</span></div>
+      <div className="cmp-track"><span className={"cmp-fill " + props.tone} style={{ width: value + "%" }} /></div>
     </div>
   );
+}
+
+function Difference({ label, value }: { label: string; value: number }) {
+  const tone = value === 0 ? "neutral" : value > 0 ? "pos" : "neg";
+  return <div><span>{label}</span><b className={tone}>{signed(value)}</b></div>;
 }
 
 function ResultCard(props: { side: Side; result: EvaluateResponse | undefined; loading: boolean; isWinner?: boolean; delta?: number }) {
@@ -51,22 +73,29 @@ function ResultCard(props: { side: Side; result: EvaluateResponse | undefined; l
   // `{}` is truthy, so this guard used to pass an empty 200 straight to
   // `r.total_score.toFixed(1)` and take the page down (#236). Guarded on
   // the score itself: a comparison with no score is not a result.
-  if (!r || r.total_score == null) return <div className="cmp-result empty">Press Run to evaluate.</div>;
-  const tone = r.risk_level === "Low" ? "low" : r.risk_level === "High" ? "high" : "med";
+  if (!r || r.total_score == null) return null;
+  const { formula, identity } = probabilitySource(r.calculation_provenance, r.model_identity);
+  const label = formula ? FORMULA_PROBABILITY_LABEL : identity ? SUCCESS_PROBABILITY_LABEL : UNRECORDED_PROBABILITY_LABEL;
+  const note = formula ? FORMULA_PROBABILITY_NOTE : identity ? SUCCESS_PROBABILITY_NOTE : UNRECORDED_PROBABILITY_NOTE;
+  const risk = r.risk_level.toLowerCase();
+  const tone = risk === "low" || risk === "high" ? risk : "med";
   return (
     <div className={"cmp-result" + (props.isWinner ? " is-winner" : "")}>
-      {/* Higher ESG index is what this is: a weighted formula over the three
-          axes and duration (app/main.py calculate_esg), not a forecast of which
-          project succeeds, so it is not called a winner. */}
-      {props.isWinner && <span className="cmp-winner-badge">★ Higher ESG index · Δ {(Math.abs(props.delta||0)).toFixed(1)}</span>}
       <div className="cmp-score-row">
-        <div className="cmp-score tabular">{r.total_score.toFixed(1)}</div>
+        <div className="cmp-score tabular">{points(r.total_score)}</div>
         <span className={"cmp-risk " + tone}>{r.risk_level} risk</span>
       </div>
-      <div className="cmp-score-sub">/ 100 · ESG SCORE · <span title={SUCCESS_PROBABILITY_NOTE}>success {r.success_probability.toFixed(1)}% · unvalidated</span></div>
+      <div className="cmp-score-sub">/ 100 · ESG SCORE</div>
       <Bar label="Environment" v={r.environment_score} tone="env" />
       <Bar label="Social"      v={r.social_score}      tone="soc" />
       <Bar label="Economic"    v={r.economic_score}    tone="eco" />
+      {/* Keep the index separate from the model estimate below it. */}
+      {props.isWinner && <span className="cmp-winner-badge">Project {props.side} · Higher ESG index · Δ (B − A) {signed(props.delta ?? 0)}</span>}
+      <div className="cmp-estimate">
+        <strong>{label} · {points(r.success_probability)}%</strong>
+        {identity && <div>{calculationModelText(identity)}</div>}
+        <p>{note}</p>
+      </div>
     </div>
   );
 }
@@ -88,21 +117,19 @@ type SideAnswer = { result: EvaluateResponse; error?: never } | { result?: never
 function usableResult(value: unknown): value is EvaluateResponse {
   if (!value || typeof value !== "object") return false;
   const r = value as Record<string, unknown>;
-  return ["total_score", "environment_score", "social_score", "economic_score", "success_probability"]
-    .every(key => typeof r[key] === "number" && Number.isFinite(r[key]))
+  return [r.total_score, r.environment_score, r.social_score, r.economic_score].every(isEsgScore)
+    && isProbabilityPercent(r.success_probability)
     && typeof r.risk_level === "string" && ["low", "med", "medium", "high"].includes(r.risk_level.toLowerCase());
 }
 function sideAnswer(answer: PromiseSettledResult<EvaluateResponse>): SideAnswer {
-  if (answer.status === "rejected") return { error: "Calculation failed. Run both again." };
+  if (answer.status === "rejected") {
+    if (answer.reason instanceof ReadTimeoutError) return { error: "Calculation timed out. Run both again." };
+    return { error: answer.reason instanceof UnexpectedSaveError ? answer.reason.message : "Calculation failed. Run both again." };
+  }
   return usableResult(answer.value) ? { result: answer.value } : { error: "The calculation response is incomplete or invalid. Run both again." };
 }
 function validInputs(form: EvaluateRequest): boolean {
-  // Match ProjectInput numeric limits, keeping this page's social scale 1–10.
-  return Boolean(form.project_name.trim() && form.country.trim())
-    && Number.isFinite(form.budget_usd) && form.budget_usd >= 1000 && form.budget_usd <= 100_000_000_000
-    && Number.isFinite(form.co2_reduction_tons_per_year) && form.co2_reduction_tons_per_year >= 0 && form.co2_reduction_tons_per_year <= 10000
-    && Number.isFinite(form.social_impact_score) && form.social_impact_score >= 1 && form.social_impact_score <= 10
-    && Number.isInteger(form.project_duration_months) && form.project_duration_months >= 1 && form.project_duration_months <= 120;
+  return Boolean(form.project_name.trim() && form.country.trim()) && validProjectNumbers(form);
 }
 const payload = (form: EvaluateRequest): EvaluateProjectRequest => ({ ...form, region: form.country });
 
@@ -115,7 +142,7 @@ export function ComparePage() {
   // One result envelope per submitted pair. A partial failure must never pair
   // a fresh answer with a score left over from an earlier comparison.
   const comparison = useMutation({
-    retry: false,
+    ...immediateCalculationOptions,
     mutationFn: async ({ inputs, revisions }: PairRun) => {
       const [a, b] = await Promise.allSettled([
         evaluateApi.evaluate(inputs.A), evaluateApi.evaluate(inputs.B),
@@ -149,42 +176,42 @@ export function ComparePage() {
   const diff = useMemo(() => {
     if (!ra || !rb) return null;
     return {
-      total: rb.total_score - ra.total_score,
-      env: rb.environment_score - ra.environment_score,
-      soc: rb.social_score - ra.social_score,
-      eco: rb.economic_score - ra.economic_score,
+      total: change(ra.total_score, rb.total_score),
+      env: change(ra.environment_score, rb.environment_score),
+      soc: change(ra.social_score, rb.social_score),
+      eco: change(ra.economic_score, rb.economic_score),
     };
   }, [ra, rb]);
 
   const winnerSide = diff && diff.total !== 0 ? (diff.total > 0 ? "B" : "A") : null;
   const renderColumn = (side: Side, S: ReturnType<typeof useSide>, title: string) => (
-    <section className={"card cmp-col" + (winnerSide === side ? " col-winner" : "")}>
+    <section aria-label={`Project ${side}`} className={"card cmp-col" + (winnerSide === side ? " col-winner" : "")}>
       <header className="cmp-col-head">
         <span className="eyebrow">{title}</span>
         <input aria-label={`Project ${side} name`} className="cmp-name" value={S.form.project_name} onChange={e => S.setForm({ ...S.form, project_name: e.target.value })} />
       </header>
       <PresetRow active={S.active} onPick={(b, id) => { S.setForm(b); S.setActive(id); }} />
       <div className="cmp-fields">
+        <label className="cmp-field"><span>Category</span>
+          <input value={S.form.category ?? ""} onChange={e => S.setForm({ ...S.form, category: e.target.value || null })} />
+        </label>
         <label className="cmp-field"><span>Country</span>
           <input value={S.form.country} onChange={e => S.setForm({ ...S.form, country: e.target.value })} />
         </label>
-        <Field label="Budget (USD)" value={S.form.budget_usd}                  onChange={v => S.setForm({ ...S.form, budget_usd: v })} step={10000} min={1000} max={100_000_000_000} />
-        <Field label="CO2 (t/yr)"   value={S.form.co2_reduction_tons_per_year} onChange={v => S.setForm({ ...S.form, co2_reduction_tons_per_year: v })} min={0} max={10000} />
-        <Field label="Social (1-10)" value={S.form.social_impact_score}        onChange={v => S.setForm({ ...S.form, social_impact_score: v })} min={1} max={10} />
-        <Field label="Duration (mo)" value={S.form.project_duration_months}    onChange={v => S.setForm({ ...S.form, project_duration_months: v })} min={1} max={120} />
+        <Field label="Budget (USD)" value={S.form.budget_usd}                  onChange={v => S.setForm({ ...S.form, budget_usd: v })} field="budget_usd" />
+        <Field label="CO2 (t/yr)"   value={S.form.co2_reduction_tons_per_year} onChange={v => S.setForm({ ...S.form, co2_reduction_tons_per_year: v })} field="co2_reduction_tons_per_year" />
+        <Field label="Social (1-10)" value={S.form.social_impact_score}        onChange={v => S.setForm({ ...S.form, social_impact_score: v })} field="social_impact_score" />
+        <Field label="Duration (mo)" value={S.form.project_duration_months}    onChange={v => S.setForm({ ...S.form, project_duration_months: v })} field="project_duration_months" />
       </div>
       {!comparison.isPending && batch && !(side === "A" ? currentA : currentB) && (
         <p className="cmp-notice" role="status">Inputs changed. Run both again to update this result.</p>
       )}
-      {!comparison.isPending && batch?.[side].error && (
-        <p className="cmp-notice" role="alert">{batch[side].error}</p>
+      {!comparison.isPending && (side === "A" ? currentA : currentB) && batch?.[side].error && (
+        <p className="cmp-notice" role="alert" aria-label={`Project ${side}`}>{batch[side].error}</p>
       )}
       <ResultCard side={side} result={side === "A" ? ra : rb} loading={comparison.isPending} isWinner={winnerSide === side} delta={diff?.total ?? 0} />
     </section>
   );
-
-  const winner = diff && diff.total !== 0 ? (diff.total > 0 ? "B" : "A") : null;
-  const dsign = (n: number) => (n >= 0 ? "+" + n.toFixed(1) : n.toFixed(1));
 
   return (
     <div className="cmp-page">
@@ -192,9 +219,13 @@ export function ComparePage() {
         <h1 className="display">Compare two ESG projects.</h1>
         <p>Run them side-by-side and see the gap on every axis. Each project is scored by its own request; the page does not check that both were scored by the same model.</p>
         <button className="btn-primary" onClick={runBoth} disabled={comparison.isPending}>Run both</button>
-        <p>These are unsaved calculations. Editing either project requires a new comparison.</p>
+        <p>This page requests calculations without saving. Editing either project requires a new comparison.</p>
         {inputProblem && <p role="alert">Check both projects: name and country are required; budget 1,000–100,000,000,000 USD, CO₂ 0–10,000 t/yr, social impact 1–10, duration 1–120 whole months.</p>}
-        {comparison.isError && <p role="alert">Comparison failed. Run both again.</p>}
+        {comparison.isError && (
+          <p role="alert">{comparison.error instanceof OfflineCalculationError
+            ? "Comparison was not sent because the browser was offline. Reconnect and run both again."
+            : "Comparison failed. Run both again."}</p>
+        )}
       </div>
 
       <div className="cmp-grid">
@@ -203,20 +234,20 @@ export function ComparePage() {
       </div>
 
       {diff && (
-        <div className={"cmp-diff " + (winner ? "winner-" + winner : "")}>
+        <div className={"cmp-diff " + (winnerSide ? "winner-" + winnerSide : "")}>
           <div className="cmp-diff-head">
             <span className="eyebrow">DIFFERENCE</span>
-            {winner ? (
-              <span>Higher ESG index: {winner === "A" ? batch?.inputs.A.project_name : batch?.inputs.B.project_name} by Δ {dsign(Math.abs(diff.total))}</span>
+            {winnerSide ? (
+              <span>Higher ESG index: {batch?.inputs[winnerSide].project_name} · Δ (B − A) {signed(diff.total)}</span>
             ) : <span>Tie on ESG index</span>}
           </div>
           <div className="cmp-diff-axes">
-            <div><span>Environment</span><b className={diff.env >= 0 ? "pos" : "neg"}>{dsign(diff.env)}</b></div>
-            <div><span>Social</span><b className={diff.soc >= 0 ? "pos" : "neg"}>{dsign(diff.soc)}</b></div>
-            <div><span>Economic</span><b className={diff.eco >= 0 ? "pos" : "neg"}>{dsign(diff.eco)}</b></div>
-            <div><span>Total</span><b className={diff.total >= 0 ? "pos" : "neg"}>{dsign(diff.total)}</b></div>
+            <Difference label="Environment" value={diff.env} />
+            <Difference label="Social" value={diff.soc} />
+            <Difference label="Economic" value={diff.eco} />
+            <Difference label="Total" value={diff.total} />
           </div>
-          <div className="cmp-diff-note">Positive Δ means Project B has the higher ESG index.</div>
+          <div className="cmp-diff-note">Δ = B − A in index points. Positive values are higher for B, negative values are higher for A. Zero means no difference at the displayed precision.</div>
         </div>
       )}
     </div>

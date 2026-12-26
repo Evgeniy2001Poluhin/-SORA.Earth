@@ -1,6 +1,8 @@
 """A saved ESG score carries the evidence needed to inspect that exact run."""
+from datetime import datetime
 from io import BytesIO
 from types import SimpleNamespace
+import re
 import uuid
 
 from fastapi import HTTPException
@@ -94,11 +96,16 @@ def test_evaluate_macro_records_effective_formula_values_and_no_model(client, ma
 def test_immutable_detail_and_pdf_do_not_read_changed_benchmarks(client, make_account, monkeypatch):
     from app import country_benchmarks
 
+    # The sentinel 999 also occurs in legitimate timestamps.
+    monkeypatch.setattr(evaluation_store, "datetime", SimpleNamespace(
+        now=lambda tz: datetime(2026, 12, 20, 19, 39, 59, 999837, tzinfo=tz),
+    ))
     owner = make_account(prefix="prov-immutable")
     evaluation_id = _save(client, owner, monkeypatch)
     before = _detail(client, owner, evaluation_id)["calculation_provenance"]
     monkeypatch.setitem(country_benchmarks.BENCHMARKS["Germany"], "co2_per_capita", 999)
     monkeypatch.setitem(country_benchmarks.SOURCES["co2_per_capita"], "source", "Changed later")
+    monkeypatch.setitem(country_benchmarks.SOURCES["co2_per_capita"], "series", "OTHER.SERIES")
 
     after = _detail(client, owner, evaluation_id)["calculation_provenance"]
     assert after == before
@@ -107,9 +114,15 @@ def test_immutable_detail_and_pdf_do_not_read_changed_benchmarks(client, make_ac
     )
     text = _pdf_text(pdf)
     assert "Methodology: sora-esg-project-v1" in text
-    assert "co2_per_capita: 6.9" in text
+    assert "Retrieved 2026-09-29" in text
+    normalized = " ".join(text.split())
+    assert "Series EN.GHG.CO2.PC.CE.AR5" in normalized
+    assert "Series NY.GDP.PCAP.CD" in normalized
+    assert "Series HDI" in normalized
+    assert "Series EG.ELC.RNEW.ZS" in normalized
+    assert "OTHER.SERIES" not in normalized
     assert "Changed later" not in text
-    assert "999" not in text
+    assert re.findall(r"\bco2_per_capita:\s*([^;\s]+)", normalized) == ["6.9"]
 
 
 def test_legacy_detail_and_pdf_say_provenance_was_not_recorded(client, make_account):
@@ -233,6 +246,16 @@ def test_saved_macro_keeps_the_requested_zero_separate_from_effective_default(cl
     assert effective["co2_per_capita"]["value"] == 7.5
     assert effective["co2_per_capita"]["source"] == "SORA.Earth methodology default"
 
+    pdf = client.get(
+        f"/api/v1/history/{evaluation_id}/report.pdf", headers=bearer(owner.username)
+    )
+    text = " ".join(_pdf_text(pdf).split())
+    assert "co2_per_capita: 0 tCO2e/person/year" in text
+    assert "co2_per_capita: 7.5 tCO2e/person/year" in text
+    assert "Default applied (submitted: 0 tCO2e/person/year)" in text
+    assert "Default applied (input omitted)" in text
+    assert "Series " not in text
+
 
 def test_duration_adjustment_and_benchmark_location_are_part_of_saved_evidence(client, make_account, monkeypatch):
     owner = make_account(prefix="prov-duration")
@@ -240,6 +263,9 @@ def test_duration_adjustment_and_benchmark_location_are_part_of_saved_evidence(c
     snapshot = _detail(client, owner, evaluation_id)["calculation_provenance"]
     assert snapshot["location"]["benchmark_country"] == "Germany"
     values = {item["name"]: item for item in snapshot["calculation_values"]}
+    assert values["regional_factors"]["value"] == {
+        "env_mult": 1.1, "soc_mult": 1.05, "eco_mult": 1.0,
+    }
     assert values["duration_factor"]["value"] == 0.9
     assert values["duration_factor"]["source"] == "SORA.Earth methodology"
 
@@ -263,8 +289,43 @@ def test_saved_pdf_names_its_own_probability_model(status, identity, expected):
     pdf = render_saved_evaluation(row)
     text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(pdf)).pages)
     assert "Model used for probability: " + expected in text
+    if status == "not_applicable":
+        assert "Formula-based success probability (%)" in text
+        assert "unvalidated estimate" in " ".join(text.split())
     assert "independently of the current model registry" in text
     assert "does not validate predictive accuracy" in " ".join(text.split())
+
+
+@pytest.mark.parametrize("model,inputs,reason", [
+    (None, None, "submitted inputs not recorded"),
+    ("invalid", [None], "submitted inputs not recorded"),
+    ({"identity": "seed:unverified"}, [{"name": []}], "submitted inputs not recorded"),
+    ({"identity": "active:unverified", "status": "incomplete"}, [{"name": "co2_per_capita"}],
+     "submitted value not recorded"),
+])
+def test_saved_pdf_does_not_infer_missing_model_or_submitted_inputs(model, inputs, reason):
+    from app.services.evaluation_report import render_saved_evaluation
+
+    row = SimpleNamespace(**{key: None for key in (
+        "saved_at_utc", "created_at", "name", "budget", "co2_reduction", "social_impact",
+        "duration_months", "region", "total_score", "environment_score", "social_score",
+        "economic_score", "risk_level", "success_probability", "recommendation")})
+    row.id = 23
+    row.name = "Original assessment"
+    row.calculation_provenance = {
+        "schema_version": 1, "model": model, "inputs": inputs,
+        "calculation_values": [None, {"name": "co2_per_capita", "value": 7.5, "source": "SORA.Earth methodology default"}],
+    }
+    pdf = render_saved_evaluation(row)
+    text = " ".join(" ".join(page.extract_text() for page in PdfReader(BytesIO(pdf)).pages).split())
+    assert "Original assessment" in text
+    assert "Model used for probability: Not recorded for this calculation" in text
+    assert "unverified" not in text and "This identity was recorded" not in text
+    assert "Country: Not recorded" in text and "Benchmark country: Not recorded" in text
+    if reason == "submitted inputs not recorded":
+        assert "Stored inputs Not recorded" in text
+    assert f"Default applied ({reason})" in text
+    assert "input omitted" not in text and "input empty" not in text
 
 
 def test_unsaved_calculation_returns_its_captured_identity_not_registry(client, monkeypatch):
@@ -282,8 +343,40 @@ def test_unsaved_calculation_returns_its_captured_identity_not_registry(client, 
     monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
     response = client.post("/api/v1/evaluate", json=PROJECT)
     assert response.status_code == 200
-    assert response.json()["model_identity"] == "seed:captured-by-calculation"
-    assert response.json()["saved"] is False
+    body = response.json()
+    assert body["model_identity"] == "seed:captured-by-calculation"
+    assert body["saved"] is False
+    snapshot = body["calculation_provenance"]
+    assert snapshot["model"]["identity"] == body["model_identity"]
+    benchmark = next(item for item in snapshot["calculation_values"] if item["name"] == "co2_per_capita")
+    assert (benchmark["source"], benchmark["period"], benchmark["retrieved_at"]) == ("World Bank", 2024, "2026-09-29")
+
+
+def test_preview_shows_requested_zero_and_effective_default_without_writing(client, make_account, monkeypatch):
+    owner = make_account(prefix="prov-preview-zero")
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+    payload = {**PROJECT, "co2_per_capita": 0}
+    headers = bearer(owner.username)
+    with database.SessionLocal() as db:
+        counts = db.query(Evaluation).count(), db.query(PredictionLog).count()
+    preview = client.post("/api/v1/evaluate", json=payload, headers=headers)
+    assert preview.status_code == 200
+    assert preview.headers["cache-control"] == "private, no-store"
+    body = preview.json()
+    assert body["saved"] is False and body["evaluation_id"] is None
+    snapshot = body["calculation_provenance"]
+    assert snapshot["model"]["status"] == "not_applicable"
+    assert next(item["value"] for item in snapshot["inputs"] if item["name"] == "co2_per_capita") == 0
+    effective = next(item for item in snapshot["calculation_values"] if item["name"] == "co2_per_capita")
+    assert effective["value"] == 7.5
+    assert effective["source"] == "SORA.Earth methodology default"
+    with database.SessionLocal() as db:
+        assert (db.query(Evaluation).count(), db.query(PredictionLog).count()) == counts
+
+    saved = client.post("/api/v1/evaluate?save=true", json=payload, headers=headers)
+    assert saved.status_code == 201
+    assert saved.json()["calculation_provenance"] == snapshot
+    assert _detail(client, owner, saved.json()["evaluation_id"])["calculation_provenance"] == snapshot
 
 
 def test_macro_response_does_not_claim_a_model(client, monkeypatch):
@@ -291,6 +384,37 @@ def test_macro_response_does_not_claim_a_model(client, monkeypatch):
     response = client.post("/api/v1/evaluate", json={**PROJECT, "renewable_share":55})
     assert response.status_code == 200
     assert response.json()["model_identity"] == "formula:macro"
+
+
+@pytest.mark.parametrize("source", ["rf", "ensemble"])
+@pytest.mark.parametrize("matrix", [
+    [[None, 0.75]],
+    [[0.9, 0.75]],
+    [[0.1, 0.75, 0.15]],
+    [[0.25, 0.75], [0.2, 0.8]],
+    [[-0.000001, 1.000001]],  # looks like 100% if rounded first
+])
+def test_bad_model_output_cannot_be_saved_or_exported(client, make_account, monkeypatch, source, matrix):
+    from app import main
+
+    owner = make_account(prefix="invalid-prob")
+    headers = bearer(owner.username)
+    broken = SimpleNamespace(classes_=[0, 1], predict_proba=lambda _: matrix)
+    if source == "rf":
+        monkeypatch.setattr(main.champion.model, "predict_proba", broken.predict_proba)
+    else:
+        monkeypatch.setattr(main, "ensemble_model_v2", broken)
+
+    for path in ("evaluate?save=true", "what-if", "report/pdf"):
+        response = client.post(f"/api/v1/{path}", json=PROJECT, headers=headers)
+        assert response.status_code == 503, path
+        assert response.headers["cache-control"] == "private, no-store"
+        assert set(response.json()) == {"detail"}
+        assert PROJECT["name"] not in response.text
+
+    with database.SessionLocal() as session:
+        assert session.query(Evaluation).filter_by(owner_user_id=owner.id).count() == 0
+        assert session.query(PredictionLog).filter_by(owner_user_id=owner.id).count() == 0
 
 
 def test_blocking_between_authentication_and_save_refuses_without_writing(client, make_account, monkeypatch):
@@ -308,3 +432,109 @@ def test_blocking_between_authentication_and_save_refuses_without_writing(client
     with database.SessionLocal() as session:
         assert session.query(Evaluation).filter_by(owner_user_id=owner.id).count() == 0
         assert session.query(PredictionLog).filter_by(owner_user_id=owner.id).count() == 0
+
+
+@pytest.mark.parametrize("density", [0, 237])
+@pytest.mark.parametrize("save", [False, True])
+def test_density_alone_cannot_select_an_all_default_macro_assessment(client, make_account, monkeypatch, density, save):
+    import app.api.evaluate as api
+    import app.main as main
+
+    owner = make_account(prefix="density-only")
+    headers = bearer(owner.username)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A density-only request must stop before calculation, enrichment or persistence")
+
+    monkeypatch.setattr(api, "_macro_esg_from_payload", unexpected)
+    monkeypatch.setattr(main, "calculate_esg", unexpected)
+    monkeypatch.setattr(api.external_data, "get_country_context", unexpected)
+    monkeypatch.setattr(api, "save_evaluation", unexpected)
+    response = client.post("/api/v1/evaluate", params={"save": save}, headers=headers,
+                           json={**PROJECT, "population_density": density})
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "private, no-store"
+    detail = response.json()["detail"]
+    assert detail["reason_code"] == "unsupported_macro_trigger"
+    assert "population_density" not in detail["supported_indicators"]
+    assert "co2_per_capita" in detail["supported_indicators"]
+
+
+@pytest.mark.parametrize("save", [False, True])
+def test_bad_macro_indicators_stop_before_calculation_and_save(client, make_account, monkeypatch, save):
+    import app.api.evaluate as api
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Invalid indicators must stop before calculation, enrichment or persistence")
+
+    owner = make_account(prefix="macro-invalid")
+    monkeypatch.setattr(api, "_macro_esg_from_payload", unexpected)
+    monkeypatch.setattr(api.external_data, "get_country_context", unexpected)
+    monkeypatch.setattr(api, "save_evaluation", unexpected)
+    invalid = {
+        "rule_of_law": False, "political_stability": [], "forest_area": {},
+        "renewable_share": "private-example", "co2_per_capita": "NaN",
+        "industrial_share": "-Infinity", "gdp_per_capita": 10**400,
+    }
+    response = client.post("/api/v1/evaluate", params={"save": save}, headers=bearer(owner.username),
+                           json={**PROJECT, **invalid, "energy_intensity": 2.5})
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "private, no-store"
+    detail = response.json()["detail"]
+    assert detail["reason_code"] == "invalid_macro_indicators"
+    assert detail["fields"] == sorted(invalid)
+    assert "private-example" not in response.text
+
+
+def test_density_is_ignored_beside_a_used_indicator_and_null_preserves_project_mode(client, monkeypatch):
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+    for value in (0, 3.2):
+        data = {**PROJECT, "co2_per_capita": value}
+        direct = client.post("/api/v1/evaluate", json=data)
+        mixed = client.post("/api/v1/evaluate", json={**data, "population_density": 237})
+        assert direct.status_code == mixed.status_code == 200
+        assert direct.json()["model_identity"] == mixed.json()["model_identity"] == "formula:macro"
+        assert direct.json()["calculation_provenance"] == mixed.json()["calculation_provenance"]
+        assert direct.json()["total_score"] == mixed.json()["total_score"]
+    response = client.post("/api/v1/evaluate", json={**PROJECT, "population_density": None})
+    assert response.status_code == 200
+    assert response.json()["calculation_provenance"]["methodology"]["id"] == "sora-esg-project-v1"
+
+
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize("payload", [
+    {"project": PROJECT}, {"projects": [PROJECT]}, {}, {"project_name": "PRIVATE-VALUE"},
+    {k: v for k, v in PROJECT.items() if k != "duration_months"},
+    {**PROJECT, "budget_usd": 12345.25}, {**PROJECT, "co2_reduction_tons_per_year": 0},
+    {**PROJECT, "social_impact_score": 1}, {**PROJECT, "project_duration_months": 49},
+    {**PROJECT, "country": "France"}, {**PROJECT, "project_name": "PRIVATE-VALUE"},
+    {**PROJECT, "social_impact": True}, {**PROJECT, "co2_reduction": False},
+    {**PROJECT, "duration_months": True}, {**PROJECT, "budget": "PRIVATE-VALUE"},
+    {**PROJECT, "region": "PRIVATE-VALUE"}, {**PROJECT, "budget": 10**400},
+    {**PROJECT, "country": "France", "renewable_share": 25},
+])
+def test_bad_project_never_becomes_a_default_assessment(client, make_account, monkeypatch, save, payload):
+    owner = make_account(prefix="input-contract")
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+    with database.SessionLocal() as session:
+        def counts():
+            return tuple(session.query(table).count() for table in (Evaluation, PredictionLog))
+
+        before = counts()
+        result = client.post("/api/v1/evaluate", params={"save": save}, json=payload,
+                             headers=bearer(owner.username))
+        assert result.status_code == 422
+        assert result.headers["cache-control"] == "private, no-store"
+        assert "PRIVATE-VALUE" not in result.text
+        assert counts() == before
+
+
+def test_equal_project_aliases_preserve_requested_zero_and_cents(client, make_account, monkeypatch):
+    owner = make_account(prefix="alias-match")
+    payload = {**PROJECT, "budget": 12345.25, "budget_usd": "12345.25", "country": PROJECT["region"],
+               "co2_reduction": "0", "co2_reduction_tons_per_year": 0, "project_name": PROJECT["name"]}
+    saved = _detail(client, owner, _save(client, owner, monkeypatch, payload))
+    inputs = {item["name"]: item["value"] for item in saved["calculation_provenance"]["inputs"]}
+    assert inputs["co2_reduction"] == 0
+    assert inputs["budget"] == 12345.25
+    assert saved["name"] == payload["name"]

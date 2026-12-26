@@ -17,7 +17,7 @@
  * calling it with nothing.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { QueryClient } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -30,7 +30,7 @@ vi.mock("@/api/mock", async (importOriginal) => {
 import { EvaluatePage } from "./EvaluatePage";
 import { isMock } from "@/api/mock";
 import { renderWithQuery } from "@/test/utils";
-import { stubJson, stubStatus } from "@/test/http";
+import { callsOf, stubJson, stubStatus } from "@/test/http";
 import { SUCCESS_PROBABILITY_LABEL, SUCCESS_PROBABILITY_NOTE } from "./successProbabilityNote";
 
 const renderPage = () => renderWithQuery(<MemoryRouter><EvaluatePage /></MemoryRouter>);
@@ -81,6 +81,73 @@ describe("EvaluatePage when the API answers with nothing", () => {
     await new Promise((resolve) => setTimeout(resolve, 500));
 
     expect(screen.getByText(/No evaluation yet/i)).toBeInTheDocument();
+  });
+
+  it("keeps a partial scored assessment and distinguishes a zero from an unavailable value", async () => {
+    stubJson({ total_score: 61.5, environment_score: 0, economic_score: null, region: "Europe" });
+
+    const { container } = renderPage();
+    await runEvaluation();
+
+    expect(await screen.findByText("Success probability was not returned.")).toBeVisible();
+    expect(container.querySelector(".ev-prob .big")).toHaveTextContent("—");
+    expect(container.querySelector(".ev-bar.env .v")).toHaveTextContent(/^0$/);
+    expect(container.querySelector(".ev-bar.soc .v")).toHaveTextContent("—");
+    expect(container.querySelector(".ev-bar.eco .v")).toHaveTextContent("—");
+    expect(screen.getByText("Risk not returned")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Print summary" })).toBeEnabled();
+  });
+
+  it("shows a series only when the preview captured its identifier", async () => {
+    stubJson({
+      total_score: 61.5, saved: false,
+      calculation_provenance: {
+        schema_version: 1,
+        methodology: {id: "sora-esg-project-v1", calculation_kind: "project_formula_with_experimental_model", weights: {}},
+        location: {country: "Germany"}, inputs: [],
+        calculation_values: [
+          {name: "co2_per_capita", value: 6.9, source: "World Bank", series: "EN.GHG.CO2.PC.CE.AR5"},
+          {name: "regional_factors", value: 1, series: "   "},
+          {name: "duration_factor", value: 1, series: null},
+        ],
+        model: {status: "unknown", identity: null},
+      },
+    });
+    renderPage();
+    await runEvaluation();
+    const panel = await screen.findByRole("region", {name: "Calculation provenance"});
+    const [carbon, region, duration] = within(panel).getAllByRole("listitem");
+    expect(carbon).toHaveTextContent("Series EN.GHG.CO2.PC.CE.AR5");
+    expect(region).not.toHaveTextContent("Series");
+    expect(duration).not.toHaveTextContent("Series");
+  });
+
+  it("shows which submitted value was defaulted in an unsaved assessment", async () => {
+    const fetch = stubJson({
+      total_score: 61.5, model_identity: "formula:macro", saved: false,
+      calculation_provenance: {
+        schema_version: 1,
+        methodology: {id: "sora-esg-macro-v1", calculation_kind: "macro", weights: {}},
+        location: {country: "Germany"},
+        inputs: [{name: "co2_per_capita", value: 0, unit: "tCO2e/person/year"}],
+        calculation_values: [{
+          name: "co2_per_capita", value: 7.5, unit: "tCO2e/person/year", source: "SORA.Earth methodology default",
+        }],
+        model: {status: "not_applicable", identity: null},
+      },
+    });
+    renderPage();
+    await runEvaluation();
+
+    const provenance = within(await screen.findByRole("region", {name: "Calculation provenance"}));
+    expect(provenance.getByRole("heading", {name: "Submitted inputs"})).toBeVisible();
+    const [submitted, used] = provenance.getAllByRole("listitem");
+    expect(submitted).toHaveTextContent("co2_per_capita: 0 tCO2e/person/year");
+    expect(used).toHaveTextContent("co2_per_capita: 7.5 tCO2e/person/year; SORA.Earth methodology default");
+    expect(used).toHaveTextContent("Default applied (submitted: 0 tCO2e/person/year)");
+    expect(callsOf(fetch).filter(call => call.url.startsWith("/api/v1/evaluate"))).toEqual([
+      expect.objectContaining({url: "/api/v1/evaluate"}),
+    ]);
   });
 
   it("renders the score when the server actually sends one", async () => {
@@ -143,7 +210,35 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     vi.restoreAllMocks();
   });
 
-  it("escapes HTML in project names and country names", async () => {
+  it("explains a blocked print preview and retries the same completed assessment", async () => {
+    const preview = { document: { write: vi.fn(), close: vi.fn() }, print: vi.fn(), opener: null };
+    const open = vi.spyOn(window, "open").mockReturnValueOnce(null)
+      .mockReturnValue(preview as unknown as Window);
+    const fetch = stubJson({
+      total_score: 75, environment_score: 70, social_score: 80, economic_score: 75,
+      success_probability: 60, risk_level: "Low", recommendations: [], region: "Europe",
+    });
+    renderPage();
+    await runEvaluation();
+    const download = await screen.findByRole("button", { name: "Print summary" });
+    await userEvent.click(download);
+
+    const explanation = "The browser blocked the print preview. Allow pop-ups and try again.";
+    expect(await screen.findByText(explanation)).toHaveAttribute("role", "alert");
+    expect(download).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: /^Wind Farm$/ }));
+    await userEvent.click(download);
+
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(explanation)).not.toBeInTheDocument();
+    expect(preview.document.write).toHaveBeenCalledTimes(1);
+    const html = preview.document.write.mock.calls[0][0];
+    expect(html).toContain("<h1>Solar Farm</h1>");
+    expect(html).not.toContain("Offshore Wind");
+    expect(callsOf(fetch).filter(call => call.url === "/api/v1/evaluate")).toHaveLength(1);
+  });
+
+  it("escapes recorded fields and provenance in the summary before a draft edit", async () => {
     interface MockWindow {
       document: {
         write: ReturnType<typeof vi.fn>;
@@ -172,6 +267,15 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
       success_probability: 80.0,
       recommendations: ["Install solar panels"],
       region: "Europe",
+      calculation_provenance: {
+        schema_version: 1,
+        methodology: {
+          id: "ESG<v1>", calculation_kind: "project",
+          weights: { environment: 0, social: 0.625, economic: 0.375 },
+        },
+        location: { country: "France", benchmark_country: "A & B" },
+        inputs: [], calculation_values: [], model: { status: "unknown" },
+      },
     });
 
     renderPage();
@@ -181,14 +285,20 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     const nameInput = screen.getByLabelText("Project name");
     await user.clear(nameInput);
     await user.type(nameInput, '<b id="x">x</b>');
+    const categoryInput = screen.getByLabelText("Category");
+    await user.clear(categoryInput);
+    await user.type(categoryInput, '<em>Research</em>');
 
     await runEvaluation();
     await waitFor(() => expect(screen.queryByText(/No evaluation yet/i)).not.toBeInTheDocument(), {
       timeout: 3000,
     });
 
-    // Click Download PDF
-    const pdfButton = screen.getByText(/Download PDF/i);
+    await user.click(screen.getByRole("button", { name: "Wind Farm" }));
+
+    expect(screen.getByRole("status", { name: "Draft changes" }))
+      .toHaveTextContent(/print summary use the last calculation/i);
+    const pdfButton = screen.getByRole("button", { name: "Print summary" });
     await user.click(pdfButton);
 
     // Check that window.open was called and document.write was called with escaped HTML
@@ -199,6 +309,14 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     // The markup should be escaped
     expect(writtenHtml).toContain("&lt;b id=&quot;x&quot;&gt;x&lt;/b&gt;");
     expect(writtenHtml).not.toContain("<b id=\"x\">x</b>");
+    expect(writtenHtml).toContain("&lt;em&gt;Research&lt;/em&gt;");
+    expect(writtenHtml).not.toContain("<em>Research</em>");
+    expect(writtenHtml).not.toContain("Wind Energy");
+    const weights = "Environment 0 · Social 0.625 · Economic 0.375";
+    expect(screen.getByText(weights)).toBeVisible();
+    expect(writtenHtml).toContain('<td class="k">ESG weights</td><td>' + weights + '</td>');
+    expect(writtenHtml).toContain('<td class="k">Methodology</td><td>ESG&lt;v1&gt;</td>');
+    expect(writtenHtml).toContain('<td class="k">Benchmark country</td><td>A &amp; B</td>');
 
     // And opener should be nulled
     expect(mockWindow.opener).toBeNull();
@@ -213,6 +331,7 @@ describe("the success probability is labelled as an unvalidated estimate", () =>
   });
 
   const answer = {
+    model_identity: "seed:measured",
     total_score: 61.5,
     environment_score: 55.5,
     social_score: 70.5,
@@ -232,7 +351,11 @@ describe("the success probability is labelled as an unvalidated estimate", () =>
     await waitFor(() => expect(screen.getByText(SUCCESS_PROBABILITY_LABEL)).toBeInTheDocument(), {
       timeout: 3000,
     });
-    expect(screen.getByText(SUCCESS_PROBABILITY_NOTE)).toBeInTheDocument();
+    const note = screen.getByText(SUCCESS_PROBABILITY_NOTE);
+    expect(note).toBeVisible();
+    expect(note).toHaveTextContent("status is Closed and its closing date has passed");
+    expect(note).toHaveTextContent("has not been validated against independently verified outcomes");
+    expect(note).not.toHaveTextContent(/after its scheduled end/);
     expect(container.querySelector(".ev-prob")).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
   });
 
@@ -250,11 +373,13 @@ describe("the success probability is labelled as an unvalidated estimate", () =>
     await waitFor(() => expect(screen.getByText(SUCCESS_PROBABILITY_LABEL)).toBeInTheDocument(), {
       timeout: 3000,
     });
-    await userEvent.setup().click(screen.getByText(/Download PDF/i));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Print summary" }));
 
     expect(openSpy).toHaveBeenCalled();
     const writtenHtml = mockWindow.document.write.mock.calls[0][0];
     expect(writtenHtml).toContain("66.5% success probability (unvalidated model estimate)");
+    expect(writtenHtml).toContain("status is Closed and its closing date has passed");
+    expect(writtenHtml).not.toContain("after its scheduled end");
 
     openSpy.mockRestore();
   });
@@ -319,14 +444,14 @@ describe("the hero reports the health answer, and nothing it was not given", () 
     vi.restoreAllMocks();
   });
 
-  it("names the loaded models and says Operational for a healthy service", async () => {
+  it("names the loaded models and says Core online for a healthy service", async () => {
     // The neural network is not loaded in production, so MLP must not appear.
     const stub = stubHealth(() => jsonResponse(HEALTHY));
     const { container, queryClient } = renderPage();
     await settleHealth(stub, queryClient);
 
     expect(heroValue(container, "Models")).toBe("RandomForest · XGBoost");
-    expect(heroValue(container, "Status")).toBe("Operational");
+    expect(heroValue(container, "Status")).toBe("Core online");
   });
 
   it("names MLP only when the service reports the network loaded", async () => {
@@ -342,14 +467,14 @@ describe("the hero reports the health answer, and nothing it was not given", () 
     expect(heroValue(container, "Models")).toBe("RandomForest · XGBoost · MLP");
   });
 
-  it("shows unknown, not Operational and not a default list, for an empty 200", async () => {
+  it("shows unknown, not Core online and not a default list, for an empty 200", async () => {
     const stub = stubHealth(() => jsonResponse({}));
     const { container, queryClient } = renderPage();
     await settleHealth(stub, queryClient);
 
     expect(heroValue(container, "Models")).toBe("unknown");
     expect(heroValue(container, "Status")).toBe("Unknown");
-    expect(heroText(container)).not.toMatch(/MLP|Operational/);
+    expect(heroText(container)).not.toMatch(/MLP|Core online/);
   });
 
   it("shows unknown, not a default list, when the models block reports no flags", async () => {
@@ -361,7 +486,7 @@ describe("the hero reports the health answer, and nothing it was not given", () 
     await settleHealth(stub, queryClient);
 
     expect(heroValue(container, "Models")).toBe("unknown");
-    expect(heroValue(container, "Status")).toBe("Operational");
+    expect(heroValue(container, "Status")).toBe("Core online");
     expect(heroText(container)).not.toMatch(/MLP|RandomForest|XGBoost/);
   });
 
@@ -372,7 +497,7 @@ describe("the hero reports the health answer, and nothing it was not given", () 
 
     expect(heroValue(container, "Models")).toBe("unknown");
     expect(heroValue(container, "Status")).toBe("Unknown");
-    expect(heroText(container)).not.toMatch(/MLP|Operational/);
+    expect(heroText(container)).not.toMatch(/MLP|Core online/);
   });
 
   it("shows Degraded for a status other than healthy", async () => {
@@ -381,7 +506,7 @@ describe("the hero reports the health answer, and nothing it was not given", () 
     await settleHealth(stub, queryClient);
 
     expect(heroValue(container, "Status")).toBe("Degraded");
-    expect(heroText(container)).not.toMatch(/Operational/);
+    expect(heroText(container)).not.toMatch(/Core online/);
   });
 
   it("has no AUC and none of the invented figures in the hero", async () => {
@@ -408,7 +533,7 @@ const SCORED = {
 };
 
 /**
- * Runs an evaluation with the given health answer, presses Download PDF, and
+ * Runs an evaluation with the given health answer, presses Print summary, and
  * returns the HTML the page wrote to the print window. Same mechanism as the PDF
  * escaping test above. `afterFirstAnswer`, when given, runs once the first health
  * answer has settled, to change what the service answers next.
@@ -416,7 +541,7 @@ const SCORED = {
 async function printedReportWith(
   health: () => Response,
   afterFirstAnswer?: (queryClient: QueryClient) => Promise<void>,
-  scored: typeof SCORED & { model_identity?: string } = SCORED,
+  scored: Partial<typeof SCORED> & { model_identity?: string; calculation_provenance?: unknown } = SCORED,
 ): Promise<string> {
   const mockWindow = {
     document: { write: vi.fn(), close: vi.fn() },
@@ -433,19 +558,209 @@ async function printedReportWith(
   await waitFor(() => expect(screen.getByText("Medium risk")).toBeInTheDocument(), {
     timeout: 3000,
   });
-  await userEvent.setup().click(screen.getByText(/Download PDF/i));
+  await userEvent.setup().click(screen.getByRole("button", { name: "Print summary" }));
 
   expect(openSpy).toHaveBeenCalled();
   openSpy.mockRestore();
   return mockWindow.document.write.mock.calls[0][0] as string;
 }
 
+describe("the formula-based probability", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("distinguishes typed macro inputs from applied values on the card and in print", async () => {
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, {
+      ...SCORED, model_identity: "formula:macro", calculation_provenance: {
+        schema_version: 1,
+        methodology: { id: "sora-esg-macro-v1", calculation_kind: "macro_formula", weights: {} },
+        inputs: [
+          { name: "co2_per_capita", value: "0", unit: "tCO2e/person/year" },
+          { name: "renewable_share", value: 0, unit: "%" },
+          { name: "category", value: "Solar Energy" },
+        ],
+        calculation_values: [
+          { name: "co2_per_capita", value: 0, unit: "tCO2e/person/year", source: "request" },
+          { name: "renewable_share", value: 35, unit: "%", source: "SORA.Earth methodology default" },
+          { name: "energy_intensity", value: 3, unit: "index", source: "<b>source</b>" },
+        ],
+        model: { status: "not_applicable" },
+      },
+    });
+    const panel = screen.getByRole("region", { name: "Calculation provenance" });
+    const printed = new DOMParser().parseFromString(html, "text/html");
+    expect(panel).toHaveTextContent("category: Solar Energy");
+    for (const text of ['co2_per_capita: "0" tCO2e/person/year', "renewable_share: 0 %",
+      "co2_per_capita: 0 tCO2e/person/year; request", "renewable_share: 35 %; SORA.Earth methodology default"]) {
+      expect(panel).toHaveTextContent(text);
+      expect(printed.body.textContent).toContain(text);
+    }
+    expect(printed.body.textContent).toContain("<b>source</b>");
+    expect(printed.querySelector("b")).toBeNull();
+  });
+
+  it("does not infer applied macro values from repeated or absent records in print", async () => {
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, {
+      ...SCORED, calculation_provenance: {
+        schema_version: 1,
+        methodology: { id: "sora-esg-macro-v1", calculation_kind: "macro_formula", weights: {} },
+        inputs: [{ name: "forest_area", value: "0" }, { name: " forest_area ", value: 20 }],
+        calculation_values: null,
+      },
+    });
+    const printed = new DOMParser().parseFromString(html, "text/html");
+    expect(printed.body.textContent).toContain("Repeated entries for forest_area");
+    expect(printed.body.textContent).toContain("Applied macro valuesNot recorded");
+    expect(printed.body.textContent).not.toContain("SORA.Earth methodology default");
+  });
+
+  it("uses formula attribution on the assessment and in its printed report", async () => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined, { ...SCORED, model_identity: "formula:macro" },
+    );
+
+    expect(screen.getByText("Formula-based success probability · unvalidated")).toBeVisible();
+    expect(document.querySelector(".ev-hero")).not.toHaveTextContent(/experimental ML estimate/i);
+    expect(screen.queryByText(SUCCESS_PROBABILITY_LABEL)).not.toBeInTheDocument();
+    expect(html).toContain("66.5% success probability (unvalidated formula estimate)");
+    expect(html).not.toContain("administrative proxy");
+    expect(html).not.toContain("experimental ML estimate");
+    expect(html).toContain("Not used (formula-based probability)");
+  });
+});
+
+describe("a print preview when some assessment fields are unavailable", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it.each([-0.01, 100.01])("rejects an invalid percentage (%s) before rounding on screen and paper", async value => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined, { ...SCORED, success_probability: value },
+    );
+    expect(screen.getByText("Invalid probability. Expected a percentage from 0 to 100.")).toBeVisible();
+    expect(html).toContain("Invalid probability. Expected a percentage from 0 to 100.");
+    expect(html).not.toContain("% success probability");
+    expect(html).toContain('<div class="score">61.5</div>');
+  });
+
+  it.each([0.01, 0.25, 99.99])("preserves fractional percentages (%s) on screen and paper", async value => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined, { ...SCORED, success_probability: value },
+    );
+    expect(document.querySelector(".ev-prob .big")?.textContent).toBe(value + "%");
+    expect(html).toContain(value + "% success probability");
+  });
+
+  it.each([0, 100])("preserves a valid boundary percentage (%s) in print", async value => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined, { ...SCORED, success_probability: value },
+    );
+    expect(html).toContain(value.toFixed(1) + "% success probability");
+  });
+
+  it("keeps the macro threshold visible in both the assessment and print summary", async () => {
+    // Default macro inputs with 41.7% renewables score 69.99. Low risk starts at 70.
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, {
+      ...SCORED, model_identity: "formula:macro", total_score: 69.99, environment_score: 84.77,
+      social_score: 79, economic_score: 41.26, success_probability: 100, risk_level: "Medium",
+    });
+    expect(document.querySelector(".ev-score")?.textContent).toBe("69.99");
+    expect(document.querySelector(".ev-bar.env .v")?.textContent).toBe("84.77");
+    expect(html).toContain('<div class="score">69.99</div>');
+    expect(html).toContain('<td class="k">Economic</td><td>41.26</td>');
+    expect(html).toContain("Medium risk");
+  });
+
+  it("marks an invalid ESG score independently on the component bar and in print", async () => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined,
+      { ...SCORED, total_score: 100, social_score: 100.001, economic_score: 0 },
+    );
+    expect(screen.getByText("Invalid score")).toBeVisible();
+    expect(html).toContain('<div class="score">100.0</div>');
+    expect(html).toContain('<td class="k">Social</td><td>Invalid score</td>');
+    expect(html).toContain('<td class="k">Economic</td><td>0.0</td>');
+  });
+
+  it("prints the genuine score and zero component without inventing a probability", async () => {
+    const html = await printedReportWith(
+      () => jsonResponse(HEALTHY), undefined,
+      { total_score: 61.5, environment_score: 0, risk_level: "Medium" },
+    );
+    expect(html).toContain('<div class="score">61.5</div>');
+    expect(html).toContain('<td class="k">Environment</td><td>0.0</td>');
+    expect(html).toContain('<td class="k">Methodology</td><td>Not recorded</td>');
+    expect(html).toContain('<td class="k">Benchmark country</td><td>Not recorded</td>');
+    expect(html).toContain('<td class="k">Social</td><td>—</td>');
+    expect(html).toContain("Success probability was not returned.");
+    expect(html).toContain("Unsaved calculation");
+    expect(html).not.toContain("% success probability");
+  });
+});
+
+describe("probability origin on screen and paper", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ["no identity", {}],
+    ["unknown identity", { model_identity: "unknown" }],
+    ["case conflict", { model_identity: "seed:Case", calculation_provenance: {
+      model: { status: "confirmed", identity: "seed:case" },
+    } }],
+    ["reserved marker", { model_identity: " UNKNOWN " }],
+    ["different model", { model_identity: "active:one", calculation_provenance: {
+      model: { status: "confirmed", identity: "seed:other" },
+    } }],
+    ["unknown snapshot", { model_identity: "active:one", calculation_provenance: {
+      model: { status: "unknown", identity: null },
+    } }],
+    ["disputed formula", { model_identity: "formula:macro", calculation_provenance: {
+      model: { status: "confirmed", identity: "seed:other" },
+    } }],
+    ["disputed ML", { model_identity: "active:one", calculation_provenance: {
+      model: { status: "not_applicable", identity: null },
+    } }],
+  ] as const)("keeps %s unverified in every view", async (_, source) => {
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, { ...SCORED, ...source });
+    expect(screen.getByText("Success probability · unvalidated")).toBeVisible();
+    expect(screen.getByText(/The probability source could not be verified/)).toBeVisible();
+    expect(document.querySelector(".ev-hero")).not.toHaveTextContent(/experimental ML estimate/i);
+    expect(screen.getByLabelText("Calculation model")).toHaveTextContent("Not recorded for this calculation");
+    expect(screen.getByLabelText("Calculation model")).not.toHaveTextContent("Recorded for this calculation.");
+    const panel = screen.queryByRole("region", { name: "Calculation provenance" });
+    if ("calculation_provenance" in source) expect(panel).toHaveTextContent("Not recorded for this calculation");
+    expect(html).toContain("66.5% success probability (unvalidated estimate, source unverified)");
+    expect(html).not.toContain("administrative proxy");
+    expect(html).not.toMatch(/experimental ML estimate|formula-based estimate|seed:other|active:one|Recorded for this calculation\./);
+    expect(html).toContain("Not recorded for this calculation");
+  });
+
+  it("preserves the case and spacing of a recorded historical ID", async () => {
+    const identity = "registered:Solar_A ";
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, {
+      ...SCORED, model_identity: identity, calculation_provenance: { model: { status: "confirmed", identity } },
+    });
+    expect(html).toContain(`Model used for probability: ${identity}.`);
+  });
+
+  it.each([
+    ["seed:snapshot", "confirmed", "ML success probability · unvalidated", "Bundled seed model: seed:snapshot"],
+    [null, "not_applicable", "Formula-based success probability · unvalidated", "Not used (formula-based probability)"],
+  ] as const)("uses the recorded %s source when only the snapshot is present", async (identity, status, label, model) => {
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, {
+      ...SCORED, calculation_provenance: { model: { identity, status } },
+    });
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByLabelText("Calculation model")).toHaveTextContent(model);
+    expect(html).toContain(model);
+    expect(html).not.toContain("source unverified");
+  });
+});
+
 describe("a report with no captured model identity", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("names the loaded models, and not MLP, when the network is not loaded", async () => {
+  it("does not copy the registry into a calculation with no identity", async () => {
     const html = await printedReportWith(() => jsonResponse(HEALTHY));
 
     expect(html).toContain("Model used for probability: Not recorded for this calculation");
@@ -484,13 +799,13 @@ describe("a failed health refetch does not keep the last good answer", () => {
     vi.restoreAllMocks();
   });
 
-  it("reads Unknown after the refetch fails, and Operational again once it recovers", async () => {
+  it("reads Unknown after the refetch fails, and Core online again once it recovers", async () => {
     let answer: () => Response = () => jsonResponse(HEALTHY);
     const stub = stubHealth(() => answer());
     const { container, queryClient } = renderPage();
     await settleHealth(stub, queryClient);
 
-    expect(heroValue(container, "Status")).toBe("Operational");
+    expect(heroValue(container, "Status")).toBe("Core online");
     expect(heroValue(container, "Models")).toBe("RandomForest · XGBoost");
 
     // The service stops answering. The last good answer is still in the cache.
@@ -505,7 +820,7 @@ describe("a failed health refetch does not keep the last good answer", () => {
     // The service answers healthy again, and a later successful answer is trusted.
     answer = () => jsonResponse(HEALTHY);
     await queryClient.invalidateQueries({ queryKey: ["service-health"] });
-    await waitFor(() => expect(heroValue(container, "Status")).toBe("Operational"));
+    await waitFor(() => expect(heroValue(container, "Status")).toBe("Core online"));
     expect(heroValue(container, "Models")).toBe("RandomForest · XGBoost");
   });
 });
@@ -562,7 +877,7 @@ describe("an empty status is unknown, not degraded", () => {
     await settleHealth(stub, queryClient);
 
     expect(heroValue(container, "Status")).toBe("Unknown");
-    expect(heroText(container)).not.toMatch(/Degraded|Operational/);
+    expect(heroText(container)).not.toMatch(/Degraded|Core online/);
   });
 });
 
@@ -614,7 +929,7 @@ describe("the Evaluate hero says what the score is", () => {
   });
 
   it("does not call the printed report footer an ML scoring engine", async () => {
-    const html = await printedReportWith(() => jsonResponse(HEALTHY));
+    const html = await printedReportWith(() => jsonResponse(HEALTHY), undefined, { ...SCORED, model_identity: "active:measured" });
 
     expect(html).toContain(`· ${UNIT_TEXT} ·`);
     expect(html).not.toContain("ML Scoring Engine");
@@ -648,4 +963,25 @@ describe("a new result and its printed report use calculation-bound identity", (
     expect(html).toContain("Model used for probability: Activated model: active:captured-run");
     expect(html).not.toContain("models reported by the service at export");
   });
+});
+
+describe("country links from the map", () => {
+  it("uses the chosen country in the request, without running on arrival", async () => {
+    const fetch = stubJson({ Germany: "Europe", Sweden: "Europe" });
+    renderWithQuery(<MemoryRouter initialEntries={["/evaluate?country=Germany"]}><EvaluatePage /></MemoryRouter>);
+    expect(await screen.findByRole("button", {name: /^Country Germany/})).toBeInTheDocument();
+    const sent = () => callsOf(fetch).filter(c => c.url === "/api/v1/evaluate");
+    expect(sent()).toHaveLength(0);
+    await runEvaluation();
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(JSON.stringify(sent())).toContain("Germany");
+  });
+
+  it.each(["?country=", "?country=Unknown", "?country=Germany&country=Sweden", "?country=constructor"])(
+    "keeps calculation disabled for an ambiguous or unsupported selection %s", async query => {
+      stubJson({ Germany: "Europe", Sweden: "Europe" });
+      renderWithQuery(<MemoryRouter initialEntries={["/evaluate" + query]}><EvaluatePage /></MemoryRouter>);
+      await screen.findByText(/does not match a single supported country/);
+      expect(screen.getByRole("button", {name:"Calculate"})).toBeDisabled();
+    });
 });

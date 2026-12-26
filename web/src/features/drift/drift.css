@@ -111,3 +111,61 @@
 /* drift table horizontal scroll guard */
 .drift-table{overflow-x:auto;-webkit-overflow-scrolling:touch;}
 .drift-row{min-width:560px;}
+
+/* In WebKit, transitioning inherited text at every level can leave dark
+   numbers on dark cards long after the background has switched. */
+.drift-page{max-width:1180px;margin:auto;overflow-wrap:anywhere;color:var(--text)}
+.drift-page,.drift-page *{transition-property:background-color,border-color}
+.drift-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:20px}
+.drift-page .kpi{background:var(--bg-2);border:1px solid var(--line-2);border-radius:var(--r-md)}
+.drift-page .kpi-lbl,.drift-page .eyebrow{color:var(--muted);line-height:1.55}
+.drift-info{padding:18px 20px;margin-bottom:24px;border:1px solid var(--line-2);border-inline-start:3px solid var(--sun);border-radius:12px;background:var(--bg-2)}
+.drift-info p,.drift-access{font-size:14px;color:var(--muted);line-height:1.55;margin:5px 0}
+.drift-access a{color:var(--planet);text-decoration:underline}
+.drift-page .drift-row{min-width:670px}
+.drift-page .drift-row>div{min-width:0;overflow-wrap:anywhere}
+.drift-page .drift-chart-wrap.drift-empty{min-height:84px;height:auto}
+@media(max-width:850px){.drift-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.drift-page .kpi{padding:14px}.drift-page .kpi-lbl{font-size:10px;letter-spacing:.08em}}
+@media(max-width:360px){.drift-kpis{grid-template-columns:1fr}}
+
+.drift-breakdown .drift-head{line-height:1.45;letter-spacing:.09em}
+.drift-field{font:600 14px/1.4 var(--f-sans)}
+.drift-summary{font-size:14px;line-height:1.55;color:var(--muted);margin:0 0 24px}
+.drift-page .kpi-val{line-height:1.2}
+.drift-page .preset-btn{min-height:40px}
+.drift-page .preset-btn:hover:not(:disabled){color:var(--planet);border-color:var(--planet)}
+.drift-breakdown .drift-pill[data-level="LOW"]{color:var(--planet)}
+.drift-breakdown .drift-pill[data-level="HIGH"]{color:var(--coral)}
+.drift-breakdown .drift-pill[data-level="MEDIUM"]{color:var(--sun)}
+:root[data-theme="light"] .drift-breakdown .drift-pill{background:var(--bg-2)}
+@media(max-width:740px){
+  .drift-breakdown .drift-head{
+    position:absolute;width:1px;height:1px;min-width:0;padding:0;overflow:hidden;clip-path:inset(50%);
+  }
+  .drift-breakdown .drift-row:not(.drift-head){
+    min-width:0;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:16px;
+  }
+  .drift-breakdown .drift-row>div:first-child{grid-column:1/-1;color:var(--text);font-weight:600}
+  .drift-breakdown [data-label]::before{
+    content:attr(data-label);display:block;color:var(--muted);font:500 12px/1.35 var(--f-sans);margin-bottom:5px;
+  }
+  .drift-page .drift-alert{display:grid;grid-template-columns:auto 1fr;gap:6px 10px}
+  .drift-page .drift-alert .msg{grid-column:2}
+}
+
+.drift-simulation {
+  display: flex;
+  align-items: center;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 16px 0;
+  border-block: 1px solid var(--line-2);
+  font-size: 14px;
+}
+.drift-simulation > div { flex: 1 1 340px; }
+.drift-simulation strong { color: var(--sun); }
+.drift-simulation p { margin: 4px 0 0; color: var(--muted); line-height: 1.5; }
+@media (max-width: 430px) {
+  .drift-simulation .preset-btn { width: 100%; }
+}

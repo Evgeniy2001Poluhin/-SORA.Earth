@@ -80,7 +80,7 @@ def test_existing_fields_are_still_present():
 
     # Top-level keys
     assert set(data.keys()) == {
-        "probability", "prediction", "tree_distribution",
+        "model_identity", "probability", "prediction", "tree_distribution",
         "confidence", "uncertainty", "reliability"
     }
 

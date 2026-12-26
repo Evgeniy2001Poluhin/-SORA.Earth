@@ -1,5 +1,6 @@
 import { Page, Request, test as base, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import { buffer } from 'node:stream/consumers';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -54,7 +55,8 @@ export function uniqueName(prefix: string): string {
 
 async function expectJson<T>(res: Response, what: string, expected: number): Promise<T> {
   if (res.status !== expected) {
-    throw new Error(`${what}: expected ${expected}, got ${res.status}: ${await res.text()}`);
+    // Even an unexpected response may contain an access token.
+    throw new Error(`${what}: expected ${expected}, got ${res.status}`);
   }
   return (await res.json()) as T;
 }
@@ -68,7 +70,16 @@ export async function apiLogin(baseURL: string, username: string, password: stri
   return (await expectJson<{ access_token: string }>(res, `login ${username}`, 200)).access_token;
 }
 
-export const getAdminToken = (baseURL: string) => apiLogin(baseURL, ADMIN.username, ADMIN.password);
+// One setup login per Playwright worker and target. Repeated setup used to
+// exhaust the per-account budget, even with separate client addresses.
+// This token stays in the test process. Browser sign-ins are independent.
+let setupAdmin: {baseURL: string; token: Promise<string>} | undefined;
+export function getAdminToken(baseURL: string): Promise<string> {
+  if (setupAdmin?.baseURL !== baseURL) {
+    setupAdmin = {baseURL, token: apiLogin(baseURL, ADMIN.username, ADMIN.password)};
+  }
+  return setupAdmin.token;
+}
 
 /** Create a specialist through the admin API. The name is fresh, so only 201 is accepted. */
 export async function createSpecialist(baseURL: string, adminToken: string, username: string): Promise<string> {
@@ -155,7 +166,7 @@ export async function signOutUI(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.locator('header').getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(page.locator('.shell-user')).toHaveCount(0);
-  expect(await sessionToken(page)).toBeNull();
+  expect((await sessionToken(page)) === null, 'sign-out must clear the session').toBe(true);
   await page.context().setExtraHTTPHeaders({ 'X-Real-IP': freshAddress() });
 }
 
@@ -196,6 +207,26 @@ export function isCalculateRequest(req: Request): boolean {
 
 /** The SAVE_PATTERN for page.route / waitForResponse. */
 export const SAVE_URL = (url: URL) => url.pathname === `${API}/evaluate` && url.searchParams.get('save') === 'true';
+
+export async function downloadCsv(page: Page) {
+  const ready = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV (all)', exact: true }).click();
+  const download = await ready;
+  expect(await download.failure()).toBeNull();
+  expect(download.suggestedFilename()).toBe('sora_earth_projects.csv');
+  return buffer(await download.createReadStream());
+}
+
+export function readCsv(bytes: Buffer): Record<string, string>[] {
+  // Parse independently of the browser validator, including quotes and embedded newlines.
+  const parser = [
+    'import csv, io, json, sys',
+    'stream = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8-sig", newline="")',
+    'print(json.dumps(list(csv.DictReader(stream, strict=True))))',
+  ].join('\n');
+  return JSON.parse(execFileSync(process.env.E2E_PYTHON || 'python3', ['-c', parser],
+    { input: bytes, encoding: 'utf-8' }));
+}
 
 /** Text of a PDF through a real parser: pypdf, run by $E2E_PYTHON (default python3). */
 export function pdfText(bytes: Buffer): string {

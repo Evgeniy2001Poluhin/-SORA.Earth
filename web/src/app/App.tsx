@@ -1,14 +1,15 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate, Link } from "react-router-dom";
 import { Shell } from "./Shell";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { HomePage } from "@/features/home/HomePage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { useAuth } from "@/store/auth";
-import { canOpen } from "./access";
+import { canOpen, outsidePilot } from "./access";
 
 const EvaluatePage    = lazy(() => import("@/features/evaluate/EvaluatePage").then(m => ({ default: m.EvaluatePage })));
 const ComparePage     = lazy(() => import("@/features/compare/ComparePage").then(m => ({ default: m.ComparePage })));
+const SavedComparisonPage = lazy(() => import("@/features/compare/SavedComparisonPage").then(m => ({ default: m.SavedComparisonPage })));
 const DriftPage       = lazy(() => import("@/features/drift/DriftPage").then(m => ({ default: m.DriftPage })));
 const ExplainPage     = lazy(() => import("@/features/explain/ExplainPage").then(m => ({ default: m.ExplainPage })));
 const CopilotPage     = lazy(() => import("@/features/copilot/CopilotPage").then(m => ({ default: m.CopilotPage })));
@@ -41,6 +42,25 @@ function PageLoader() {
  */
 function Guarded({ path, children }: { path: string; children: ReactNode }) {
   const user = useAuth((s) => s.user);
+  if (!user && path === "/history") {
+    return <section className="shell-access">
+      <div className="eyebrow">Saved evaluations</div>
+      <h1 className="display">History</h1>
+      <p>Sign in to find your saved projects, compare variants and download reports.</p>
+      <Link to="/login?next=%2Fhistory">Sign in to open history →</Link>
+    </section>;
+  }
+  if (outsidePilot(path)) {
+    // The existing admin landing URL is /mlops, including on the pilot.
+    return <section className="shell-access" aria-label="Closed pilot workspace">
+      <div className="eyebrow">Closed pilot</div>
+      <h1 className="display">Project workspace</h1>
+      <p>Model operations, drift monitoring and webhook subscriptions are disabled in this pilot.</p>
+      <p><Link to="/history">Saved evaluations →</Link></p>
+      <p><Link to="/evaluate">Evaluate a project →</Link></p>
+      <Link to="/status">Service status →</Link>
+    </section>;
+  }
   if (!canOpen(path, user)) {
     return (
       <div className="card-body" role="alert" style={{ padding: 32, maxWidth: 560, margin: "0 auto" }}>
@@ -62,6 +82,7 @@ export function App() {
             <Route path="/" element={<Guarded path="/"><HomePage /></Guarded>} />
             <Route path="/evaluate" element={<Guarded path="/evaluate"><EvaluatePage /></Guarded>} />
             <Route path="/compare" element={<Guarded path="/compare"><ComparePage /></Guarded>} />
+            <Route path="/compare/saved/:variantId" element={<Guarded path="/compare"><SavedComparisonPage /></Guarded>} />
             <Route path="/drift" element={<Guarded path="/drift"><DriftPage /></Guarded>} />
             <Route path="/explain" element={<Guarded path="/explain"><ExplainPage /></Guarded>} />
             <Route path="/copilot" element={<Guarded path="/copilot"><CopilotPage /></Guarded>} />

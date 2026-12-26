@@ -16,7 +16,7 @@
  * the confidence formula (F074).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -26,8 +26,8 @@ vi.mock("@/api/mock", async (importOriginal) => {
 
 import RegionDetail from "./RegionDetail";
 import { isMock } from "@/api/mock";
-import { renderWithQuery } from "@/test/utils";
-import { callsOf, stubJson } from "@/test/http";
+import { deferred, jsonResponse, renderWithQuery, routeFetch } from "@/test/utils";
+import { callsOf, stubJson, stubStatus } from "@/test/http";
 
 /** Production response from GET /api/v1/map/russia/RU-MOW with realistic inputs.
  * Values from the repository's rosstat snapshot and sber baseline for RU-MOW:
@@ -69,6 +69,52 @@ describe("the guard on these tests", () => {
 describe("RegionDetail on the production path", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each(["headers", "body"])("bounds %s, keeps map navigation and discards a late failure", async stage => {
+    vi.useFakeTimers();
+    const headers = deferred<Response>();
+    const json = deferred<unknown>();
+    let signal: AbortSignal | undefined;
+    let attempts = 0;
+    routeFetch([["GET", "/api/v1/map/russia/RU-MOW", ({ init }) => {
+      if (++attempts > 1) return jsonResponse(REGION_MOW_RESPONSE);
+      signal = init.signal ?? undefined;
+      if (stage === "headers") return headers.promise;
+      const response = jsonResponse({});
+      vi.spyOn(response, "json").mockReturnValue(json.promise);
+      return response;
+    }]]);
+    const view = renderWithQuery(
+      <MemoryRouter initialEntries={["/region/RU-MOW"]}>
+        <Routes><Route path="/region/:code" element={<RegionDetail />} /></Routes>
+      </MemoryRouter>,
+    );
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await advance(9_999);
+      expect(signal?.aborted).toBe(false);
+      expect(screen.getByRole("link", { name: /К карте/ })).toHaveAttribute("href", "/map");
+      await advance(51);
+      expect(signal?.aborted).toBe(true);
+      expect(screen.getByRole("alert")).toHaveTextContent(/Время ожидания/);
+      expect(screen.queryByText(/Регион не найден/)).toBeNull();
+      await advance(30_000);
+      expect(attempts).toBe(1);
+      fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+      await advance(50);
+      headers.resolve(jsonResponse({}, 404));
+      json.resolve({ error: "region not found", region_code: "RU-MOW" });
+      await advance(50);
+      expect(attempts).toBe(2);
+      expect(screen.getByText("89.3")).toBeVisible();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      view.unmount();
+      headers.resolve(jsonResponse({}));
+      json.resolve({});
+      vi.useRealTimers();
+    }
   });
 
   it("fetches the region from the API", async () => {
@@ -455,5 +501,136 @@ describe("RegionDetail on the production path", () => {
     await screen.findByText("Базовый ESG-индекс");
 
     expect(screen.queryByText(/Входные данные недоступны/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Region data availability", () => {
+  function show() {
+    renderWithQuery(
+      <MemoryRouter initialEntries={["/region/RU-YAN"]}>
+        <Routes><Route path="/region/:code" element={<RegionDetail />} /></Routes>
+      </MemoryRouter>,
+    );
+  }
+  const empty = {
+    ...REGION_MOW_RESPONSE, region: { code: "RU-YAN", name: "Ямало-Ненецкий АО" },
+    esg: null, score_kind: "structural", sources_used: [],
+    inputs: REGION_MOW_RESPONSE.inputs.map(i => ({ ...i, missing: true, value: null })),
+  };
+
+  it.each([
+    ["object in source badges", {sources_used: [{ name: "rosstat" }]}],
+    ["blank source", {sources_missing: [" "]}],
+    ["conflicting sources", {sources_used: ["rosstat"], sources_missing: ["rosstat"]}],
+    ["duplicate sources", {sources_used: ["rosstat", "rosstat"]}],
+    ["object in region", {region:{...empty.region, capital: {label:"city"}}}],
+    ["placeholder score", {score_kind:"mock"}],
+    ["unreadable vintage", {score_vintage: {year:2024}}],
+    ["invalid computation date", {computed_at:"2026-02-31T12:00:00Z"}],
+    ["invalid stale date", {stale_since:"not a timestamp"}],
+    ["inputs omitted", {inputs:undefined}],
+    ["partial list", {inputs: REGION_MOW_RESPONSE.inputs.slice(0, 5)}],
+    ["duplicate input", {inputs: [...REGION_MOW_RESPONSE.inputs.slice(0, 5), REGION_MOW_RESPONSE.inputs[0]]}],
+  ] as const)("keeps %s out of the result and offers an explicit retry", async (_, changes) => {
+    const fetches = stubJson({...empty, esg:REGION_MOW_RESPONSE.esg, ...changes});
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось загрузить данные");
+    expect(screen.queryByText("89.3")).toBeNull();
+    expect(fetches).toHaveBeenCalledTimes(1);
+    stubJson(empty);
+    fireEvent.click(screen.getByRole("button", {name:"Повторить"}));
+    expect(await screen.findByText("RU-YAN")).toBeVisible();
+  });
+
+  it.each([
+    ["unit object", {unit:{name:"%"}}],
+    ["wrong unit", {unit:"RUB"}],
+    ["source changed", {source:"sber_veb_baseline"}],
+    ["missing with a value", {missing:true}],
+    ["invalid delivery", {delivered_at:"2026-02-31T09:00:00Z"}],
+    ["no time zone", {delivered_at:"2026-02-04T09:00:00"}],
+    ["bad beginning", {period_start:"bad"}],
+    ["incomplete period", {period_start:null}],
+    ["reversed period", {period_end:"2023-12-01T00:00:00Z"}],
+  ] as const)("does not render a misleading input with %s", async (_, changes) => {
+    stubJson({...empty, inputs: REGION_MOW_RESPONSE.inputs.map((item, index) => index === 1 ? {...item, ...changes} : item)});
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось загрузить данные");
+    expect(document.body).not.toHaveTextContent(/NaN|Invalid Date|03\.03\.2026/);
+  });
+
+  it("uses UTC on a day boundary, keeps measured zero and does not invent a delivery date for missing inputs", async () => {
+    const inputs = empty.inputs.map((item, index) => index === 1
+      ? {...REGION_MOW_RESPONSE.inputs[1], value:0, delivered_at:"2024-03-01T01:30:00.123456+03:00"}
+      : item);
+    stubJson({...empty, inputs});
+    show();
+    expect(await screen.findByText("0 %")).toBeVisible();
+    expect(screen.getByText("29.02.2024")).toBeVisible();
+    expect(screen.getByText(/Получено.*UTC/)).toBeInTheDocument();
+    expect(screen.getAllByText("нет данных")).toHaveLength(5);
+    expect(screen.queryByText("27.09.2026")).toBeNull();
+  });
+
+  it("distinguishes source presence from indicator coverage and later delivery", async () => {
+    const inputs = [...REGION_MOW_RESPONSE.inputs.slice(0,5), empty.inputs[5]];
+    stubJson({...empty, esg:{...REGION_MOW_RESPONSE.esg, score:58.2}, inputs});
+    show();
+    const total = await screen.findByText("58.2");
+    expect(total.parentElement?.style.getPropertyValue("--score-color")).toBe("#E4954A");
+    expect(screen.getByText("2 из 2 ожидаемых")).toBeInTheDocument();
+    expect(screen.getByText("5 из 6")).toBeInTheDocument();
+    expect(screen.getByText(/поступили после изменения оценки/)).toBeInTheDocument();
+    expect(screen.getByText(/Последнее изменение оценки · 02\.09\.2026, 20:26:28 UTC/)).toBeInTheDocument();
+    expect(screen.getByText("E · Экология")).toBeInTheDocument();
+  });
+
+  it("compares instants, ignoring placeholders and offset differences", async () => {
+    const inputs = [{...REGION_MOW_RESPONSE.inputs[0], delivered_at:"2026-09-03T01:00:00+05:00"}, ...empty.inputs.slice(1)];
+    stubJson({...empty, esg:REGION_MOW_RESPONSE.esg, inputs});
+    show();
+    await screen.findByText("89.3");
+    expect(screen.getByText("1 из 6")).toBeInTheDocument();
+    expect(screen.queryByText(/поступили после изменения оценки/)).toBeNull();
+    expect(screen.getByText(/состав данных на момент расчёта/i)).toBeInTheDocument();
+  });
+
+  it("does not imply zero observations after a failed read", async () => {
+    stubJson({...empty, esg:REGION_MOW_RESPONSE.esg, inputs:null});
+    show();
+    await screen.findByText("89.3");
+    expect(screen.queryByText("0 из 6")).toBeNull();
+    expect(screen.queryByText(/поступили после изменения оценки/)).toBeNull();
+    expect(screen.getByText("Неизвестно")).toBeInTheDocument();
+  });
+
+  it("keeps a known region and the missing indicators visible without a score", async () => {
+    stubJson(empty);
+    show();
+    expect(await screen.findByText(/Оценка ESG пока недоступна/)).toBeTruthy();
+    expect(screen.getByText(/Ямало-Ненецкий АО/)).toBeTruthy();
+    expect(screen.getAllByText("нет данных")).toHaveLength(6);
+    expect(screen.getByText("0 из 2 ожидаемых")).toBeTruthy();
+    expect(screen.queryByText(/Структурный индекс/)).toBeNull();
+  });
+
+  it("distinguishes an unknown region from a service failure", async () => {
+    stubStatus(404);
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Регион не найден");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each(["legacy", "bad score", "bad input", "unavailable"])("offers a working retry after %s", async failure => {
+    if (failure === "bad input") stubJson({ ...empty, inputs: [null] });
+    if (failure === "legacy") stubJson({ error: "DB unavailable" });
+    if (failure === "unavailable") stubStatus(503);
+    if (failure === "bad score") stubJson({ ...empty, esg: { ...REGION_MOW_RESPONSE.esg, score: 101 } });
+    show();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось загрузить данные");
+    expect(screen.queryByText(/DB unavailable|101\.0/)).toBeNull();
+    stubJson({ ...empty, esg: REGION_MOW_RESPONSE.esg });
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByText("89.3")).toBeTruthy();
   });
 });

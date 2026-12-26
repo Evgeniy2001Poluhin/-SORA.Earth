@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 type Props = {
   value: string;
@@ -16,32 +16,22 @@ export default function Combobox({ value, onChange, options, groups, placeholder
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [hi, setHi] = useState(0);
-  const ref = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const activeOption = useRef<HTMLDivElement>(null);
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
     return options.filter(o => !s || o.toLowerCase().includes(s));
   }, [q, options]);
 
-  useEffect(() => {
-    const onDoc = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, []);
-
-  // Reset the highlight when the query or open state changes. Adjusting state
-  // during render is the documented alternative to a setState-in-effect here:
-  // React re-renders immediately without committing the stale highlight.
-  const hiResetKey = `${q}|${open}`;
-  const [lastHiResetKey, setLastHiResetKey] = useState(hiResetKey);
-  if (hiResetKey !== lastHiResetKey) {
-    setLastHiResetKey(hiResetKey);
+  const close = (restoreFocus = false) => {
+    setOpen(false);
+    setQ("");
     setHi(0);
-  }
-
-  const pick = (v: string) => { onChange(v); setOpen(false); setQ(""); };
+    if (restoreFocus) trigger.current?.focus();
+  };
+  const pick = (v: string) => { onChange(v); close(true); };
 
   const grouped = useMemo(() => {
     if (!groups) return [{ label: "", items: filtered }];
@@ -53,60 +43,95 @@ export default function Combobox({ value, onChange, options, groups, placeholder
     return Object.entries(map).map(([label, items]) => ({ label, items }));
   }, [filtered, groups]);
 
+  const visible = grouped.flatMap(group => group.items);
+  const active = Math.max(0, Math.min(hi, visible.length - 1));
+  const highlighted = visible[active];
+  useLayoutEffect(() => {
+    if (open) activeOption.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open, active, highlighted]);
+
   return (
-    <div className="cb" ref={ref}>
+    <div className="cb" onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) close();
+    }}>
       <button
         type="button"
         className="cb-trigger"
         id={id}
+        ref={trigger}
         aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={open ? listId : undefined}
         aria-labelledby={labelledBy && id ? `${labelledBy} ${id}-value` : undefined}
-        onClick={() => setOpen(o => !o)}
+        onMouseDown={event => { if (open) event.preventDefault(); }}
+        onClick={() => open ? close(true) : setOpen(true)}
+        onKeyDown={event => {
+          if (event.key === "Escape" && open) close(true);
+          if (event.key === "ArrowDown" && !open) {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
       >
         <span id={id ? `${id}-value` : undefined}>{value || placeholder || "Select"}</span>
-        <span className="cb-caret">v</span>
+        <span className="cb-caret" aria-hidden="true" />
       </button>
       {open && (
         <div className="cb-pop">
           <input
             className="cb-search"
+            role="combobox"
+            aria-labelledby={labelledBy}
+            aria-label={labelledBy ? undefined : placeholder ?? "Search"}
+            aria-autocomplete="list"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={highlighted ? `${listId}-${active}` : undefined}
+            autoComplete="off"
             autoFocus
             placeholder="Search"
             value={q}
-            onChange={e => setQ(e.target.value)}
+            onChange={e => { setQ(e.target.value); setHi(0); }}
             onKeyDown={e => {
-              if (e.key === "ArrowDown") {
-                setHi(h => Math.min(h + 1, filtered.length - 1));
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
-              } else if (e.key === "ArrowUp") {
-                setHi(h => Math.max(h - 1, 0));
-                e.preventDefault();
+                if (visible.length) setHi(e.key === "ArrowDown" ? Math.min(active + 1, visible.length - 1) : Math.max(active - 1, 0));
               } else if (e.key === "Enter") {
-                if (filtered[hi]) pick(filtered[hi]);
+                e.preventDefault();
+                if (highlighted) pick(highlighted);
               } else if (e.key === "Escape") {
-                setOpen(false);
+                e.preventDefault();
+                e.stopPropagation();
+                close(true);
               }
             }}
           />
-          <div className="cb-list">
+          <div className="cb-list" id={listId} role="listbox" aria-labelledby={labelledBy}
+            aria-label={labelledBy ? undefined : placeholder ?? "Options"}
+            onMouseDown={event => event.preventDefault()}>
             {grouped.map(g => (
               <div key={g.label}>
                 {g.label && <div className="cb-group">{g.label}</div>}
                 {g.items.map(o => {
-                  const idx = filtered.indexOf(o);
+                  const idx = visible.indexOf(o);
                   return (
                     <div
                       key={o}
-                      className={"cb-item" + (o === value ? " sel" : "") + (idx === hi ? " hi" : "")}
-                      onMouseEnter={() => setHi(idx)}
+                      role="option"
+                      aria-selected={o === value}
+                      id={`${listId}-${idx}`}
+                      ref={idx === active ? activeOption : undefined}
+                      className={"cb-item" + (o === value ? " sel" : "") + (idx === active ? " hi" : "")}
+                      onMouseMove={() => setHi(idx)}
                       onClick={() => pick(o)}
                     >{o}</div>
                   );
                 })}
               </div>
             ))}
-            {!filtered.length && <div className="cb-empty">No matches</div>}
           </div>
+          {!visible.length && <div className="cb-empty" role="status">No matches</div>}
         </div>
       )}
     </div>

@@ -1,0 +1,95 @@
+.service-status {
+  --probe-ok: var(--planet);
+  --probe-failed: var(--coral);
+  margin: 0 auto;
+  max-width: 800px;
+  padding: clamp(0px, 2vw, 24px);
+  overflow-wrap: anywhere;
+}
+.service-status h1 { font-size: clamp(26px, 4vw, 34px); letter-spacing: -.025em; }
+.service-status .muted, .service-status .probe-detail {
+  font-size: 14px;
+  color: var(--muted);
+  max-width: 72ch;
+}
+.probe-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 22px 0 12px;
+}
+.probe-time, .probe-note { font-size: 13px; color: var(--muted); }
+.probe-note { margin-top: 16px; }
+.probe-state {
+  --signal: var(--muted);
+  display: inline-block;
+  overflow-wrap: normal;
+  font-weight: 600;
+  color: var(--signal);
+}
+.probe-state.is-passed { --signal: var(--probe-ok); }
+.probe-state.is-failed { --signal: var(--probe-failed); }
+.probe-state::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  margin-inline-end: 7px;
+  height: 8px;
+  background: var(--signal);
+  border-radius: 50%;
+}
+.probe-summary .probe-state {
+  flex: 0 0 auto;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--signal) 9%, var(--bg-1));
+  border: 1px solid color-mix(in srgb, var(--signal) 28%, transparent);
+}
+.service-status table {
+  table-layout: fixed;
+  width: 100%;
+  margin-top: 14px;
+  border-spacing: 0;
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  font-size: 14px;
+}
+.service-status table :is(th,td) {
+  text-align: left;
+  padding: 14px 16px;
+  font-weight: 500;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.service-status th[scope="col"]:last-child { width: 30%; }
+.service-status thead { background: var(--bg-2); color: var(--muted); font-size: 13px; }
+.service-status tbody :is(th,td) { border-top: 1px solid var(--line-2); }
+:root[data-theme="light"] .service-status tbody :is(th,td) { border-color: var(--table-border) !important; }
+.service-status small {
+  display: block;
+  font-size: 13px;
+  margin-top: 2px;
+  color: var(--muted);
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+:root[data-theme="light"] .service-status {
+  --probe-ok: #205540;
+  --probe-failed: #842719;
+}
+/* The global light theme gives every th the column header background. */
+:root[data-theme="light"] .service-status tbody th { background: inherit !important; }
+:root[data-theme="light"] .service-status .probe-state { color: var(--signal) !important; }
+
+@media (max-width: 560px) {
+  .service-status { padding: 0; }
+  .service-status table :is(th,td) { padding: 12px 9px; vertical-align: top; }
+  .service-status th[scope="col"]:last-child { width: 110px; }
+  .service-status .probe-state { font-size: 13px; }
+}

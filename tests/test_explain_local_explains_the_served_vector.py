@@ -126,3 +126,82 @@ def test_explain_local_ignores_extra_features():
 
     # Prediction should be identical
     assert data_extra["prediction_proba"] == data_normal["prediction_proba"]
+
+
+@pytest.mark.parametrize("field, value", [
+    ("budget", -1), ("budget", 1_000_000_000_001), ("budget", 10 ** 400),
+    ("budget", True), ("budget", None), ("budget", "private-example"),
+    ("co2_reduction", -1), ("co2_reduction", "NaN"), ("co2_reduction", "inf"),
+    ("co2_reduction", 10_000.01), ("co2_reduction", 1e100), ("co2_reduction", 1e308),
+    ("social_impact", False), ("social_impact", 10.25), ("social_impact", -1),
+    ("duration_months", 0), ("duration_months", 601), ("duration_months", "nan"),
+    ("category_enc", []),  # extra features must still be numeric
+])
+def test_bad_measurements_stop_before_explainer(monkeypatch, field, value):
+    from app.api import explainability
+
+    calls = []
+
+    def unexpected():
+        calls.append(True)
+        raise AssertionError("invalid input reached the explainer")
+
+    monkeypatch.setattr(explainability, "_get_explainer", unexpected)
+    response = client.post("/api/v1/explain/local", json={**REF_PROJECT, field: value})
+    assert calls == []
+    assert response.status_code == 422
+    assert "private-example" not in response.text
+    assert "10.25" not in response.text
+
+
+@pytest.mark.parametrize("parameter", ["top_n", "nsamples"])
+@pytest.mark.parametrize("value", [0, -1])
+def test_nonpositive_explanation_counts_stop_before_work(monkeypatch, parameter, value):
+    from app.api import explainability
+
+    calls = []
+    monkeypatch.setattr(explainability, "_get_explainer", lambda: calls.append(True))
+    response = client.post("/api/v1/explain/local", params={parameter: value}, json=REF_PROJECT)
+    assert calls == []
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("co2", [0, 10_000])
+def test_local_explanation_preserves_boundaries_and_fractional_inputs(co2):
+    response = client.post("/api/v1/explain/local", params={"top_n": 12}, json={
+        "budget": "12345.25", "co2_reduction": co2, "social_impact": 0,
+        "duration_months": 2.5, "extra_measurement": "3.5",
+    })
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ignored_features"] == ["extra_measurement"]
+    raw = {item["feature"]: item["raw_value"] for item in data["top_contributions"]}
+    assert raw["budget"] == 12345.25
+    assert raw["co2_reduction"] == co2
+    assert raw["social_impact"] == 0
+    assert raw["duration_months"] == 2.5
+
+
+def test_explain_local_marks_zero_contributions_as_neutral(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    from app.api import explainability
+
+    def effects(rows, **kwargs):
+        values = np.zeros_like(rows, dtype=float)
+        values[0, :3] = [.0001, -.0002, -0.0]
+        return values
+
+    explainer = SimpleNamespace(shap_values=effects, expected_value=.99999)
+    model = SimpleNamespace(predict_proba=lambda _x: [[.00011, .99989]])
+    scaler = SimpleNamespace(transform=lambda frame: frame.to_numpy())
+    monkeypatch.setattr(explainability, "_get_explainer", lambda: (explainer, "test", None))
+    monkeypatch.setattr(explainability, "_resolve_state", lambda: (model, scaler))
+    response = client.post("/api/v1/explain/local", params={"top_n": 12}, json=REF_PROJECT)
+    assert response.status_code == 200
+    rows = response.json()["top_contributions"]
+    assert len(rows) == 12
+    assert [(r["shap_value"], r["direction"]) for r in rows[:2]] == [
+        (-.0002, "down"), (.0001, "up")
+    ]
+    assert all(r["shap_value"] == 0 and r["direction"] == "neutral" for r in rows[2:])

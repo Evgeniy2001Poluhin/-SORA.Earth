@@ -4,11 +4,19 @@ The snapshot is assembled from values already captured by the calculation.
 It must never look up a benchmark or a model again: doing that at save or read
 time would describe the current system rather than the calculation that ran.
 """
+import json
 from copy import deepcopy
 
 
 SCHEMA_VERSION = 1
 CO2_PER_PERSON_YEAR_UNIT = "tCO2e/person/year"
+
+MACRO_INPUT_UNITS = {
+    "co2_per_capita": CO2_PER_PERSON_YEAR_UNIT, "renewable_share": "%",
+    "gdp_per_capita": "current USD/person", "forest_area": "%",
+    "industrial_share": "%", "energy_intensity": "index",
+    "political_stability": "estimate", "rule_of_law": "estimate",
+}
 
 PROJECT_INPUT_UNITS = {
     "budget": "USD",
@@ -18,6 +26,38 @@ PROJECT_INPUT_UNITS = {
     "category": None,
     "country": None,
 }
+
+
+def is_project_v1(snapshot):
+    """Recognize only the archived schema and formula we can interpret."""
+    method = snapshot.get("methodology")
+    version = snapshot.get("schema_version")
+    return (type(version) is int and version == 1 and isinstance(method, dict)
+            and method.get("id") == "sora-esg-project-v1"
+            and method.get("calculation_kind") == "project_formula_with_experimental_model")
+
+
+def is_macro_v1(snapshot):
+    method = snapshot.get("methodology")
+    version = snapshot.get("schema_version")
+    return (type(version) is int and version == 1 and isinstance(method, dict)
+            and method.get("id") == "sora-esg-macro-v1"
+            and method.get("calculation_kind") == "macro_formula")
+
+
+def format_project_number(number):
+    # Group thousands without discarding fractional dollars or small reductions.
+    return f"{number:,}".removesuffix(".0")
+
+
+def display_input_value(snapshot, item):
+    # Macro v1 interprets numeric zero and the nonempty string "0" differently.
+    value = item.get("value")
+    name = item.get("name")
+    if (isinstance(value, str) and value.strip() and isinstance(name, str)
+            and name.strip() in MACRO_INPUT_UNITS and is_macro_v1(snapshot)):
+        return json.dumps(value, ensure_ascii=False)
+    return value
 
 
 def _input(name, value):

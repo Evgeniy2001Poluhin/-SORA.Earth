@@ -41,36 +41,56 @@ DATASET_LOCK = os.path.join(data_dir(), ".projects.csv.lock")
 
 
 
+def _monitoring_snapshot():
+    """Capture the same model, threshold and report as one serving generation."""
+    from app import main
+
+    current = main.champion
+    if current is None or current.model is None or current.model is not main.rf_model:
+        raise HTTPException(503, "Model snapshot unavailable", headers={"Cache-Control": "no-store"})
+    return current, {
+        "model_version": main.model_identity(current.model, current),
+        "fell_back": current.source.fell_back,
+    }
+
+
+def _history_metrics(raw):
+    # A damaged optional report must not prevent the live status from loading.
+    if not raw:
+        return None
+    try:
+        metrics = json.loads(raw)
+        if isinstance(metrics, dict):
+            json.dumps(metrics, allow_nan=False)
+            return metrics
+    except (ValueError, TypeError, RecursionError):
+        pass
+    return None
+
+
 @router.get("/metrics")
 def model_metrics():
-    metrics_path = os.path.join(MODELS_DIR, "metrics.json")
-    if not os.path.exists(metrics_path):
-        raise HTTPException(404, "No metrics file found")
-    with open(metrics_path) as f:
-        metrics = json.load(f)
-    meta_path = os.path.join(MODELS_DIR, "meta.json")
-    meta = {}
-    if os.path.exists(meta_path):
-        with open(meta_path) as f:
-            meta = json.load(f)
+    current, identity = _monitoring_snapshot()
+    # MODELS_DIR is an inventory of files. It can still hold an older report
+    # after promotion. An optional missing report stays missing.
     return {
-        "metrics": metrics,
-        "meta": meta,
-        "models_available": [f for f in os.listdir(MODELS_DIR) if f.endswith(('.pkl', '.pth'))],
+        **identity,
+        "metrics": current.metrics,
+        "meta": current.meta,
+        "models_available": sorted(f for f in os.listdir(MODELS_DIR) if f.endswith(('.pkl', '.pth'))),
     }
 
 
 @router.get("/status")
 def model_status():
-    from app.main import best_threshold, model_meta
+    current, identity = _monitoring_snapshot()
     from app.database import SessionLocal, RetrainLog
-    import json
 
     db = SessionLocal()
     try:
         rows = (
             db.query(RetrainLog)
-            .order_by(RetrainLog.started_at.desc())
+            .order_by(RetrainLog.started_at.desc(), RetrainLog.id.desc())
             .limit(10)
             .all()
         )
@@ -82,7 +102,7 @@ def model_status():
                 "finished_at": r.finished_at.isoformat() if r.finished_at else None,
                 "duration_sec": r.duration_sec,
                 "model_version": r.model_version,
-                "metrics": json.loads(r.metrics_json) if r.metrics_json else None,
+                "metrics": _history_metrics(r.metrics_json),
             }
             for r in rows
         ]
@@ -90,8 +110,9 @@ def model_status():
         db.close()
 
     return {
-        "current_threshold": best_threshold,
-        "meta": model_meta,
+        **identity,
+        "current_threshold": current.best_threshold,
+        "meta": current.meta,
         "retrain_history": history,
         "prediction_log_size": _count_predictions(),
     }
@@ -229,10 +250,23 @@ def retry_model_registration(retrain_log_id: int, current_user=Depends(require_a
 
 @router.get("/feature-importance")
 def feature_importance():
-    from app.main import rf_model, FEATURE_COLS
-    importances = rf_model.feature_importances_
-    pairs = sorted(zip(FEATURE_COLS, importances.tolist()), key=lambda x: -x[1])
-    return {"features": [{"name": n, "importance": round(v, 4)} for n, v in pairs]}
+    from app.main import FEATURE_COLS
+
+    current, identity = _monitoring_snapshot()
+    unavailable = HTTPException(503, "Feature importance unavailable", headers={"Cache-Control": "no-store"})
+    try:
+        importance = np.asarray(current.model.feature_importances_, dtype=float)
+    except (AttributeError, ValueError, TypeError, OverflowError):
+        raise unavailable from None
+    # zip() alone can silently drop an input and attach weights to wrong names.
+    if (importance.shape != (len(FEATURE_COLS),)
+            or current.meta.get("features", FEATURE_COLS) != FEATURE_COLS
+            or not np.isfinite(importance).all()
+            or np.any(importance < 0) or np.any(importance > 1)
+            or not np.isclose(importance.sum(), 1.0, atol=1e-8, rtol=0)):
+        raise unavailable
+    pairs = sorted(zip(FEATURE_COLS, importance.tolist()), key=lambda pair: -pair[1])
+    return {**identity, "features": [{"name": n, "importance": round(v, 4)} for n, v in pairs]}
 
 
 @router.get("/prediction-log/stats")

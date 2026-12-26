@@ -1,5 +1,7 @@
+import hashlib
 import logging
-from typing import Optional
+from bisect import bisect_right
+from typing import Annotated, Optional
 from typing import List
 
 import uuid
@@ -7,23 +9,30 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi import Response
-from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
-from sqlalchemy import func
+from fastapi.responses import StreamingResponse, JSONResponse
+from pydantic import BaseModel, Field, ValidationError, WrapValidator
+from sqlalchemy import func, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.auth import UserInfo, optional_auth, require_admin, require_auth
 from app import project_audit
-from app.project_access import (FORBIDDEN_BODY_KEYS, PUBLIC, SAVING_ROLES, is_service_read,
+from app.project_access import (FORBIDDEN_BODY_KEYS, PILOT, PUBLIC, SAVING_ROLES, is_service_read,
                                 project_read_predicate, shared_data_predicate)
 from app.security.spreadsheet import neutralize_cell
 from app.services.evaluation_store import save_evaluation, EvaluationSourceNotFound, EvaluationOwnerUnavailable
 
 from app.schemas import (
+    ComparisonNote,
+    ComparisonNoteUpdate,
     EvaluationHistoryPage,
     EvaluationView,
     HistoryCleared,
     HistoryDeleted,
+    SavedComparisonView,
     ProjectInput as Project,
+    PROJECT_BUDGET_MAX,
+    PROJECT_CO2_MAX,
+    PROJECT_DURATION_MAX,
     GHGInput,
     MonteCarloHistogram,
     MonteCarloOk,
@@ -32,14 +41,11 @@ from app.schemas import (
 from app.country_benchmarks import BENCHMARKS, GLOBAL_AVG, SOURCES
 from app import external_data
 from app.mlflow_tracking import log_simulation
-from app.database import Evaluation
+from app.database import Evaluation, User
 from app.map_position import marker_offset
 
 import csv, io, time, math
 from datetime import date, datetime, time as datetime_time, timezone
-
-from fpdf import FPDF
-import tempfile
 
 
 router = APIRouter()
@@ -62,13 +68,7 @@ def _macro_esg_from_payload(payload: dict, calculation_context_out=None):
     rule = float(payload.get("rule_of_law", 1.0) or 1.0)
 
     if calculation_context_out is not None:
-        from app.services.evaluation_provenance import CO2_PER_PERSON_YEAR_UNIT
-        units = {
-            "co2_per_capita": CO2_PER_PERSON_YEAR_UNIT, "renewable_share": "%",
-            "gdp_per_capita": "current USD/person", "forest_area": "%",
-            "industrial_share": "%", "energy_intensity": "index",
-            "political_stability": "estimate", "rule_of_law": "estimate",
-        }
+        from app.services.evaluation_provenance import MACRO_INPUT_UNITS
         effective = {
             "co2_per_capita": co2, "renewable_share": renewable,
             "gdp_per_capita": gdp, "forest_area": forest,
@@ -83,11 +83,11 @@ def _macro_esg_from_payload(payload: dict, calculation_context_out=None):
             # defaults for missing/null/zero values. Recording a zero as the
             # effective value would misdescribe the score that actually ran.
             "inputs": [
-                {"name": name, "value": payload[name], "unit": units[name]}
+                {"name": name, "value": payload[name], "unit": MACRO_INPUT_UNITS[name]}
                 for name in effective if name in payload
             ],
             "calculation_values": [
-                {"name": name, "value": value, "unit": units[name],
+                {"name": name, "value": value, "unit": MACRO_INPUT_UNITS[name],
                  "source": "request" if payload.get(name) else "SORA.Earth methodology default",
                  "series": None, "period": None,
                  "retrieved_at": None, "status": "known"}
@@ -161,10 +161,38 @@ def _macro_esg_from_payload(payload: dict, calculation_context_out=None):
 NO_STORE = {"Cache-Control": "private, no-store"}
 
 
+_PROJECT_METRICS = ("budget", "co2_reduction", "social_impact", "duration_months")
+
+
+def _assessment_body(value, handler, *, allow_macro=True, allow_partial=False):
+    """Check all submitted spellings before Project can discard extras or supply defaults."""
+    from app.services.evaluation_provenance import MACRO_INPUT_UNITS
+    from app.validators import normalize_flat_project
+
+    try:
+        fields = normalize_flat_project(value)
+        macro = any(fields.get(key) is not None for key in MACRO_INPUT_UNITS)
+        if not allow_macro and (macro or fields.get("population_density") is not None):
+            raise HTTPException(422, "Expected project metrics without macro indicators", headers=NO_STORE)
+        supplied = [key in fields for key in _PROJECT_METRICS]
+        if not macro and not (any(supplied) if allow_partial else all(supplied)):
+            raise HTTPException(422, "Include budget, CO2 reduction, social impact and duration", headers=NO_STORE)
+        return handler(fields)
+    except ValidationError as error:
+        # Never echo the original input, including a rejected project or country name.
+        errors = error.errors(include_input=False, include_context=False, include_url=False)
+        if any(e["loc"] and e["loc"][0] in ("country", "region") for e in errors):
+            from app.countries import COUNTRIES
+            raise HTTPException(422, {"supported_countries": sorted(COUNTRIES)}, headers=NO_STORE) from None
+        raise HTTPException(422, "Invalid project fields", headers=NO_STORE) from None
+    except (ValueError, OverflowError):
+        raise HTTPException(422, "Expected a single project with consistent fields", headers=NO_STORE) from None
+
+
 @router.post("/evaluate", summary="Evaluate a project; with ?save=true, save it as yours")
 async def evaluate_project(
     request: Request,
-    project: Project,
+    project: Annotated[Project, WrapValidator(_assessment_body)],
     save: bool = Query(False, description="Save the evaluation under the signed-in account. "
                                           "Specialist and admin only; 401 without a Bearer, "
                                           "403 for analyst and viewer."),
@@ -172,6 +200,9 @@ async def evaluate_project(
     variant_of: Optional[int] = Query(None, gt=0, description="Save a new variant of an evaluation owned by this account; requires save=true."),
 ):
     """Compute an evaluation, and save it only when asked to by its owner.
+
+    Submit a flat project with its budget, CO2 reduction, social impact and duration.
+    Macro assessments use the supplied indicators instead of those four project metrics.
 
     Two operations on one route, chosen by `save`:
 
@@ -227,21 +258,55 @@ async def evaluate_project(
     )
     region_name = cdata.get("region", "Europe")
 
-    macro_keys = {
-        "co2_per_capita", "renewable_share", "gdp_per_capita", "population_density",
-        "forest_area", "industrial_share", "energy_intensity",
-        "political_stability", "rule_of_law"
-    }
+    from app.services.evaluation_provenance import MACRO_INPUT_UNITS, build_snapshot
+
+    # Macro fields arrive through the raw body, outside ProjectInput.
+    # Check before computing or saving, keeping the original values for provenance.
+    invalid_indicators = []
+    for key in MACRO_INPUT_UNITS:
+        value = payload.get(key)
+        if value is None:
+            continue
+        try:
+            valid = type(value) in (int, float, str) and math.isfinite(float(value))
+        except (OverflowError, ValueError):
+            valid = False
+        if not valid:
+            invalid_indicators.append(key)
+    if invalid_indicators:
+        raise HTTPException(status_code=422, detail={
+            "reason_code": "invalid_macro_indicators",
+            "message": "Macro indicators must be finite numbers, numeric strings or null.",
+            "fields": sorted(invalid_indicators),
+        }, headers=NO_STORE)
+
+    use_macro = any(payload.get(key) is not None for key in MACRO_INPUT_UNITS)
+    # Older clients include population density alongside actual indicators.
+    # Density alone used to select a macro estimate made entirely of defaults.
+    if not use_macro and payload.get("population_density") is not None:
+        raise HTTPException(status_code=422, detail={
+            "reason_code": "unsupported_macro_trigger",
+            "message": "Population density does not enter the macro formula. Include a supported "
+                       "indicator or remove population_density for a project assessment.",
+            "supported_indicators": sorted(MACRO_INPUT_UNITS),
+        }, headers=NO_STORE)
+
+    # Capture the threshold before any model or context call can trigger a reload.
+    from app.main import best_threshold, champion, rf_model
 
     calculation_context = []
-    if any(k in payload and payload.get(k) is not None for k in macro_keys):
+    if use_macro:
         result = _macro_esg_from_payload(payload, calculation_context_out=calculation_context)
         # No model computed this probability: it is a formula over the payload.
         model_version = "formula:macro"
     else:
+        # A partially published reload must still follow the unknown-provenance path.
+        snapshot_model = champion if champion is not None and champion.model is rf_model else None
+        if snapshot_model is not None:
+            best_threshold = snapshot_model.best_threshold
         provenance = []
         result = calculate_esg(project, region_name, provenance_out=provenance,
-                               calculation_context_out=calculation_context)
+                               calculation_context_out=calculation_context, model_snapshot=snapshot_model)
         model_version = provenance[0] if provenance else "unknown"
 
     latency_ms = round((time.perf_counter() - start) * 1000, 2)
@@ -257,21 +322,21 @@ async def evaluate_project(
     lat = cdata["lat"] + offset
     lon = cdata["lon"] + offset
 
+    # Capture these from the completed calculation. Previewing a result does
+    # not persist this snapshot or reread today's inputs from another service.
+    snapshot = build_snapshot(
+        project=project,
+        region_name=region_name,
+        model_identity=model_version,
+        calculation=calculation_context[0],
+        response_context=result.get("external_context"),
+    ) if calculation_context else None
+
     evaluation_id = None
     if save:
-        # The predictions_log row is part of the save, not telemetry beside it:
-        # app/services/evaluation_store.py writes both in one transaction. It
-        # used to be `app.main.log_prediction`, a separate commit that
-        # swallowed its own failure.
-        from app.main import best_threshold
-        from app.services.evaluation_provenance import build_snapshot
-        snapshot = build_snapshot(
-            project=project,
-            region_name=region_name,
-            model_identity=model_version,
-            calculation=calculation_context[0],
-            response_context=result.get("external_context"),
-        )
+        if snapshot is None:
+            raise HTTPException(status_code=503, detail="Calculation provenance could not be recorded", headers=NO_STORE)
+        # The evaluation and its prediction log are committed together.
         try:
             evaluation_id = save_evaluation(
                 owner_user_id=uuid.UUID(caller.user_id),
@@ -313,6 +378,10 @@ async def evaluate_project(
 
     # Identity captured by this computation, not a later registry/status read.
     result["model_identity"] = model_version
+    if snapshot is not None:
+        if variant_of is not None:
+            snapshot = {**snapshot, "variant_of": {"evaluation_id": variant_of}}
+        result["calculation_provenance"] = snapshot
     result["saved"] = evaluation_id is not None
     result["evaluation_id"] = evaluation_id
     if save:
@@ -322,7 +391,18 @@ async def evaluate_project(
 
 
 _EVALUATION_FIELDS = tuple(f for f in EvaluationView.model_fields
-                           if f not in ("owner_user_id", "data_scope"))
+                           if f not in ("owner_user_id", "data_scope", "risk_advice_conflict"))
+
+# The old scorer attached this exact sentence to every total below 50.
+# Only flag that known contradiction. Never infer risk from a historic score.
+_LEGACY_HIGH_RISK_ADVICE = "High risk: focus on CO2 reduction and social impact as priority improvements"
+
+
+def _risk_advice_conflict(row):
+    if (row.risk_level or "").strip().casefold() not in {"low", "med", "medium"}:
+        return False
+    return any(part.strip() == _LEGACY_HIGH_RISK_ADVICE
+               for part in (row.recommendation or "").split(";"))
 
 
 def _saved_at_utc(row):
@@ -343,6 +423,8 @@ def _evaluation_view(row, *, service: bool, include_provenance: bool = True) -> 
         # provenance through the audited detail route.
         fields.pop("calculation_provenance", None)
     fields["saved_at_utc"] = _saved_at_utc(row)
+    if _risk_advice_conflict(row):
+        fields["risk_advice_conflict"] = True
     if service:
         fields["owner_user_id"] = str(row.owner_user_id) if row.owner_user_id else None
         fields["data_scope"] = row.data_scope
@@ -408,6 +490,7 @@ def get_history(
     shared corpus; an administrator sees everything, and every such read is
     recorded before it is returned. The access rule is part of the query, so
     `total` and the page are computed over the same permitted rows.
+    Region searches for a literal, case-insensitive substring.
     """
     from app.main import get_db_sync
     response.headers.update(NO_STORE)
@@ -420,7 +503,7 @@ def get_history(
     try:
         q = db.query(Evaluation).filter(project_read_predicate(Evaluation, actor))
         if region:
-            q = q.filter(Evaluation.region.ilike(f"%{region}%"))
+            q = q.filter(Evaluation.region.icontains(region, autoescape=True))
         if risk_level:
             levels = _RISK_FILTER.get(risk_level.strip().upper())
             if levels is not None:
@@ -456,42 +539,62 @@ def get_history(
         db.close()
 
 
+def _missing_evaluation():
+    return HTTPException(status_code=404, detail="Evaluation not found", headers=NO_STORE)
+
+
+def _read_evaluation(db, eval_id, request, actor):
+    """Read with ownership in SQL and commit the required service audit."""
+    service = is_service_read(actor)
+    row = db.query(Evaluation).filter(
+        Evaluation.id == eval_id,
+        project_read_predicate(Evaluation, actor),
+    ).first()
+    view = _evaluation_view(row, service=service) if row is not None else None
+    private = row is not None and row.data_scope == PILOT
+    note = row.comparison_note if private else None
+    owned = private and actor.role in SAVING_ROLES and str(row.owner_user_id) == actor.user_id
+    if service:
+        found = row is not None
+        project_audit.record(
+            db, actor=actor, request=request, action="detail",
+            status_code=200 if found else 404,
+            outcome="ok" if found else "not_found",
+            targets=[project_audit.target(project_audit.EVALUATION, row, effect="returned")
+                     if found else
+                     project_audit.target(project_audit.EVALUATION, resource_id=eval_id, effect="not_found")],
+            returned_count=int(found), matched_count=int(found))
+        project_audit.commit_or_refuse(db)
+    if view is None:
+        raise _missing_evaluation()
+    return view, note, owned
+
+
 @router.get("/history/{eval_id}", response_model=EvaluationView,
             response_model_exclude_unset=True)
 def get_evaluation_by_id(eval_id: int, request: Request, response: Response,
                          actor: UserInfo = Depends(require_auth)):
-    """One evaluation, if the caller may read it; otherwise 404.
-
-    Somebody else's id answers exactly like an id that does not exist. The
-    lookup carries the access rule, so there is no step at which the row was
-    found and then refused -- and nothing to tell the two cases apart by.
-    """
+    """Read a saved assessment or return the same 404 for foreign and missing rows."""
     from app.main import get_db_sync
     response.headers.update(NO_STORE)
-    service = is_service_read(actor)
-    db = get_db_sync()
+    with get_db_sync() as db:
+        return _read_evaluation(db, eval_id, request, actor)[0]
+
+
+def _saved_pdf_response(render, *args, headers, can_edit_note=False):
+    from app.services.evaluation_report import UnsupportedPdfCharacters
+
     try:
-        row = db.query(Evaluation).filter(
-            Evaluation.id == eval_id,
-            project_read_predicate(Evaluation, actor),
-        ).first()
-        if service:
-            found = row is not None
-            project_audit.record(
-                db, actor=actor, request=request, action="detail",
-                status_code=200 if found else 404,
-                outcome="ok" if found else "not_found",
-                targets=[project_audit.target(project_audit.EVALUATION, row, effect="returned")
-                         if found else
-                         project_audit.target(project_audit.EVALUATION, resource_id=eval_id,
-                                              effect="not_found")],
-                returned_count=1 if found else 0, matched_count=1 if found else 0)
-            project_audit.commit_or_refuse(db)
-        if row is None:
-            raise HTTPException(status_code=404, detail="Evaluation not found", headers=NO_STORE)
-        return _evaluation_view(row, service=service)
-    finally:
-        db.close()
+        document = render(*args)
+    except UnsupportedPdfCharacters as exc:
+        # Never echo saved text or attach a download/revision header to an error.
+        raise HTTPException(status_code=422, detail={
+            "reason_code": "unsupported_pdf_characters",
+            "section": exc.section,
+            "can_edit_section": exc.section == "conclusion" and can_edit_note,
+            "message": "The PDF font cannot display all saved characters. Review the saved text on screen.",
+        }, headers=NO_STORE) from None
+    return Response(document, media_type="application/pdf", headers=headers)
 
 
 @router.get("/history/{eval_id}/report.pdf", response_class=Response,
@@ -502,9 +605,97 @@ def saved_evaluation_pdf(eval_id: int, request: Request, response: Response,
     # administrator read audit of the detail endpoint before rendering bytes.
     row = get_evaluation_by_id(eval_id, request, response, actor)
     from app.services.evaluation_report import render_saved_evaluation
-    return Response(render_saved_evaluation(row), media_type="application/pdf",
-                    headers={**NO_STORE,
-                             "Content-Disposition": f'attachment; filename="SORA_Evaluation_{eval_id}.pdf"'})
+    return _saved_pdf_response(render_saved_evaluation, row, headers={
+        **NO_STORE, "Content-Disposition": f'attachment; filename="SORA_Evaluation_{eval_id}.pdf"',
+    })
+
+
+def _linked_original_id(variant):
+    original_id = variant.source_evaluation_id
+    if (original_id is None or original_id <= 0 or original_id == variant.id
+            or original_id != variant.variant_of_evaluation_id):
+        raise _missing_evaluation()
+    return original_id
+
+
+def _comparison_pair(eval_id, request, actor):
+    from app.main import get_db_sync
+
+    # Resolve the original from the authorized variant and apply the same
+    # access and audit rules to both before returning any part of the pair.
+    with get_db_sync() as db:
+        variant, note, own_variant = _read_evaluation(db, eval_id, request, actor)
+        original, _, own_original = _read_evaluation(db, _linked_original_id(variant), request, actor)
+    return original, variant, note, own_variant and own_original
+
+
+@router.get("/history/{eval_id}/comparison", response_model=SavedComparisonView,
+            response_model_exclude_unset=True)
+def read_saved_comparison(eval_id: int, request: Request, response: Response,
+                          actor: UserInfo = Depends(require_auth)):
+    from app.services.evaluation_comparison import comparison_evidence
+    response.headers.update(NO_STORE)
+    original, variant, note, can_edit = _comparison_pair(eval_id, request, actor)
+    return SavedComparisonView(original=original, variant=variant, note=note, can_edit_note=can_edit,
+                               evidence=comparison_evidence(original, variant))
+
+
+@router.put("/history/{eval_id}/comparison-note", response_model=ComparisonNote)
+def save_comparison_note(eval_id: int, update: ComparisonNoteUpdate, response: Response,
+                         actor: UserInfo = Depends(require_auth)):
+    from app.main import get_db_sync
+    response.headers.update(NO_STORE)
+    if actor.role not in SAVING_ROLES:
+        raise HTTPException(status_code=403, detail="This account cannot save conclusions", headers=NO_STORE)
+    owner_id = uuid.UUID(actor.user_id)
+    try:
+        with get_db_sync() as db, db.begin():
+            if db.get_bind().dialect.name == "sqlite":
+                db.execute(text("BEGIN IMMEDIATE"))
+            active = db.query(User.id).filter(User.id == owner_id, User.is_blocked.is_(False),
+                                             User.role.in_(SAVING_ROLES)).with_for_update(read=True).first()
+            if active is None:
+                raise HTTPException(status_code=401, detail="Account can no longer save conclusions", headers=NO_STORE)
+            owned = db.query(Evaluation).filter(Evaluation.data_scope == PILOT,
+                                               Evaluation.owner_user_id == owner_id)
+            variant = owned.filter(Evaluation.id == eval_id).with_for_update().first()
+            if variant is None:
+                raise _missing_evaluation()
+            original = owned.filter(Evaluation.id == _linked_original_id(variant)).with_for_update(read=True).first()
+            if original is None:
+                raise _missing_evaluation()
+            # A duplicate submission is idempotent. A differently edited
+            # conclusion cannot overwrite a change made from another tab.
+            if variant.comparison_note != update.note:
+                if variant.comparison_note != update.previous_note:
+                    raise HTTPException(status_code=409, detail="Saved conclusion changed", headers=NO_STORE)
+                variant.comparison_note = update.note
+    except SQLAlchemyError as exc:
+        logger.error("comparison conclusion could not be saved: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Conclusion could not be saved", headers=NO_STORE) from None
+    return ComparisonNote(note=update.note)
+
+
+@router.get("/history/{eval_id}/comparison.pdf", response_class=Response,
+            responses={200: {"content": {"application/pdf": {}}}})
+def saved_comparison_pdf(eval_id: int, request: Request, response: Response,
+                         actor: UserInfo = Depends(require_auth)):
+    original, variant, note, can_edit = _comparison_pair(eval_id, request, actor)
+    # Check only after both access checks. Compare and render the very same
+    # read, so a later write cannot change what goes into this response.
+    revision_header = "X-Sora-Comparison-Revision"
+    expected = request.headers.getlist(revision_header)
+    headers = {**NO_STORE, "Content-Disposition": f'attachment; filename="SORA_Comparison_{eval_id}.pdf"'}
+    if expected:
+        data = f"{original.id}:{variant.id}:{note or ''}".encode("utf-8")
+        revision = hashlib.sha256(data).hexdigest()
+        if expected != [revision]:
+            raise HTTPException(status_code=409, detail="Reload the saved comparison", headers=NO_STORE)
+        headers[revision_header] = revision
+        headers["Access-Control-Expose-Headers"] = revision_header
+    from app.services.evaluation_report import render_saved_comparison
+    return _saved_pdf_response(render_saved_comparison, original, variant, note,
+                               headers=headers, can_edit_note=can_edit)
 
 
 @router.delete("/history/{eval_id}", response_model=HistoryDeleted)
@@ -599,6 +790,8 @@ def export_csv(request: Request, actor: UserInfo = Depends(require_auth)):
         io.BytesIO(body),
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=sora_earth_projects.csv",
+                 # Size the decoded file, even if a proxy later compresses it.
+                 "X-Sora-CSV-Bytes": str(len(body)),
                  **NO_STORE},
     )
 
@@ -615,48 +808,129 @@ def _shared_telemetry(caller) -> bool:
     return not isinstance(caller, UserInfo)
 
 
+def _require_project_model(current):
+    if current is None or current.model is None or current.scaler is None:
+        raise HTTPException(503, "Project model is unavailable", headers=NO_STORE)
+
+
+def _valid_score(value):
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and 0 <= value <= 100
+
+
+def _check_scenario_result(result):
+    """An incomplete or impossible score must not enter a comparison."""
+    for key in ("total_score", "environment_score", "social_score", "economic_score", "success_probability"):
+        if not _valid_score(result.get(key)):
+            raise ValueError("Invalid assessment value")
+    if result.get("risk_level") not in ("Low", "Medium", "High"):
+        raise ValueError("Invalid risk level")
+
+
+class _BudgetChange(BaseModel, extra="forbid"):
+    delta_budget: float = Field(strict=True, allow_inf_nan=False, gt=-1, description="Fractional budget change, e.g. 0.1 for +10%")
+
+
+def _metric_project(value, handler):
+    if isinstance(value, dict) and ("scenarios" in value or "delta_budget" in value):
+        raise HTTPException(422, "Specify changes only in the scenarios list", headers=NO_STORE)
+    return _assessment_body(value, handler, allow_macro=False)
+
+
+MetricProject = Annotated[Project, WrapValidator(_metric_project)]
+
+
+class _BudgetPlan(BaseModel, extra="forbid"):
+    project: MetricProject
+    # Bound this request to the same number of scores as the standard sweep.
+    scenarios: list[_BudgetChange] = Field(min_length=1, max_length=4)
+
+
+def _what_if_body(value, handler):
+    # Project has defaults. Do not let a failed plan fall through to an empty Project.
+    if isinstance(value, dict) and ("scenarios" in value or "project" in value):
+        try:
+            return _BudgetPlan.model_validate(value)
+        except (ValidationError, OverflowError):
+            raise HTTPException(422, "Expected one project and 1 to 4 budget changes", headers=NO_STORE) from None
+    def flat(fields):
+        # The original flat client makes duration optional, unlike an explicit plan.
+        if "delta_budget" in fields or not {"budget", "co2_reduction", "social_impact"}.issubset(fields):
+            raise ValueError("Invalid sensitivity request")
+        return handler(fields)
+
+    return _assessment_body(value, flat, allow_macro=False, allow_partial=True)
+
+
+def _budget_variants(plan):
+    from decimal import Decimal
+
+    inputs = plan.project.model_dump()
+    start = Decimal(str(plan.project.budget))
+    variants = []
+    for change in plan.scenarios:
+        amount = start * (1 + Decimal(str(change.delta_budget)))
+        try:
+            variants.append(Project(**{**inputs, "budget": float(amount)}))
+        except (ValidationError, OverflowError):
+            raise HTTPException(422, "Scenario budget is outside the project range", headers=NO_STORE) from None
+    return variants
+
+
 @router.post("/what-if")
-def what_if(project: Project, caller: Optional[UserInfo] = Depends(optional_auth)):
-    import uuid
+def what_if(body: Annotated[_BudgetPlan | Project, WrapValidator(_what_if_body)], response: Response,
+            caller: Optional[UserInfo] = Depends(optional_auth)):
+    """A flat project returns the four standard variations. A project with a scenarios
+    list returns those budget scenarios in input order, each relative to the same base.
+    An omitted duration on the flat request is disclosed in defaulted_inputs.
+    """
+    from app.main import COUNTRIES, calculate_esg, champion, model_identity
 
-    from app.main import COUNTRIES, calculate_esg
-
+    response.headers.update(NO_STORE)
     started = time.perf_counter()
     event_id = uuid.uuid4().hex[:12]
+    plan = body if isinstance(body, _BudgetPlan) else None
+    project = plan.project if plan else body
+    if plan:
+        variants = [("budget", variant) for variant in _budget_variants(plan)]
+    else:
+        inputs = project.model_dump()
+        scenarios = {
+            "budget": min(project.budget * 1.2, PROJECT_BUDGET_MAX),
+            "co2_reduction": min(project.co2_reduction + 20, PROJECT_CO2_MAX),
+            "social_impact": min(project.social_impact + 2, 10),
+            "duration_months": max(project.duration_months - 6, 1),
+        }
+        variants = [(key, Project(**{**inputs, key: value})) for key, value in scenarios.items()]
+
+    _require_project_model(champion)
     cdata = COUNTRIES.get(project.region or "Germany", {"region": "Europe"})
     wi_region = cdata.get("region", "Europe")
-    base = calculate_esg(project, wi_region)
-    variations = {}
-    deltas = {
-        "budget": ("budget", 0.2, True),
-        "co2_reduction": ("co2_reduction", 20, False),
-        "social_impact": ("social_impact", 2, False),
-        "duration_months": ("duration_months", -6, False),
-    }
-    for key, (field, delta, is_pct) in deltas.items():
-        d = project.model_dump()
-        d[field] = d[field] * (1 + delta) if is_pct else d[field] + delta
-        d[field] = max(d[field], 0)
-        if field == "social_impact":
-            d[field] = min(d[field], 10)
-        if field == "duration_months":
-            d[field] = max(int(d[field]), 1)
-        mod = Project(**d)
-        mr = calculate_esg(mod, wi_region)
-        variations[key] = {
-            "new_value": round(d[field], 0),
+    identity = model_identity(champion.model, champion)
+
+    def score(data):
+        try:
+            result = calculate_esg(data, wi_region, model_snapshot=champion)
+            _check_scenario_result(result)
+            if not _valid_score(result["success_probability_v2"]):
+                raise ValueError("Invalid secondary probability")
+            return result
+        except (KeyError, TypeError, ValueError, RuntimeError, ArithmeticError):
+            raise HTTPException(503, "Scenario calculation unavailable", headers=NO_STORE) from None
+
+    base = score(project)
+    base["model_identity"] = identity
+    variations = []
+    for field, variant in variants:
+        mr = score(variant)
+        variations.append({
+            "new_value": getattr(variant, field),
             "new_score": mr["total_score"],
             "score_change": round(mr["total_score"] - base["total_score"], 2),
             "new_probability": mr["success_probability"],
-            "prob_change": round(
-                mr["success_probability"] - base["success_probability"], 2
-            ),
-        }
-    # One event for the sweep (#258). This used to write five evaluations --
-    # the baseline and four variants -- because `calculate_esg` logged each
-    # call itself. The aggregate is what a reader of the experiment wants
-    # anyway: where the baseline sat and how far the variants moved it.
-    changes = [v["score_change"] for v in variations.values()]
+            "prob_change": round(mr["success_probability"] - base["success_probability"], 2),
+        })
+    # One event for the entire sweep. Neither project nor scenario values are logged.
+    changes = [v["score_change"] for v in variations]
     if _shared_telemetry(caller):
         log_simulation(
             "what_if",
@@ -668,9 +942,17 @@ def what_if(project: Project, caller: Optional[UserInfo] = Depends(optional_auth
                 "duration_ms": round((time.perf_counter() - started) * 1000, 2),
             },
             tags={"event_id": event_id, "region": wi_region,
-                  "model_version": _model_version()},
+                  "model_version": identity},
         )
-    return {"base": base, "variations": variations}
+    if plan:
+        return {"base": base, "scenarios": [
+            {"delta_budget": change.delta_budget, **row}
+            for change, row in zip(plan.scenarios, variations, strict=True)
+        ]}
+    response_data = {"base": base, "variations": dict(zip(scenarios, variations, strict=True))}
+    if "duration_months" not in project.model_fields_set:
+        response_data["defaulted_inputs"] = {"duration_months": project.duration_months}
+    return response_data
 
 
 @router.post("/ghg-calculate")
@@ -744,121 +1026,64 @@ def countries_list():
     return {k: v["region"] for k, v in COUNTRIES.items()}
 
 
-@router.post("/report/pdf")
-def generate_pdf_report(project: Project):
-    from app.main import (
-        calculate_esg, make_features, ensemble_model, best_threshold,
-        _sanitize_pdf, COUNTRIES,
-    )
-    from app.validators import ProjectInput as ValidatorProject
+def _report_project(value, handler):
+    # Only the preview API supports the legacy single-project envelope.
+    if isinstance(value, dict) and set(value) == {"project"}:
+        value = value["project"]
+    return _assessment_body(value, handler, allow_macro=False)
 
-    cdata = COUNTRIES.get(project.region or "Germany", {"region": "Europe"})
-    pdf_region = cdata.get("region", "Europe")
-    esg = calculate_esg(project, pdf_region)
-    legacy = ValidatorProject(
-        budget=project.budget,
-        co2_reduction=project.co2_reduction,
-        social_impact=project.social_impact,
-        duration_months=project.duration_months,
-    )
-    feats_9 = make_features(legacy)
-    from app.main import rf_model, xgb_model, nn_model, make_features_xgb
 
-    feats_7 = make_features_xgb(legacy)
+@router.post("/report/pdf", response_class=Response, responses={
+    200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
+})
+def generate_pdf_report(project: Annotated[Project, WrapValidator(_report_project)]):
+    """Preview a new assessment. For a saved decision use /history/{id}/report.pdf."""
+    import app.main as m
     from app.api.predict import _base_probabilities, _blend
+    from app.services.pdf_report import render_project_preview, UnsupportedPreviewText
 
-    # Only the models that are loaded (#320): this probability is printed in the
-    # PDF the interface downloads, and a third of it used to be a random network.
-    prob = _blend(_base_probabilities(rf_model, xgb_model, nn_model, feats_9, feats_7))
-    prediction = int(prob >= best_threshold)
-    risk = "Low" if esg["total_score"] >= 70 else "Medium" if esg["total_score"] >= 40 else "High"
+    current, network = m.champion, m.nn_model
+    _require_project_model(current)
 
-    pdf = FPDF()
-    _orig_normalize = pdf.normalize_text
+    country = m.COUNTRIES.get(project.region or "Germany", {})
+    region = country.get("region", "Europe")
+    context, identity = [], []
+    esg = m.calculate_esg(project, region, model_snapshot=current, provenance_out=identity,
+                          calculation_context_out=context)
+    if not 0 <= esg["success_probability"] <= 100:
+        raise HTTPException(503, "Invalid project estimate", headers=NO_STORE)
 
-    def _safe_normalize(txt):
-        return _orig_normalize(_sanitize_pdf(txt))
+    # Keep the optional stacking comparison separate from the card's estimate and risk.
+    average = None
+    if network is not None:
+        features = m.make_features(project, feature_scaler=current.scaler)
+        probabilities = _base_probabilities(current.model, m.xgb_model, network, features,
+                                            m.make_features_xgb(project))
+        if not all(0 <= value <= 1 for value in probabilities.values()):
+            raise HTTPException(503, "Invalid model comparison", headers=NO_STORE)
+        average = _blend(probabilities) * 100
 
-    pdf.normalize_text = _safe_normalize
-    pdf.add_page()
-    pdf.set_font("Helvetica", "B", 22)
-    pdf.cell(0, 15, "SORA.Earth - Project ESG Report", ln=True, align="C")
-    pdf.set_font("Helvetica", "", 10)
-    pdf.cell(0, 8, f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}", ln=True, align="C")
-    pdf.ln(10)
+    try:
+        document = render_project_preview(project, esg, context[0], identity[0], average)
+    except UnsupportedPreviewText:
+        raise HTTPException(422, "Project text cannot be displayed in the report", headers=NO_STORE) from None
+    return Response(document, media_type="application/pdf", headers={
+        **NO_STORE, "Content-Disposition": 'attachment; filename="SORA_Earth_Project_Report.pdf"',
+    })
 
-    pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 10, "Project Overview", ln=True)
-    pdf.set_font("Helvetica", "", 11)
-    info = [
-        ("Name", project.name), ("Budget", f"${project.budget:,.0f}"),
-        ("CO2 Reduction", f"{project.co2_reduction} tons/year"),
-        ("Social Impact", f"{project.social_impact}/10"),
-        ("Duration", f"{project.duration_months} months"), ("Country", project.region),
-    ]
-    for k, v in info:
-        pdf.cell(60, 8, k + ":", 0)
-        pdf.cell(0, 8, str(v), ln=True)
-    pdf.ln(6)
 
-    pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 10, "ESG Assessment", ln=True)
-    pdf.set_font("Helvetica", "", 11)
-    scores = [
-        ("Total ESG Score", f"{esg['total_score']}/100"),
-        ("Environment", f"{esg['environment_score']}/100"),
-        ("Social", f"{esg['social_score']}/100"),
-        ("Economic", f"{esg['economic_score']}/100"),
-        ("Risk Level", risk),
-        ("ML Success Probability", f"{prob * 100:.2f}%"),
-        ("Prediction", "Success" if prediction else "Fail"),
-    ]
-    for k, v in scores:
-        pdf.cell(60, 8, k + ":", 0)
-        pdf.cell(0, 8, str(v), ln=True)
-    pdf.ln(6)
-
-    # Data provenance (built from SOURCES, not hard-coded)
-    co2_src = SOURCES["co2_per_capita"]
-    gdp_src = SOURCES["gdp_per_capita"]
-    hdi_src = SOURCES["hdi"]
-    ren_src = SOURCES["renewable_share"]
-    provenance = (
-        f"Country data: CO2 per capita - {co2_src['source']}, {co2_src['year']}; "
-        f"GDP per capita - {gdp_src['source']}, {gdp_src['year']}; "
-        f"HDI - {hdi_src['source']}, {hdi_src['year']}; "
-        f"renewable share of electricity - {ren_src['source']}, year varies by country ({ren_src['years']})."
-    )
-    pdf.set_font("Helvetica", "I", 9)
-    pdf.multi_cell(0, 6, provenance)
-    pdf.ln(4)
-
-    if esg.get("recommendations"):
-        pdf.set_font("Helvetica", "B", 14)
-        pdf.cell(0, 10, "Recommendations", ln=True)
-        pdf.set_font("Helvetica", "", 11)
-        for i, r in enumerate(esg["recommendations"], 1):
-            pdf.set_x(10)
-            pdf.multi_cell(0, 7, _sanitize_pdf(f"{i}. {r}"))
-    pdf.ln(6)
-
-    pdf.set_font("Helvetica", "I", 9)
-    pdf.cell(0, 8, "This report was generated by SORA.Earth AI Platform v2.0", ln=True, align="C")
-
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
-    pdf.output(tmp.name)
-    return FileResponse(
-        tmp.name, media_type="application/pdf",
-        filename=f"SORA_Earth_{project.name.replace(' ', '_')}_Report.pdf",
-    )
+def _ranking_project(value, handler):
+    return _assessment_body(value, handler, allow_macro=False, allow_partial=True)
 
 
 @router.post("/evaluate/ranking")
-async def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depends(optional_auth)):
-    import uuid
+def evaluate_ranking(project: Annotated[Project, WrapValidator(_ranking_project)], response: Response,
+                     caller: Optional[UserInfo] = Depends(optional_auth)):
+    """Rank one project across countries. Short requests disclose all defaulted metrics."""
+    from app.main import COUNTRIES, calculate_esg, champion, model_identity
 
-    from app.main import calculate_esg, COUNTRIES
-
+    response.headers.update(NO_STORE)
+    _require_project_model(champion)
     started = time.perf_counter()
     event_id = uuid.uuid4().hex[:12]
     out = []
@@ -868,7 +1093,8 @@ async def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depend
         except Exception:
             mod = project.copy(update={"region": country})
         try:
-            r = calculate_esg(mod, cdata.get("region", "Europe"))
+            r = calculate_esg(mod, cdata.get("region", "Europe"), model_snapshot=champion)
+            _check_scenario_result(r)
             out.append({
                 "country": country,
                 "region": cdata.get("region"),
@@ -879,8 +1105,10 @@ async def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depend
                 "success_probability": r["success_probability"],
                 "risk_level": r["risk_level"],
             })
-        except Exception as e:
-            out.append({"country": country, "error": str(e)})
+        except Exception:
+            # A failed country still counts as attempted. Keep internal
+            # diagnostics out of the public, per-country response.
+            out.append({"country": country, "error": "Score unavailable"})
     out.sort(key=lambda x: x.get("total_score", -1), reverse=True)
 
     # The third sweep, and the one the issue did not name (#258): twenty-seven
@@ -901,17 +1129,21 @@ async def evaluate_ranking(project: Project, caller: Optional[UserInfo] = Depend
             },
             tags={
                 "event_id": event_id,
-                "model_version": _model_version(),
+                "model_version": model_identity(champion.model, champion),
                 "partial_sample": "true" if len(scored) != len(out) else "false",
             },
         )
-    return {"count": len(out), "ranking": out}
+    result = {"count": len(out), "ranking": out}
+    defaults = {k: getattr(project, k) for k in _PROJECT_METRICS if k not in project.model_fields_set}
+    if defaults:
+        result["defaulted_inputs"] = defaults
+    return result
 
 
-from pydantic import BaseModel as _BM_MC
-class _MCRequest(_BM_MC):
+class _MCRequest(BaseModel):
     project_name: str = "Project"
-    region: str = "Sweden"
+    category: str | None = Project.model_fields["category"].default
+    region: str = Project.model_fields["region"].default
     budget_usd: float
     co2_reduction_tons_per_year: float
     social_impact_score: float
@@ -919,21 +1151,24 @@ class _MCRequest(_BM_MC):
     n: int = 500
     noise: float = 0.15
 
-def _model_version() -> str:
-    """The serving model's identity, or `None` when it declares none.
 
-    A seam, like `_region_name`: it hides an `app.main` import that would
-    otherwise happen inside the request. `retrained_at` is what
-    `app/model_loader.py` already treats as the version -- nothing new is
-    invented here, and a model that carries no such field yields `None` rather
-    than a placeholder, because "unknown" written as a string reads like a
-    version somebody chose.
-    """
-    try:
-        from app.main import model_meta
-        return (model_meta or {}).get("retrained_at")
-    except Exception:
-        return None
+def _simulation_body(value, handler):
+    # The simulation accepts the assessment spellings but retains its own
+    # per-draw clamps and sampling controls.
+    def parse(fields):
+        if any(isinstance(fields.get(key), bool) for key in ("n", "noise")):
+            raise ValueError("Invalid simulation controls")
+        for key in _PROJECT_METRICS:
+            fields[Project.model_fields[key].alias] = fields[key]
+        if "name" in fields:
+            fields["project_name"] = fields["name"]
+        request = handler(fields)
+        if not math.isfinite(request.noise):
+            raise ValueError("Invalid noise")
+        Project.validate_country(request.region)
+        return request
+
+    return _assessment_body(value, parse, allow_macro=False)
 
 
 def _region_name(region: str) -> str:
@@ -957,15 +1192,21 @@ def _clamped_sample(req: "_MCRequest", jitter) -> dict:
     a social score of 400 is clamped rather than rejected, so it never becomes
     one exception per sample.
 
-    Unchanged from the original handler; only moved.
+    Use the assessment ceilings when jitter would exceed them. Keep
+    zero and small positive draws. Only negative legacy values need the
+    old fallback of one for carbon and social impact.
     """
+    def bounded(value, ceiling):
+        return min(ceiling, value) if value >= 0 else 1.0
+
     return {
         "project_name": req.project_name,
+        "category": req.category,
         "region": req.region,
-        "budget_usd": max(1000.0, jitter(req.budget_usd)),
-        "co2_reduction_tons_per_year": max(1.0, jitter(req.co2_reduction_tons_per_year)),
-        "social_impact_score": max(1.0, min(10.0, jitter(req.social_impact_score))),
-        "project_duration_months": max(1, int(round(jitter(req.project_duration_months)))),
+        "budget_usd": min(PROJECT_BUDGET_MAX, max(1000.0, jitter(req.budget_usd))),
+        "co2_reduction_tons_per_year": bounded(jitter(req.co2_reduction_tons_per_year), PROJECT_CO2_MAX),
+        "social_impact_score": bounded(jitter(req.social_impact_score), 10.0),
+        "project_duration_months": min(PROJECT_DURATION_MAX, max(1, round(jitter(req.project_duration_months)))),
     }
 
 
@@ -978,9 +1219,9 @@ def _simulate_once(req: "_MCRequest", region_name: str, jitter) -> float:
     this, every test of this endpoint paid that import -- a targeted run of
     eight cases took four minutes and told us nothing about the contract.
     """
-    from app.main import Project as _P, calculate_esg
+    from app.main import calculate_esg_score
 
-    return calculate_esg(_P(**_clamped_sample(req, jitter)), region_name)["total_score"]
+    return calculate_esg_score(Project(**_clamped_sample(req, jitter)), region_name)
 
 
 @router.post(
@@ -989,17 +1230,18 @@ def _simulate_once(req: "_MCRequest", region_name: str, jitter) -> float:
     responses={503: {"model": MonteCarloUnavailable, "description": "No simulation produced a score."}},
     summary="Distribution of the ESG score under input noise",
 )
-async def evaluate_monte_carlo(req: _MCRequest,
-                              caller: Optional[UserInfo] = Depends(optional_auth)):
+async def evaluate_monte_carlo(req: Annotated[_MCRequest, WrapValidator(_simulation_body)],
+                              response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
     """Run N simulations with triangular noise on inputs, return distribution stats.
 
     Two things this contract fixes (docs/API_CONTRACT_ROADMAP.md). "Every
     simulation raised" used to be a 200 carrying `{"error": ...}`, so a caller
-    reading `mean` got `undefined`; it is now a 500. And `n` counted successful
+    reading `mean` got `undefined`; it is now a 503. And `n` counted successful
     runs while reading as the number requested -- `requested` is stated beside
     it, so a distribution built from a fraction of the sample says so.
     """
     import random, statistics, uuid
+    response.headers.update(NO_STORE)
     started = time.perf_counter()
     event_id = uuid.uuid4().hex[:12]
     rname = _region_name(req.region)
@@ -1014,7 +1256,10 @@ async def evaluate_monte_carlo(req: _MCRequest,
             lo = v * (1 - noise); hi = v * (1 + noise)
             return rng.triangular(lo, hi, v)
         try:
-            scores.append(_simulate_once(req, rname, jit))
+            score = _simulate_once(req, rname, jit)
+            if not _valid_score(score):
+                raise ValueError("Invalid simulation score")
+            scores.append(score)
         except Exception as exc:  # noqa: PERF203 - one bad sample must not end the run
             if _first_failure is None:
                 _first_failure = exc
@@ -1042,11 +1287,12 @@ async def evaluate_monte_carlo(req: _MCRequest,
                 },
                 tags={
                     "event_id": event_id, "region": rname, "outcome": "no_successful_runs",
-                    "model_version": _model_version(), "partial_sample": "true",
+                    "scoring_method": "project_formula", "partial_sample": "true",
                 },
             )
         return JSONResponse(
             status_code=503,
+            headers=NO_STORE,
             content=MonteCarloUnavailable(
                 status="unavailable", requested=n, n=0, failed=_failed,
                 reason_code="no_successful_runs",
@@ -1063,9 +1309,11 @@ async def evaluate_monte_carlo(req: _MCRequest,
     width = max((hi - lo) / nbins, 0.01)
     bins = [0] * nbins
     edges = [round(lo + i * width, 2) for i in range(nbins + 1)]
-    for s in scores:
-        idx = min(int((s - lo) / width), nbins - 1)
-        bins[idx] += 1
+    # Use the exact cutoffs published to the chart. Each internal boundary
+    # belongs to the bin on its right, and the final bin includes the maximum.
+    cutoffs = edges[1:-1]
+    for score in scores:
+        bins[bisect_right(cutoffs, score)] += 1
     if _failed:
         logger.warning(
             "monte-carlo %s: %d of %d simulations raised; first failure was %s",
@@ -1098,7 +1346,7 @@ async def evaluate_monte_carlo(req: _MCRequest,
             tags={
                 "event_id": event_id,
                 "region": rname,
-                "model_version": _model_version(),
+                "scoring_method": "project_formula",
                 "partial_sample": "true" if _failed else "false",
             },
         )

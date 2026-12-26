@@ -50,6 +50,13 @@ describe("formatPeriod reads years in UTC", () => {
       computed_at: "2026-09-02T20:26:28.091744+00:00",
       features: null,
       inputs: [
+        // The API always includes all six required rows, even with one measurement.
+        ...["esg_index_baseline", "avg_income_rub", "life_expectancy", "budget_transparency", "digital_gov_index"]
+          .map(indicator => ({
+            source: indicator === "esg_index_baseline" ? "sber_veb_baseline" : "rosstat",
+            indicator, missing: true, value: null, unit: null, temporal_kind: null,
+            period_start: null, period_end: null, delivered_at: null, source_revision: null,
+          })),
         {
           source: "rosstat",
           indicator: "unemployment_rate",

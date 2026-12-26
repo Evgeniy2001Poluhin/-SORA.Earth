@@ -79,6 +79,77 @@ describe("the country tooltip", () => {
     expect(text).not.toContain("Gini index 27");
   });
 
+  it("ties the year and source to each observation even when the score is incomplete", () => {
+    const { container } = renderBody({
+      ...ICELAND_INCOMPLETE, renewable_share_pct: 60.1, co2_intensity_t_per_capita: 3.6,
+      inputs: { ...SWEDEN_INPUTS, co2_per_capita: {
+        value: 3.6143, year: "2024", source: "CO2 series", age_years: 2,
+        release: null, fetched_at: null, unit: "t",
+      } },
+    });
+    const [renew, co2] = container.querySelectorAll(".tip-rows > div");
+    expect(renew).toHaveTextContent("World Bank");
+    expect(renew).toHaveTextContent("2021");
+    expect(co2).toHaveTextContent("2024");
+    expect(co2).toHaveTextContent("CO2 series");
+    expect(co2).not.toHaveTextContent("World Bank");
+  });
+
+  it.each([SWEDEN_OK, ZERO_OK])("ties the $name scale to the marker and visible score", country => {
+    const { container, getByRole } = renderBody(country);
+    const meter = getByRole("meter", { name: "Country ESG score" });
+    expect(meter).toHaveAttribute("aria-valuenow", String(country.esg));
+    expect(meter).toHaveAttribute("aria-valuemax", "100");
+    const fill = meter.querySelector<HTMLElement>(".tip-fill")!;
+    expect(fill.style.width).toBe(country.esg + "%");
+    expect(fill.style.backgroundColor).toBe(container.querySelector<HTMLElement>(".tip-flag")!.style.backgroundColor);
+  });
+
+  it.each([ICELAND_INCOMPLETE, { ...SWEDEN_OK, esg: 105 }])("omits a misleading meter for $esg", country => {
+    const { container, queryByRole } = renderBody(country);
+    expect(queryByRole("meter")).toBeNull();
+    expect(container.querySelector(".tip-score-num")).toHaveTextContent(String(country.esg ?? "incomplete"));
+    if (country.esg != null) expect(container).toHaveTextContent(/above the chart scale/i);
+  });
+
+  it.each([[58.26, true], [58.24, false]] as const)("checks the source of a rounded observation from %s", (value, matches) => {
+    const { container } = renderBody({
+      ...SWEDEN_OK, renewable_share_pct: 58.3,
+      inputs: { ...SWEDEN_INPUTS, renewable_share: { ...SWEDEN_INPUTS.renewable_share!, value } },
+    });
+    const row = container.querySelector(".tip-rows > div");
+    expect(row).toHaveTextContent("58.3%");
+    expect(row).toHaveTextContent(matches ? /2021 · World Bank/ : /Year and source unverified/);
+  });
+
+  it("does not attribute a legacy or conflicting value to an unrelated input", () => {
+    const { container } = renderBody({ ...SWEDEN_OK, renewable_share_pct: 21, co2_intensity_t_per_capita: 0 });
+    const [renew, co2] = container.querySelectorAll(".tip-rows > div");
+    expect(renew).toHaveTextContent("Year and source unverified");
+    expect(renew).not.toHaveTextContent("World Bank");
+    expect(co2).toHaveTextContent("0 t");
+    expect(co2).toHaveTextContent("Year and source unverified");
+  });
+
+  it.each([true, false])("hides stale observations for an already incomplete country, compact %s", compact => {
+    const { container } = render(<CountryTooltipBody compact={compact} nowMs={Date.parse("2027-01-01T00:00:00Z")}
+      country={{ ...ICELAND_INCOMPLETE, inputs: SWEDEN_INPUTS, renewable_share_pct: 60.1 }}/>);
+    expect(container).not.toHaveTextContent("60.1%");
+    expect(container).toHaveTextContent("expired");
+  });
+
+  it("keeps detailed provenance behind a disclosure on selection only", () => {
+    const { container, rerender } = render(<CountryTooltipBody country={SWEDEN_OK} />);
+    const summary = container.querySelector<HTMLElement>("details > summary")!;
+    expect(summary).toHaveTextContent("Inputs and sources");
+    expect(container.querySelector(".tip-inputs")).not.toBeVisible();
+    summary.click();
+    expect(container.querySelector(".tip-inputs")).toBeVisible();
+    rerender(<CountryTooltipBody country={SWEDEN_OK} compact />);
+    expect(container.querySelector("details")).toBeNull();
+    expect(container).not.toHaveTextContent("World Bank");
+  });
+
   it("shows a real 0 score as 0, not as incomplete", () => {
     const { container } = renderBody(ZERO_OK, MEANINGS);
     const text = container.textContent ?? "";
@@ -122,8 +193,25 @@ describe("the country tooltip", () => {
     expect(text).toContain("source: Every input is read from the pinned official table.");
   });
 
-  it("falls back to the raw token when the response carries no meanings", () => {
-    expect(renderBody(SWEDEN_OK).container.textContent).toContain("source: pinned_table");
+  it("names the reference table without exposing its storage location or schema", () => {
+    const { container } = renderBody(SWEDEN_OK, {
+      pinned_table: "Every input is read from data/map_inputs. See expires_at.",
+    });
+    expect(container).toHaveTextContent("source: Pinned reference table");
+    expect(container).not.toHaveTextContent(/data\/map_inputs|expires_at|pinned_table/);
+    expect(renderBody(SWEDEN_OK).container).toHaveTextContent("source: Pinned reference table");
+  });
+
+  it("separates year, value, series and the exclusive UTC deadline per observation", () => {
+    const { container } = renderBody(SWEDEN_OK);
+    const [renew, gini] = container.querySelectorAll(".tip-inputs li");
+    expect(renew.querySelector("time")).toHaveAttribute("datetime", "2021");
+    expect(renew.querySelector("data")).toHaveTextContent("60.1");
+    expect(renew).toHaveTextContent("% (of total final energy consumption)");
+    expect(renew).toHaveTextContent("World Bank EG.FEC.RNEW.ZS");
+    expect(renew.querySelector("time[datetime='2027-01-01T00:00:00Z']")).toHaveTextContent("2027-01-01 · 00:00 UTC");
+    expect(gini.querySelector("time")).toHaveAttribute("datetime", "2022");
+    expect(gini).not.toHaveTextContent(/2027|usable until|undefined/);
   });
 
   it("names missing inputs by their human label", () => {
@@ -180,5 +268,6 @@ describe("the country tooltip", () => {
     expect(text).not.toContain("source:");
     expect(text).not.toContain("usable until");
     expect(text, "the withheld score is not shown").not.toContain("81.5");
+    expect(text).not.toContain("60.1%");
   });
 });

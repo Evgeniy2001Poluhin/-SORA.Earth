@@ -1,4 +1,6 @@
 """Coverage boost part 2: metrics.py + drift_detection.py"""
+import pytest
+
 from app.metrics import Metrics
 from app.drift_detection import DriftDetector
 
@@ -93,7 +95,26 @@ class TestDriftDetector:
         for i in range(20):
             d.add_observation({"other_field": 999})
         r = d.check_drift()
-        assert r["status"] == "stable"
+        assert r["status"] == "insufficient_data"
+        assert r["reason_code"] == "no_comparable_features"
+        assert r["observations"] == 20
+        assert "required_min_samples" not in r
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf")])
+    def test_only_empty_numeric_feature_is_not_stability(self, value):
+        d = DriftDetector(min_samples=2, window_size=2)
+        d.set_baseline({"budget_mean": 100, "budget_std": 10})
+        for _ in range(2):
+            d.add_observation({"budget": value})
+        r = d.check_drift()
+        assert r["status"] == "insufficient_data"
+        assert r["reason_code"] == "no_comparable_features"
+
+        for _ in range(2):
+            d.add_observation({"budget": 100.0})
+        recovered = d.check_drift()
+        assert recovered["status"] == "stable"
+        assert recovered["features"]["budget"]["current_mean"] == 100
 
     def test_window_limit(self):
         d = DriftDetector(window_size=15)

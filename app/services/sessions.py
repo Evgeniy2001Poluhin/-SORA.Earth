@@ -1,135 +1,98 @@
-"""Conversation session store for Co-Pilot (SQLite, stdlib only)."""
+"""Private Co-Pilot history in the account database.
+
+Legacy SQLite conversations have no verified owner. Never open or import them.
+"""
 from __future__ import annotations
 
-import json
-import sqlite3
 import time
-import uuid
-from contextlib import contextmanager
-from pathlib import Path
-from typing import Iterator, Optional
+from uuid import UUID, uuid4
 
-DB_PATH = Path(__file__).resolve().parents[2] / "data" / "sessions.db"
+import sqlalchemy as sa
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS sessions (
-    id TEXT PRIMARY KEY,
-    title TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS messages (
-    id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK(role IN ('user','assistant')),
-    content TEXT NOT NULL,
-    citations TEXT,
-    created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_messages_session
-    ON messages(session_id, created_at);
-"""
+from app import database as db
+from app.database import CopilotChat as Chat, CopilotTurn as Turn
 
 
-def _now_ms() -> int:
-    return int(time.time() * 1000)
+class ChatNotFound(Exception):
+    """Missing and inaccessible chats have the same external behaviour."""
 
 
-@contextmanager
-def _conn() -> Iterator[sqlite3.Connection]:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    c = sqlite3.connect(DB_PATH)
-    c.row_factory = sqlite3.Row
-    c.execute("PRAGMA foreign_keys = ON")
-    try:
-        yield c
-        c.commit()
-    finally:
-        c.close()
+def _owned(owner: UUID, sid: str):
+    return sa.and_(Chat.owner_user_id == owner, Chat.id == sid)
 
 
-def init_db() -> None:
-    with _conn() as c:
-        c.executescript(_SCHEMA)
+def _summary(chat: Chat) -> dict:
+    return dict(id=chat.id, title=chat.title, created_at=chat.created_at, updated_at=chat.updated_at)
 
 
-def create_session(title: Optional[str] = None) -> str:
-    sid = uuid.uuid4().hex
-    t = _now_ms()
-    with _conn() as c:
-        c.execute(
-            "INSERT INTO sessions (id,title,created_at,updated_at) VALUES (?,?,?,?)",
-            (sid, title or "New chat", t, t),
-        )
+def list_sessions(owner: UUID, limit: int = 50) -> list[dict]:
+    query = (
+        sa.select(Chat).where(Chat.owner_user_id == owner)
+        .order_by(Chat.updated_at.desc(), Chat.id.desc()).limit(limit)
+    )
+    with db.SessionLocal() as session:
+        return [_summary(chat) for chat in session.scalars(query)]
+
+
+def check_session(owner: UUID, sid: str) -> None:
+    with db.SessionLocal() as session:
+        if session.scalar(sa.select(Chat.id).where(_owned(owner, sid))) is None:
+            raise ChatNotFound
+
+
+def get_session(owner: UUID, sid: str) -> dict:
+    # Read the header and its messages from a single owner-scoped snapshot.
+    query = sa.select(Chat, Turn).join(Turn).where(_owned(owner, sid)).order_by(Turn.turn_no)
+    with db.SessionLocal() as session:
+        rows = session.execute(query).all()
+        if not rows:
+            raise ChatNotFound
+        messages = []
+        for _, turn in rows:
+            for role, content in (("user", turn.question), ("assistant", turn.answer)):
+                messages.append({
+                    "id": f"{sid}-{turn.turn_no}-{role}",
+                    "role": role, "content": content, "created_at": turn.created_at,
+                    "citations": turn.citations if role == "assistant" else [],
+                })
+        return {**_summary(rows[0][0]), "messages": messages}
+
+
+def append_turn(
+    owner: UUID, sid: str | None, question: str, answer: str, citations: list[str],
+) -> str:
+    """Create only for an absent ID. Recheck ownership after slow inference."""
+    now = time.time_ns() // 1_000_000
+    with db.SessionLocal.begin() as session:
+        if sid is None:
+            sid = uuid4().hex
+            number = 1
+            session.add(Chat(
+                id=sid, owner_user_id=owner, title=question[:60], turn_count=number,
+                created_at=now, updated_at=now,
+            ))
+            session.flush()
+        else:
+            # Also serializes concurrent replies, even with identical timestamps.
+            number = session.scalar(
+                sa.update(Chat).where(_owned(owner, sid))
+                .values(updated_at=now, turn_count=Chat.turn_count + 1)
+                .returning(Chat.turn_count)
+            )
+            if number is None:
+                raise ChatNotFound
+        session.add(Turn(
+            chat_id=sid, turn_no=number, question=question, answer=answer,
+            citations=citations, created_at=now,
+        ))
     return sid
 
 
-def add_message(
-    session_id: str,
-    role: str,
-    content: str,
-    citations: Optional[list[str]] = None,
-) -> str:
-    mid = uuid.uuid4().hex
-    t = _now_ms()
-    with _conn() as c:
-        c.execute(
-            "INSERT INTO messages (id,session_id,role,content,citations,created_at)"
-            " VALUES (?,?,?,?,?,?)",
-            (mid, session_id, role, content,
-             json.dumps(citations) if citations else None, t),
-        )
-        c.execute("UPDATE sessions SET updated_at=? WHERE id=?", (t, session_id))
-        # auto-title from first user msg
-        if role == "user":
-            cur = c.execute(
-                "SELECT title FROM sessions WHERE id=?", (session_id,)
-            ).fetchone()
-            if cur and cur["title"] in (None, "", "New chat"):
-                c.execute(
-                    "UPDATE sessions SET title=? WHERE id=?",
-                    (content[:60], session_id),
-                )
-    return mid
-
-
-def list_sessions(limit: int = 50) -> list[dict]:
-    with _conn() as c:
-        rows = c.execute(
-            "SELECT id,title,created_at,updated_at FROM sessions"
-            " ORDER BY updated_at DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
-    return [dict(r) for r in rows]
-
-
-def get_session(session_id: str) -> Optional[dict]:
-    with _conn() as c:
-        s = c.execute(
-            "SELECT id,title,created_at,updated_at FROM sessions WHERE id=?",
-            (session_id,),
-        ).fetchone()
-        if not s:
-            return None
-        msgs = c.execute(
-            "SELECT id,role,content,citations,created_at FROM messages"
-            " WHERE session_id=? ORDER BY created_at ASC",
-            (session_id,),
-        ).fetchall()
-    return {
-        **dict(s),
-        "messages": [
-            {**dict(m), "citations": json.loads(m["citations"]) if m["citations"] else []}
-            for m in msgs
-        ],
-    }
-
-
-def delete_session(session_id: str) -> bool:
-    with _conn() as c:
-        cur = c.execute("DELETE FROM sessions WHERE id=?", (session_id,))
-    return cur.rowcount > 0
-
-
-# init on import (idempotent)
-init_db()
+def delete_session(owner: UUID, sid: str) -> None:
+    with db.SessionLocal.begin() as session:
+        deleted = session.scalar(sa.delete(Chat).where(_owned(owner, sid)).returning(Chat.id))
+        if deleted is None:
+            raise ChatNotFound
+        # PostgreSQL cascades the delete. SQLite can have FK enforcement disabled.
+        if session.get_bind().dialect.name == "sqlite":
+            session.execute(sa.delete(Turn).where(Turn.chat_id == deleted))

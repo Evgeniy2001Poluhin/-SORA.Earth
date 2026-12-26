@@ -1,19 +1,18 @@
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Annotated, Optional
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError, WrapValidator
 import csv, hashlib, io, json, os, time
 import numpy as np
 import torch
 from app.prom_metrics import sora_prediction_latency, sora_predictions_total
 
-from typing import Optional
-
 from app.auth import UserInfo, optional_auth, require_auth
 from app.auth import refuse_specialist
+from app.api.evaluate import MetricProject, NO_STORE
+from app.api.explain import verified_explanation
 from app.schemas import NeuralNetworkUnavailable
-from app.schemas import ProjectInput as Project
-from app.validators import ProjectInput as LegacyProjectInput
+from app.validators import ProjectInput as LegacyProjectInput, binary_probability
 from app.mlflow_tracking import log_prediction
 from app.middleware import METRICS
 from app.redis_cache import CACHE_NAMESPACE, cache_get, cache_set
@@ -52,8 +51,16 @@ def _cache_key(prefix: str, payload) -> str:
 
 
 
-class CompareRequest(BaseModel):
-    projects: List[Project]
+class CompareRequest(BaseModel, extra="forbid"):
+    projects: list[MetricProject] = Field(min_length=1)
+
+
+def _comparison_request(value, handler):
+    # A default validation report can echo an entire batch or an extra field.
+    try:
+        return handler(value)
+    except ValidationError:
+        raise HTTPException(422, "Expected a non-empty list of projects", headers=NO_STORE) from None
 
 
 def _to_legacy(p):
@@ -65,11 +72,37 @@ def _to_legacy(p):
     )
 
 
+def _snapshot_threshold(current):
+    if current is None or current.model is None or current.scaler is None:
+        raise HTTPException(503, "Prediction unavailable", headers=NO_STORE)
+    threshold = current.best_threshold
+    if (isinstance(threshold, bool) or not isinstance(threshold, (int, float, np.integer, np.floating))
+            or not 0 <= threshold <= 1):
+        raise HTTPException(503, "Prediction unavailable", headers=NO_STORE)
+    return float(threshold)
+
+
+def _snapshot_features(m, legacy, current):
+    try:
+        return m.make_features(legacy, feature_scaler=current.scaler)
+    except (AttributeError, TypeError, ValueError, ArithmeticError, RuntimeError):
+        raise HTTPException(503, "Prediction unavailable", headers=NO_STORE) from None
+
+
 def _nn_forward(nn_model, feats):
-    x = torch.tensor(feats.values, dtype=torch.float32)
-    nn_model.eval()
-    with torch.no_grad():
-        return float(nn_model(x).cpu().numpy()[0][0])
+    try:
+        x = torch.tensor(feats.values, dtype=torch.float32)
+        nn_model.eval()
+        with torch.no_grad():
+            output = nn_model(x)
+            if not torch.is_floating_point(output) or output.shape != (1, 1):
+                raise ValueError
+            probability = float(output.item())
+            if not 0 <= probability <= 1:
+                raise ValueError
+            return probability
+    except (AttributeError, IndexError, TypeError, ValueError, ArithmeticError, RuntimeError):
+        raise HTTPException(503, "Neural probability unavailable", headers=NO_STORE) from None
 
 
 def _base_probabilities(rf_model, xgb_model, nn_model, feats_9, feats_7):
@@ -85,9 +118,10 @@ def _base_probabilities(rf_model, xgb_model, nn_model, feats_9, feats_7):
     The PDF report, stacking, and compare routes all used to blend it in, which
     pulled probabilities toward that constant regardless of project quality.
     """
-    probabilities = {
-        "rf": float(rf_model.predict_proba(feats_9)[0][1]),
-    }
+    try:
+        probabilities = {"rf": binary_probability(rf_model, feats_9)}
+    except ValueError:
+        raise HTTPException(503, "Model probability unavailable", headers=NO_STORE) from None
     if nn_model is not None:
         probabilities["nn"] = _nn_forward(nn_model, feats_9)
     return probabilities
@@ -104,28 +138,53 @@ _NEURAL_UNAVAILABLE = NeuralNetworkUnavailable(
 
 
 @router.post("/predict")
-def predict_project(project: Project, caller: Optional[UserInfo] = Depends(optional_auth)):
+def predict_project(project: MetricProject, response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
+    """Supply budget, CO2 reduction, social impact and duration for one project.
+
+    Estimate an administrative proxy. The legacy interval is a fixed band of
+    five percentage points on each side, clipped to 0–100. Its coverage and the
+    probability of actual project success have not been independently validated.
+    """
     import app.main as m
 
+    response.headers.update(NO_STORE)
+    current, ensemble = m.champion, m.ensemble_model_v2
+    threshold = _snapshot_threshold(current)
+    identity = m.model_identity(current.model, current)
+    version = m.ensemble_model_v2_revision if ensemble is not None else None
     private = _private(caller)
-    ck = _cache_key("predict", project.model_dump())
-    cached = None if private else cache_get(ck)
-    if cached:
-        cached["cached"] = True
-        return cached
-
     start = time.perf_counter()
-    feats = m.make_features_base(_to_legacy(project))
-    proba = float(m.rf_model.predict_proba(feats)[0][1])
-    prediction = int(proba >= m.best_threshold)
+    legacy = _to_legacy(project)
+    feats = _snapshot_features(m, legacy, current)
+    try:
+        second = None
+        if ensemble is not None:
+            if m.scaler_v2 is None:
+                raise ValueError
+            second = m.make_features_v2(legacy, project.category, project.region)
+    except (AttributeError, TypeError, ValueError, ArithmeticError, RuntimeError):
+        raise HTTPException(503, "Prediction unavailable", headers=NO_STORE) from None
 
-    cat = getattr(project, "category", "Solar Energy")
-    reg = getattr(project, "region", "Europe")
-    prob_v2 = (
-        round(float(m.ensemble_model_v2.predict_proba(m.make_features_v2(_to_legacy(project), cat, reg))[0][1]) * 100, 2)
-        if m.ensemble_model_v2 else round(proba * 100, 2)
-    )
+    # Version and transformed values also separate quarters, changed country
+    # inputs and model reloads. Unknown revisions cannot share a prediction.
+    ck = None
+    if not private and identity != "unknown" and (ensemble is None or version):
+        ck = _cache_key("predict", {
+            "project": project.model_dump(), "model": identity, "threshold": threshold,
+            "features": feats.values.tolist(), "ensemble": version,
+            "features_v2": second.values.tolist() if second is not None else None,
+        })
+        cached = cache_get(ck)
+        if cached:
+            return {**cached, "cached": True}
 
+    try:
+        proba = binary_probability(current.model, feats)
+        secondary = binary_probability(ensemble, second) if ensemble is not None else proba
+    except ValueError:
+        raise HTTPException(503, "Model probability unavailable", headers=NO_STORE) from None
+    prediction = int(proba >= threshold)
+    prob_v2 = round(secondary * 100, 2)
     prob_pct = round(proba * 100, 2)
     confidence = "high" if prob_pct >= 90 else "medium" if prob_pct >= 70 else "low"
     confidence_interval = [max(0.0, round(prob_pct - 5.0, 2)), min(100.0, round(prob_pct + 5.0, 2))]
@@ -140,11 +199,17 @@ def predict_project(project: Project, caller: Optional[UserInfo] = Depends(optio
         "confidence": confidence,
         "confidence_interval": confidence_interval,
         "model": "RandomForest",
-        "threshold": m.best_threshold,
+        "model_identity": identity,
+        "threshold": threshold,
+        "probability_v2_source": "ensemble_v2" if ensemble is not None else "rf_fallback",
+        "probability_target": "administrative_proxy",
+        "outcome_validated": False,
+        "confidence_interval_method": "fixed_margin_5pp",
         "inference_time_ms": _lat,
     }
     if not private:
-        cache_set(ck, result)
+        if ck is not None:
+            cache_set(ck, result)
         log_prediction("RandomForest", project.model_dump(), prediction, result["probability"])
         _log_csv(project)
     METRICS["predictions_total"] = METRICS.get("predictions_total", 0) + 1
@@ -156,28 +221,32 @@ def predict_project(project: Project, caller: Optional[UserInfo] = Depends(optio
     responses={
         503: {
             "model": NeuralNetworkUnavailable,
-            "description": "The neural network has no loaded weights.",
+            "description": "The neural network or its prediction is unavailable.",
         }
     },
 )
-def predict_neural(project: Project, caller: Optional[UserInfo] = Depends(optional_auth)):
-    from app.main import nn_model, best_threshold, make_features_base
+def predict_neural(project: MetricProject, response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
+    import app.main as m
 
-    # Ahead of the cache, so the refusal cannot depend on what the cache holds.
-    if nn_model is None:
-        return JSONResponse(status_code=503, content=_NEURAL_UNAVAILABLE.model_dump())
+    response.headers.update(NO_STORE)
+    current, network = m.champion, m.nn_model
+    if network is None:
+        return JSONResponse(status_code=503, content=_NEURAL_UNAVAILABLE.model_dump(), headers=NO_STORE)
 
-    private = _private(caller)
-    ck = _cache_key("neural", project.model_dump())
-    cached = None if private else cache_get(ck)
-    if cached:
-        cached["cached"] = True
-        return cached
-
+    # No stable revision identifies the network's weights across workers.
+    # Neither a neural result nor a blend containing it can be shared.
     start = time.perf_counter()
-    feats = make_features_base(_to_legacy(project))
-    p = _nn_forward(nn_model, feats)
-    prediction = int(p >= best_threshold)
+    try:
+        threshold = _snapshot_threshold(current)
+        feats = _snapshot_features(m, _to_legacy(project), current)
+        p = _nn_forward(network, feats)
+    except HTTPException as error:
+        if error.status_code != 503:
+            raise
+        return JSONResponse(status_code=503, headers=NO_STORE, content={
+            "reason_code": _NEURAL_UNAVAILABLE.reason_code, "detail": error.detail,
+        })
+    prediction = int(p >= threshold)
 
     _lat = round((time.perf_counter() - start) * 1000, 2)
     sora_prediction_latency.observe(_lat)
@@ -186,39 +255,41 @@ def predict_neural(project: Project, caller: Optional[UserInfo] = Depends(option
         "prediction": prediction,
         "probability": round(p * 100, 2),
         "model": "NeuralNet",
-        "threshold": best_threshold,
+        "threshold": threshold,
+        "probability_target": "administrative_proxy",
+        "outcome_validated": False,
         "inference_time_ms": _lat,
     }
-    if not private:
-        cache_set(ck, result)
+    if not _private(caller):
         log_prediction("NeuralNet", project.model_dump(), prediction, result["probability"])
     METRICS["predictions_total"] = METRICS.get("predictions_total", 0) + 1
     return result
 
 
 @router.post("/predict/stacking")
-def predict_stacking(project: Project, caller: Optional[UserInfo] = Depends(optional_auth)):
+def predict_stacking(project: MetricProject, response: Response, caller: Optional[UserInfo] = Depends(optional_auth)):
     import app.main as m
 
+    response.headers.update(NO_STORE)
+    current, network = m.champion, m.nn_model
+    threshold = _snapshot_threshold(current)
     private = _private(caller)
-
-    # The composition is part of the key, so a result blended from a different
-    # set of models is never served for this one.
-    composition = "rf+nn" if m.nn_model is not None else "rf"
-    ck = _cache_key("stacking:" + composition, project.model_dump())
-    cached = None if private else cache_get(ck)
-    if cached:
-        cached["cached"] = True
-        return cached
-
     start = time.perf_counter()
+    feats = _snapshot_features(m, _to_legacy(project), current)
+    identity = m.model_identity(current.model, current)
+    ck = None
+    if not private and network is None and identity != "unknown":
+        ck = _cache_key("stacking:rf", {
+            "project": project.model_dump(), "model": identity,
+            "threshold": threshold, "features": feats.values.tolist(),
+        })
+        cached = cache_get(ck)
+        if cached:
+            return {**cached, "cached": True}
 
-    feats_9 = m.make_features_base(_to_legacy(project))
-    feats_7 = m.make_features_xgb(_to_legacy(project))
-
-    probabilities = _base_probabilities(m.rf_model, m.xgb_model, m.nn_model, feats_9, feats_7)
+    probabilities = _base_probabilities(current.model, None, network, feats, None)
     ens_p = _blend(probabilities)
-    prediction = int(ens_p >= m.best_threshold)
+    prediction = int(ens_p >= threshold)
 
     _lat = round((time.perf_counter() - start) * 1000, 2)
     sora_prediction_latency.observe(_lat)
@@ -227,29 +298,40 @@ def predict_stacking(project: Project, caller: Optional[UserInfo] = Depends(opti
         "prediction": prediction,
         "probability": round(ens_p * 100, 2),
         "base_models": {name: round(p * 100, 2) for name, p in probabilities.items()},
-        "threshold": m.best_threshold,
+        "threshold": threshold,
+        "forest_identity": identity,
+        "probability_target": "administrative_proxy",
+        "outcome_validated": False,
         "model": "StackingEnsemble",
         "inference_time_ms": _lat,
     }
     if not private:
-        cache_set(ck, result)
+        if ck is not None:
+            cache_set(ck, result)
         log_prediction("StackingEnsemble", project.model_dump(), prediction, result["probability"])
     METRICS["predictions_total"] = METRICS.get("predictions_total", 0) + 1
     return result
 
 
 @router.post("/predict/compare")
-def predict_compare(req: CompareRequest):
+def predict_compare(req: Annotated[CompareRequest, WrapValidator(_comparison_request)], response: Response):
+    """Rank projects by an administrative proxy, without validating real outcomes.
+
+    Each row needs budget, CO2 reduction, social impact and duration. One
+    invalid row prevents the entire ranking.
+    """
     import app.main as m
 
+    response.headers.update(NO_STORE)
+    # A reload between rows must not move one project to a different scale.
+    current, network = m.champion, m.nn_model
+    threshold = _snapshot_threshold(current)
     results = []
     for p in req.projects:
-        feats_9 = m.make_features_base(_to_legacy(p))
-        feats_7 = m.make_features_xgb(_to_legacy(p))
-
-        probabilities = _base_probabilities(m.rf_model, m.xgb_model, m.nn_model, feats_9, feats_7)
+        feats = _snapshot_features(m, _to_legacy(p), current)
+        probabilities = _base_probabilities(current.model, None, network, feats, None)
         ens_p = _blend(probabilities)
-        prediction = int(ens_p >= m.best_threshold)
+        prediction = int(ens_p >= threshold)
 
         results.append({
             "name": p.name,
@@ -264,34 +346,31 @@ def predict_compare(req: CompareRequest):
     def per_model(key):
         return {"results": [{"name": r["name"], "probability": r["base_models"][key]} for r in results_sorted]}
 
-    response = {
+    comparison = {
+        "threshold": threshold,
+        "forest_identity": m.model_identity(current.model, current),
+        "probability_target": "administrative_proxy",
+        "outcome_validated": False,
         "projects": results_sorted,
         "RandomForest": per_model("rf"),
     }
     # XGBoost removed (FINDING-9): it returns a constant 93.73% for every
     # project, so comparing it is meaningless.
     # Omitted, not nulled, when the network has no weights (#320, as #316).
-    if m.nn_model is not None:
-        response["NeuralNet"] = per_model("nn")
-    response["StackingEnsemble"] = {
+    if network is not None:
+        comparison["NeuralNet"] = per_model("nn")
+    comparison["StackingEnsemble"] = {
         "results": [{"name": r["name"], "probability": r["probability"]} for r in results_sorted]
     }
-    return response
+    return comparison
 
 
 @router.post("/shap")
-def shap_explain(project: Project):
-    from app.main import explainer_shap, make_features_base
-
-    if explainer_shap is None:
-        raise HTTPException(status_code=503, detail="Explanation unavailable for the current model")
-
-    feats = make_features_base(_to_legacy(project))
-    shap_values = explainer_shap.shap_values(feats)
-    raw = shap_values[1][0].tolist() if isinstance(shap_values, list) else shap_values[0].tolist()
-    vals = [float(v[1]) if isinstance(v, (list, tuple)) else float(v) for v in raw]
-    feature_names = list(feats.columns)
-    return {"feature_names": feature_names, "shap_values": vals}
+def shap_explain(project: MetricProject, response: Response):
+    """Return all nine forest effects in input order, in probability units."""
+    explanation = verified_explanation(project, prebuilt=True)
+    response.headers.update(NO_STORE)
+    return {"feature_names": explanation.names, "shap_values": explanation.effects.tolist()}
 
 
 # Not a personal journal: `data/predictions_log.csv` has no owner column, and

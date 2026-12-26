@@ -1,13 +1,15 @@
 """Analytics endpoints for ESG benchmarking and model health."""
-from typing import List
+from typing import Annotated, List
 
 from fastapi import APIRouter, Query, HTTPException, Request, Depends, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, WrapValidator, model_validator
 
+from app.api.evaluate import NO_STORE, _metric_project
 from app.api.infra import admin_auth
 from app.auth import UserInfo, require_auth
 from app.project_access import shared_data_predicate
-from app.schemas import PredictionLogView
+from app.schemas import PROJECT_CO2_MAX, PredictionLogView
+from app.validators import normalize_flat_project
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -37,12 +39,16 @@ class MonteCarloRequest(BaseModel):
 
 
 class ModelCompareRequest(BaseModel):
+    """One project, using either comparison or evaluation field names."""
+
     name: str = "Test Project"
-    budget: float = Field(100000, gt=0)
-    co2_reduction: float = Field(50, gt=0)
+    budget: float = Field(100000, gt=0, le=1e12)
+    co2_reduction: float = Field(50, ge=0, le=PROJECT_CO2_MAX)
     social_impact: float = Field(7, ge=1, le=10)
     duration_months: int = Field(24, ge=1, le=360)
     region: str = "Germany"
+
+    _normalize = model_validator(mode="before")(normalize_flat_project)
 
 
 @router.post("/monte-carlo", summary="Monte Carlo risk simulation (GONE)")
@@ -67,7 +73,12 @@ async def monte_carlo_simulation(req: MonteCarloRequest, _: None = Depends(monte
 
 
 @router.post("/model-compare", summary="Compare all ML models on a project")
-async def model_compare(project: ModelCompareRequest):
+async def model_compare(project: Annotated[ModelCompareRequest, WrapValidator(_metric_project)], response: Response):
+    """Compare estimates of an administrative proxy for one project.
+
+    best_model names the highest score in this response, not the most accurate
+    model. The real outcome of the project has not been independently validated.
+    """
     # The real models, not hand-written linear formulas (#323). This used to
     # compute four "probabilities" from a weighted sum of the inputs and label
     # them RandomForest / XGBoost / NeuralNet / StackingEnsemble -- numbers with
@@ -75,22 +86,25 @@ async def model_compare(project: ModelCompareRequest):
     # runs the same models the prediction routes do, through the shared blend, so
     # a change to a model shows here too.
     import app.main as m
-    from app.api.predict import _base_probabilities, _blend
+    from app.api.predict import _base_probabilities, _blend, _snapshot_features, _snapshot_threshold
     from app.validators import ProjectInput as LegacyProjectInput
 
     legacy = LegacyProjectInput(
         budget=project.budget, co2_reduction=project.co2_reduction,
         social_impact=project.social_impact, duration_months=project.duration_months,
     )
-    feats_9 = m.make_features_base(legacy)
-    feats_7 = m.make_features_xgb(legacy)
+    # Capture the forest, its transform and its threshold before a reload
+    # can replace the individual compatibility globals.
+    response.headers.update(NO_STORE)
+    current, network = m.champion, m.nn_model
+    thr = _snapshot_threshold(current)
+    feats_9 = _snapshot_features(m, legacy, current)
 
     # RandomForest, and neural network only when its weights are loaded (#320).
     # XGBoost removed (FINDING-9): returns constant 93.73%. The ensemble is the
     # blend of whatever ran, as /predict/stacking serves it.
-    probabilities = _base_probabilities(m.rf_model, m.xgb_model, m.nn_model, feats_9, feats_7)
+    probabilities = _base_probabilities(current.model, None, network, feats_9, None)
     ens_p = _blend(probabilities)
-    thr = m.best_threshold
 
     display = {"rf": "RandomForest", "nn": "NeuralNet"}
     models = {

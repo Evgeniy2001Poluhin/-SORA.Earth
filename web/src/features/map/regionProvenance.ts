@@ -6,6 +6,13 @@
  * This file is now the one home for that wording.
  */
 
+/** Use the same names on the map and in the region's input table. */
+export function regionSourceName(source: string): string {
+  if (source === "sber_veb_baseline") return "Сбер/ВЭБ, базовая линия";
+  if (source === "rosstat") return "Росстат";
+  return source;
+}
+
 /** How many sources the score stands on, counted from the names the API lists.
  *
  *  There is no denominator here. The map's expected set is REQUIRED_METRICS in
@@ -40,10 +47,14 @@ export function detailSourcesText(
   return count == null ? null : String(count);
 }
 
-/** Short-form stale warning for tooltips: day and month only. */
+export function regionTimestamp(value: string) {
+  return new Date(value).toLocaleString("ru-RU", { timeZone: "UTC" }) + " UTC";
+}
+
+/** Use the same calendar day on the marker and in the detail view. */
 export function staleShortText(staleSince: string | null | undefined): string | null {
   if (!staleSince) return null;
   const date = new Date(staleSince);
-  const formatted = date.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
-  return `не подтверждено с ${formatted}`;
+  const formatted = date.toLocaleDateString("ru-RU", { timeZone: "UTC" });
+  return `не подтверждено с ${formatted} UTC`;
 }

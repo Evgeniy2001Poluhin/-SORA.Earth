@@ -1,3 +1,5 @@
+import type { CalculationProvenance } from "./endpoints/history";
+
 export type RiskLevel = "Low" | "Medium" | "High";
 export interface EvaluateRequest {
   project_name: string; country: string; budget_usd: number;
@@ -7,6 +9,7 @@ export interface EvaluateRequest {
 export interface EvaluateResponse {
   /** Identity captured by this calculation; unrelated to the v2 registry. */
   model_identity?: string | null;
+  calculation_provenance?: CalculationProvenance;
   total_score: number; environment_score: number; social_score: number; economic_score: number;
   success_probability: number; success_probability_v2: number;
   recommendations: string[]; risk_level: RiskLevel;
@@ -30,6 +33,7 @@ export interface ShapFeature {
   direction: "positive"|"negative"; impact: "high"|"medium"|"low";
 }
 export interface ExplainResponse {
+  model_identity?: string | null;
   prediction: 0|1; probability: number; base_value: number;
   explanation: ShapFeature[];
   all_features: { name:string; direction:string; impact:string; shap_value:number; value:number }[];
@@ -124,11 +128,13 @@ export interface DiscrepancyResponse {
   };
   consensus: { weighted_proba: number; method: string };
   divergence: { max_spread: number; std: number; max_pair: [string, string] };
-  tree_uncertainty: { std: number; ci_90: [number, number]; n_trees: number };
-  recommendation: RecommendationLevel;
+  tree_uncertainty: Partial<{ std: number; ci_90: [number, number]; n_trees: number }>;
+  copied_from?: Record<string, string>;
+  recommendation: RecommendationLevel | "comparison_unavailable";
 }
 
 export interface UncertaintyResponse {
+  model_identity?: string | null;
   probability: number;
   prediction: { mean: number; median: number; lower_90: number; upper_90: number };
   tree_distribution: { std: number; n_trees: number; min: number; max: number; p5: number; p95: number; votes_for: number };
@@ -145,7 +151,7 @@ export interface DriftBaselineStatus {
 }
 
 export interface DriftBaselineFitResponse {
-  status: "fitted" | "skipped";
+  status: "ok" | "fitted" | "skipped";
   n_samples: number;
   features: string[];
 }
@@ -263,13 +269,18 @@ export interface RetrainHistoryEntry {
   metrics?: RetrainMetrics;
 }
 
-export interface ModelStatus {
+export interface ModelSnapshot {
+  model_version: string;
+  fell_back: boolean;
+}
+
+export interface ModelStatus extends ModelSnapshot {
   current_threshold: number;
   meta: ModelMeta;
   retrain_history: RetrainHistoryEntry[];
 }
 
-export interface ModelMetrics {
+export interface ModelMetrics extends ModelSnapshot {
   metrics: RetrainMetrics;
   meta: ModelMeta;
   models_available: string[];
@@ -283,19 +294,19 @@ export interface UserInfo { user_id: string; username: string; role: "admin" | "
 
 export interface RetrainLogItem {
   id: number;
-  started_at: string;
-  finished_at: string;
-  duration_sec: number;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_sec: number | null;
   status: "success" | "failed" | string;
-  trigger_source: string;
-  job_name: string;
+  trigger_source: string | null;
+  job_name: string | null;
   model_version: string | null;
   data_version: string | null;
   message: string | null;
   error_message: string | null;
   metrics_json: string | null;
 }
-export interface RetrainLogResponse { items: RetrainLogItem[]; }
+export interface RetrainLogResponse { items: RetrainLogItem[]; total: number; }
 
 export interface FeatureImportanceEntry { name: string; importance: number; }
-export interface FeatureImportanceResponse { features: FeatureImportanceEntry[]; }
+export interface FeatureImportanceResponse extends ModelSnapshot { features: FeatureImportanceEntry[]; }

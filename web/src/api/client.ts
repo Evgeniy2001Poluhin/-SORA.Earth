@@ -1,5 +1,33 @@
 import { anySignal, session } from "@/lib/session";
 
+/** A reply that cannot be used as a complete result. Retry only on request. */
+export class IncompleteResponseError extends Error {}
+
+export class ReadTimeoutError extends Error {}
+
+/** Bound both fetch and the complete read. Settle even if a transport ignores abort. */
+export async function withReadDeadline<T>(
+  parent: AbortSignal | undefined,
+  message: string,
+  read: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const signal = anySignal(parent, controller.signal);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new ReadTimeoutError(message);
+      reject(error);
+      controller.abort(error);
+    }, 10_000);
+  });
+  try {
+    return await Promise.race([read(signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const BASE = "/api/v1";
 let token: string | null = null;
 let apiKey: string | null = null;
@@ -33,13 +61,17 @@ export class ApiError extends Error {
   readonly body: unknown;
   /** A machine-readable branch selector, when the handler supplies one. */
   readonly reasonCode: string | null;
+  /** Our limiter returns delta seconds. Never pass an overflowing delay to setTimeout. */
+  readonly retryAfterSeconds: number | null;
 
-  constructor(status: number, message: string, body: unknown, reasonCode: string | null) {
+  constructor(status: number, message: string, body: unknown, reasonCode: string | null, retryAfter?: string | null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.body = body;
     this.reasonCode = reasonCode;
+    const seconds = status === 429 && retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : 0;
+    this.retryAfterSeconds = seconds > 0 && seconds * 1000 <= 2_147_483_647 ? seconds : null;
   }
 }
 
@@ -126,6 +158,7 @@ async function send(path: string, init: ApiInit = {}): Promise<Sent> {
       "API " + res.status + ": " + (t || res.statusText),
       body,
       reasonCodeOf(body),
+      res.status === 429 ? res.headers.get("Retry-After") : null,
     );
   }
   return { res, epoch };
@@ -143,6 +176,14 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   return (await apiWithStatus<T>(path, init)).data;
 }
 
+/** Our download endpoints send a single media type. Repeated headers can
+ * become a comma-separated list and give the Blob a different type. */
+export function hasDownloadHeaders(res: Response, expected: "application/pdf" | "text/csv" | "image/png"): boolean {
+  const type = res.headers.get("Content-Type");
+  return res.status === 200 && !res.headers.has("Content-Range") &&
+    type !== null && !type.includes(",") && type.split(";", 1)[0].trim().toLowerCase() === expected;
+}
+
 /** A binary answer (CSV, PDF, PNG), refused if the session changed while it was read. */
 export async function apiBlob(path: string, init: ApiInit = {}): Promise<Blob> {
   const { res, epoch } = await send(path, init);
@@ -157,4 +198,18 @@ export async function apiBlob(path: string, init: ApiInit = {}): Promise<Blob> {
  */
 export async function apiStream(path: string, init: ApiInit = {}): Promise<Sent> {
   return send(path, init);
+}
+
+/** A synchronous calculation is usable only after one complete, session-bound JSON reply. */
+export async function postCalculation<T>(path: string, inputs: unknown, signal?: AbortSignal): Promise<T> {
+  const { res, epoch } = await apiStream(path, {
+    method: "POST", cache: "no-store", body: JSON.stringify(inputs), signal,
+  });
+  if (res.status !== 200 || res.headers.has("Content-Range")) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new IncompleteResponseError("Incomplete calculation response");
+  }
+  const result = await res.json();
+  session.assertCurrent(epoch);
+  return result;
 }

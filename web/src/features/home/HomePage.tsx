@@ -1,93 +1,62 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
-import { motion } from "framer-motion";
-import * as THREE from "three";
+import { attachGlobe } from "./globe";
+import earthStill from "./earth-still.webp";
 import "./home.css";
 export function HomePage() {
+  const closedPilot = import.meta.env.VITE_CLOSED_PILOT === "1";
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!host.current) return;
     const el = host.current;
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, el.clientWidth/el.clientHeight, 0.1, 100);
-    camera.position.set(0,0,3.6);
-    const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
-    renderer.setSize(el.clientWidth, el.clientHeight);
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
-    el.appendChild(renderer.domElement);
-    const globe = new THREE.Mesh(new THREE.SphereGeometry(1,64,64),
-      new THREE.MeshStandardMaterial({ color:0x0b1720, roughness:.95, metalness:.1 }));
-    scene.add(globe);
-    const grid = new THREE.LineBasicMaterial({ color:0x2FE0A6, transparent:true, opacity:.22 });
-    for (let lat=-80; lat<=80; lat+=20) {
-      const phi=(90-lat)*Math.PI/180, r=Math.sin(phi), y=Math.cos(phi);
-      const pts:THREE.Vector3[]=[]; for(let i=0;i<=64;i++){const t=(i/64)*Math.PI*2;
-        pts.push(new THREE.Vector3(r*Math.cos(t),y,r*Math.sin(t)));}
-      globe.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), grid));
-    }
-    for (let lon=0; lon<360; lon+=20) {
-      const th=lon*Math.PI/180; const pts:THREE.Vector3[]=[];
-      for(let i=0;i<=64;i++){const phi=(i/64)*Math.PI;
-        pts.push(new THREE.Vector3(Math.sin(phi)*Math.cos(th),Math.cos(phi),Math.sin(phi)*Math.sin(th)));}
-      globe.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), grid));
-    }
-    const glow = new THREE.Mesh(new THREE.SphereGeometry(1.22,64,64),
-      new THREE.ShaderMaterial({ transparent:true, side:THREE.BackSide, blending:THREE.AdditiveBlending,
-        vertexShader:`varying vec3 vN; void main(){vN=normalize(normalMatrix*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-        fragmentShader:`varying vec3 vN; void main(){ float i=pow(.68 - dot(vN, vec3(0,0,1.)), 2.); gl_FragColor=vec4(.18,.88,.65, i);}`}));
-    scene.add(glow);
-    [{lat:59.3,lon:18.0,c:0x2FE0A6},{lat:52.5,lon:13.4,c:0x2FE0A6},{lat:48.8,lon:2.3,c:0x4FA7FF},
-     {lat:40.4,lon:-3.7,c:0xF1C159},{lat:35.6,lon:139.6,c:0x4FA7FF},{lat:-33.8,lon:151.2,c:0x2FE0A6},
-     {lat:40.7,lon:-74,c:0xFF8A6E}].forEach(p=>{
-      const phi=(90-p.lat)*Math.PI/180, th=(p.lon+180)*Math.PI/180;
-      const x=-Math.sin(phi)*Math.cos(th), z=Math.sin(phi)*Math.sin(th), y=Math.cos(phi);
-      const pin=new THREE.Mesh(new THREE.SphereGeometry(.014,16,16),new THREE.MeshBasicMaterial({color:p.c}));
-      pin.position.set(x*1.01,y*1.01,z*1.01); globe.add(pin);
-    });
-    scene.add(new THREE.AmbientLight(0xffffff,.35));
-    const dir=new THREE.DirectionalLight(0x9fe4cd,1.1); dir.position.set(5,3,5); scene.add(dir);
-    let raf=0; const tick=()=>{globe.rotation.y+=0.0018; renderer.render(scene,camera); raf=requestAnimationFrame(tick);}; tick();
-    const onResize=()=>{const w=el.clientWidth,h=el.clientHeight; camera.aspect=w/h; camera.updateProjectionMatrix(); renderer.setSize(w,h);};
-    window.addEventListener("resize",onResize);
-    return ()=>{cancelAnimationFrame(raf); window.removeEventListener("resize",onResize); renderer.dispose(); if(renderer.domElement.parentNode===el) el.removeChild(renderer.domElement);};
+    if (el) return attachGlobe(el);
   }, []);
   return (
     <div className="home">
       <section className="home-hero">
         <div>
-          <motion.div className="eyebrow" initial={{opacity:0,y:10}} animate={{opacity:1,y:0}} style={{display:"inline-flex",alignItems:"center",gap:10,color:"var(--planet)",marginBottom:20}}>
+          <div className="eyebrow" style={{display:"inline-flex",alignItems:"center",gap:10,color:"var(--planet)",marginBottom:20}}>
             <span style={{width:6,height:6,borderRadius:"50%",background:"var(--planet)",boxShadow:"0 0 0 4px rgba(47,224,166,.18)"}}/>
             ESG · CO₂ · ML · SHAP
-          </motion.div>
-          <motion.h1 className="display" initial={{opacity:0,y:14}} animate={{opacity:1,y:0}} transition={{delay:.05,duration:.6,ease:[.16,1,.3,1]}}
-            style={{fontSize:"clamp(40px,5.6vw,76px)",lineHeight:.98}}>
-            <em style={{fontStyle:"italic",color:"var(--planet)"}}>ESG</em> screening for<br/>sustainability projects.
-          </motion.h1>
-          <motion.p initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} transition={{delay:.15,duration:.6,ease:[.16,1,.3,1]}}
-            style={{color:"var(--muted)",maxWidth:"58ch",fontSize:16,lineHeight:1.6}}>
-            A fixed formula scores the figures you enter against country benchmarks. Beside it sits an experimental ML success estimate with SHAP explanations. The model learned from an administrative proxy, not from verified project outcomes; it is checked daily for drift, and a retrained model replaces it only after passing a quality gate.
-          </motion.p>
-          <motion.div initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} transition={{delay:.25,duration:.6,ease:[.16,1,.3,1]}}
-            style={{display:"flex",gap:12,marginTop:26}}>
+          </div>
+          <h1 className="display" style={{fontSize:"clamp(40px,5.6vw,76px)",lineHeight:.98}}>
+            <em style={{fontStyle:"italic",color:"var(--planet)"}}>ESG</em> screening for{" "}<br/>sustainability projects.
+          </h1>
+          <p style={{color:"var(--muted)",maxWidth:"58ch",fontSize:16,lineHeight:1.6}}>
+            A fixed formula scores your project against country benchmarks. The separate experimental ML estimate uses an administrative proxy and has not been validated against actual project outcomes.
+          </p>
+          <div className="home-actions" style={{marginTop:26}}>
             <Link to="/evaluate" className="btn-primary">Run evaluation</Link>
-            <a href="/docs" target="_blank" rel="noreferrer" className="btn-ghost">API docs →</a>
-          </motion.div>
+            {closedPilot
+              ? <Link to="/history" className="btn-ghost">Saved evaluations →</Link>
+              : <a href="/docs" target="_blank" rel="noreferrer" className="btn-ghost">API docs →</a>}
+          </div>
         </div>
-        <div className="home-globe" ref={host}/>
+        <div className="home-globe" ref={host} aria-hidden="true" data-globe-fallback="true">
+          <img src={earthStill} alt="" width="768" height="768" draggable={false} />
+        </div>
       </section>
       <section className="home-how">
-        <div className="eyebrow">HOW IT WORKS</div>
+        <h2 className="eyebrow">How it works</h2>
         <div className="how-grid">
-          <div className="how-step"><span className="how-num">01</span><h3>Submit</h3><p>Project name, country, budget, CO₂, social score, duration. Six fields, no spreadsheets.</p></div>
-          <div className="how-step"><span className="how-num">02</span><h3>Score</h3><p>A fixed formula returns the ESG total and its env/soc/eco breakdown. A RandomForest adds a success probability, unvalidated; the risk level combines the two.</p></div>
-          <div className="how-step"><span className="how-num">03</span><h3>Compare</h3><p>Run two projects side by side and see the gap on every axis. The scores are screening indices, not measured outcomes.</p></div>
+          <div className="how-step">
+            <span className="how-num">01</span><h3>Describe the project</h3>
+            <p>Choose a country and enter the project name and category. Add the budget in USD, annual CO₂ reduction (t/yr), social impact (1–10) and duration in months.</p>
+          </div>
+          <div className="how-step">
+            <span className="how-num">02</span><h3>Read the score</h3>
+            <p>The formula scores environmental, social and economic factors. Risk combines that score with an unvalidated RandomForest estimate. When available, SHAP explains which inputs influenced the model.</p>
+          </div>
+          <div className="how-step">
+            <span className="how-num">03</span><h3>Save and compare</h3>
+            <p>Calculate leaves history unchanged. If your account allows saving, choose Calculate and save to keep a result. Compare two projects side by side. The scores are screening indices, not measured outcomes.</p>
+          </div>
         </div>
       </section>
       <section className="home-cta">
         <div>
           <h2 className="display" style={{fontSize:"clamp(28px,3.6vw,44px)",margin:0}}>Ready to score your project?</h2>
         </div>
-        <div style={{display:"flex",gap:12}}>
+        <div className="home-actions">
           <Link to="/evaluate" className="btn-primary">Run evaluation</Link>
           <Link to="/compare" className="btn-ghost">Compare two →</Link>
         </div>

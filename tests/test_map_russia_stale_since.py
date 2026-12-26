@@ -13,28 +13,25 @@ import re
 from datetime import datetime, timezone, timedelta
 from fastapi.testclient import TestClient
 from app.main import app
-from app.database import SessionLocal, RegionESGScore
+from app.database import RegionESGScore
+from tests.test_region_detail_inputs import session_factory as region_database
 from app.routes import map_russia
 
 client = TestClient(app)
 
 
-def test_sqlalchemy_fallback_emits_stale_since_for_stale_region():
+def test_sqlalchemy_fallback_emits_stale_since_for_stale_region(region_database, monkeypatch):
     """
     The SQLAlchemy fallback path on SQLite emits stale_since for a stale
     RegionESGScore and null for a fresh one.
     """
-    db = SessionLocal()
+    # Force the fallback, even when the suite also has a PostgreSQL DSN.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(map_russia, "_get_pool", AsyncMock(return_value=None))
+    db = region_database()
     try:
-        # Clear any existing rows
-        db.query(RegionESGScore).delete()
-        db.commit()
-
-        # Create a stale region
         stale_date = datetime.now(timezone.utc) - timedelta(days=7)
-        # On SQLite, IDENTITY doesn't work, so we provide id explicitly
         stale_region = RegionESGScore(
-            id=1,
             region_code="RU-TEST-STALE",
             env_score=70.0,
             social_score=75.0,
@@ -50,7 +47,6 @@ def test_sqlalchemy_fallback_emits_stale_since_for_stale_region():
 
         # Create a fresh region
         fresh_region = RegionESGScore(
-            id=2,
             region_code="RU-TEST-FRESH",
             env_score=70.0,
             social_score=75.0,
@@ -73,6 +69,7 @@ def test_sqlalchemy_fallback_emits_stale_since_for_stale_region():
         assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
 
         data = response.json()
+        assert data["source"] == "db-esg-v2-sqlalchemy"
         assert "regions" in data, f"Expected 'regions' in response: {data}"
         regions = data["regions"]
 
@@ -94,10 +91,6 @@ def test_sqlalchemy_fallback_emits_stale_since_for_stale_region():
         assert fresh["stale_since"] is None, f"Expected stale_since to be null for fresh region, got {fresh['stale_since']}"
 
     finally:
-        db.query(RegionESGScore).filter(
-            RegionESGScore.region_code.in_(["RU-TEST-STALE", "RU-TEST-FRESH"])
-        ).delete()
-        db.commit()
         db.close()
 
 

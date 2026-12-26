@@ -1,32 +1,49 @@
+import { fmtMoney, isEsgScore, recordedScore } from "@/lib/format";
 import { formatSavedAt } from "@/lib/formatSavedAt";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { historyApi } from "../../api/endpoints/history";
+import { useLocation, useNavigate } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { canRetryHistoryRead, historyApi, IncompleteHistoryError } from "../../api/endpoints/history";
 import type { HistoryParams } from "../../api/endpoints/history";
-import { errorMessage } from "@/lib/errors";
-import { ApiError } from "@/api/client";
+import { ApiError, ReadTimeoutError } from "@/api/client";
 import { useAuth } from "@/store/auth";
 import { historyTitle } from "@/app/access";
 import { isSessionEnded, session } from "@/lib/session";
-import { SUCCESS_PROBABILITY_NOTE } from "../evaluate/successProbabilityNote";
+import { recordedProbability } from "../evaluate/successProbabilityNote";
 import "./history.css";
 
 const PAGE = 20;
 const RISKS: Array<"LOW" | "MED" | "HIGH"> = ["LOW", "MED", "HIGH"];
 
 export default function HistoryPage() {
+  const entry = useLocation().key;
+  const epoch = useAuth((s) => s.epoch);
+  const account = useAuth((s) => s.user?.user_id);
+  return <HistoryView key={JSON.stringify([epoch, account, entry])} entry={entry} />;
+}
+
+function HistoryView({ entry }: { entry: string }) {
   const nav = useNavigate();
-  const [params, setParams] = useState<HistoryParams>({ limit: PAGE, offset: 0 });
-  const [csvError, setCsvError] = useState<string | null>(null);
+  const client = useQueryClient();
   const user = useAuth((s) => s.user);
   const phase = useAuth((s) => s.phase);
   const epoch = useAuth((s) => s.epoch);
-  const mounted = useRef(true);
+  // Only a short return from a snapshot to this browser entry restores the
+  // selection. No filter values in URLs, history.state or persistent storage.
+  const returnKey = useMemo(() => ["history-return", epoch, user?.user_id, entry],
+    [epoch, user?.user_id, entry]);
+  const [returned] = useState(() => client.getQueryData<{ params: HistoryParams; id: number }>(returnKey));
+  const [params, setParams] = useState<HistoryParams>(returned?.params ?? { limit: PAGE, offset: 0 });
+  const returnedRow = useRef<HTMLButtonElement>(null);
+  const focusPending = useRef(!!returned);
   useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+    client.removeQueries({ queryKey: returnKey, exact: true });
+  }, [client, returnKey]);
+
+  function openSnapshot(id: number) {
+    client.setQueryData(returnKey, { params, id });
+    nav("/evaluate?snapshot=" + id);
+  }
 
   // Server state belongs to the query cache, not to an effect that writes state.
   // Keyed by account and session generation, so one account's rows are never
@@ -36,6 +53,8 @@ export default function HistoryPage() {
     queryKey: ["history", user?.user_id ?? "anonymous", epoch, params],
     queryFn: ({ signal }) => historyApi.list(params, { signal }),
     enabled: phase === "ready",
+    retry: false,
+    refetchOnReconnect: q => q.state.status !== "error",
   });
   // Absent and empty are different answers (#236). `/history` answers 200 with
   // `items` and `total` every time; a failed request has no answer at all, and
@@ -43,9 +62,29 @@ export default function HistoryPage() {
   // "No evaluations match the current filters." -- a count nobody took. So
   // `total` stays undefined until the server says it, and every figure below
   // is drawn only from an answer.
-  const data = { items: query.data?.items ?? [], total: query.data?.total };
-  const loading = query.isPending;
-  const err = query.error ? errorMessage(query.error) : null;
+  // An ID is both a row's identity and its destination. Never let duplicate
+  // or malformed IDs make two different records open the same assessment.
+  const items = query.data?.items;
+  const invalidIds = query.isSuccess && (!Array.isArray(items) ||
+    items.some(item => !Number.isSafeInteger(item?.id) || item.id <= 0) ||
+    new Set(items.map(item => item.id)).size !== items.length);
+  const err = invalidIds ? "Could not verify the evaluation IDs. Reload history."
+    : query.error instanceof ReadTimeoutError ? "History timed out. Your filters are unchanged."
+    : query.error instanceof IncompleteHistoryError ? query.error.message
+    : query.error ? "History is unavailable. Try again later." : null;
+  const data = err || query.isPaused ? { items: [], total: undefined } : { items: items ?? [], total: query.data?.total };
+  const loading = query.isPending || query.isPaused;
+  // A reloaded page can shift while the snapshot is open. Wait for the
+  // requested page and never move focus from a control the user already chose.
+  useEffect(() => {
+    if (!focusPending.current) return;
+    if (!err && !query.isPaused && params === returned?.params && document.activeElement === document.body) {
+      if (loading || query.isFetching) return;
+      returnedRow.current?.focus();
+    }
+    focusPending.current = false;
+  }, [err, loading, params, query.isFetching, query.isPaused, returned]);
+
   const status = query.error instanceof ApiError ? query.error.status : null;
 
   const page = Math.floor((params.offset || 0) / PAGE) + 1;
@@ -61,53 +100,26 @@ export default function HistoryPage() {
   const avgScore = useMemo(() => {
     const scored = data.items
       .map((x) => x.total_score)
-      .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+      .filter(isEsgScore);
     return scored.length ? scored.reduce((a, v) => a + v, 0) / scored.length : null;
   }, [data.items]);
-
-  // The whole history this account may read: the server ignores the page's
-  // filters for the export (app/api/evaluate.py export_csv), and so does the
-  // label. Through the shared transport, so it carries the Bearer and is
-  // aborted with the session; a Blob that arrives after the account changed is
-  // refused before it can become a download.
-  const downloadCSV = async () => {
-    setCsvError(null);
-    const started = session.epoch();
-    try {
-      const blob = await historyApi.exportCsv();
-      if (!mounted.current || !session.isCurrent(started)) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "sora_earth_projects.csv";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch (e) {
-      if (isSessionEnded(e) || !mounted.current) return;
-      if (e instanceof ApiError && e.status === 401) setCsvError("Sign in to export CSV");
-      else if (e instanceof ApiError && e.status === 403) setCsvError("CSV export is not available for your role");
-      else if (e instanceof ApiError) setCsvError(`Failed to download CSV: ${e.status}`);
-      else setCsvError(`Could not download CSV: ${errorMessage(e)}`);
-    }
-  };
 
   return (
     <div className="hist-page">
       <div className="eyebrow">EVALUATION LOG</div>
       <h1 className="hist-title">{historyTitle(user)}</h1>
       <div className="ev-meta">
-        <span>{data.total ?? "—"} evaluations</span>
-        <span>·</span>
+        <span>{data.total ?? "—"} {data.total === 1 ? "evaluation" : "evaluations"}</span>
+        <span aria-hidden="true">·</span>
         <span>page average score {avgScore != null ? avgScore.toFixed(1) : "—"}</span>
-        <span>·</span>
+        <span aria-hidden="true">·</span>
         <span>page {page} of {pages ?? "—"}</span>
       </div>
 
       <div className="hist-filters">
         <input
           className="hist-input"
+          aria-label="Filter by region"
           placeholder="Region…"
           value={params.region || ""}
           onChange={(e) => set({ region: e.target.value || undefined })}
@@ -124,36 +136,54 @@ export default function HistoryPage() {
             </button>
           ))}
         </div>
-        <label className="hist-date">
-          Saved from (UTC)
-          <input type="date" className="hist-input" aria-describedby="history-date-note"
-            value={params.date_from || ""}
-            onChange={(e) => set({ date_from: e.target.value || undefined })} />
-        </label>
-        <label className="hist-date">
-          Saved through (UTC)
-          <input type="date" className="hist-input" aria-describedby="history-date-note"
-            value={params.date_to || ""}
-            onChange={(e) => set({ date_to: e.target.value || undefined })} />
-        </label>
+        <div className="hist-date">
+          <label htmlFor="history-date-from">Saved from (UTC)</label>
+          <div className="hist-calendar">
+            <input id="history-date-from" type="date" className="hist-input" aria-describedby="history-date-note"
+              value={params.date_from || ""}
+              onChange={(e) => set({ date_from: e.target.value || undefined })} />
+            {!params.date_from && <span aria-hidden="true">Any date</span>}
+          </div>
+        </div>
+        <div className="hist-date">
+          <label htmlFor="history-date-to">Saved through (UTC)</label>
+          <div className="hist-calendar">
+            <input id="history-date-to" type="date" className="hist-input" aria-describedby="history-date-note"
+              value={params.date_to || ""}
+              onChange={(e) => set({ date_to: e.target.value || undefined })} />
+            {!params.date_to && <span aria-hidden="true">Any date</span>}
+          </div>
+        </div>
         <button className="hist-reset" onClick={() => setParams({ limit: PAGE, offset: 0 })}>Reset</button>
-        <button className="hist-export" onClick={downloadCSV} title="Every evaluation you can read, not only the filtered page">
-          Export CSV (all)
-        </button>
       </div>
 
       <p id="history-date-note" className="hist-date-note">
+        <strong aria-live="polite">
+          {params.date_from && params.date_to
+            ? `Selected dates · ${params.date_from} to ${params.date_to} (UTC)`
+            : params.date_from ? `From ${params.date_from} (UTC) · no end date`
+            : params.date_to ? `Through ${params.date_to} (UTC) · no start date`
+            : "All dates · no date filter"}
+        </strong>
         Dates include the whole UTC day. Older records with an unknown save time appear when date filters are cleared.
       </p>
 
-      {(err || csvError) && <div className="hist-error">
+      <HistoryExport key={epoch} offline={query.isPaused} />
+      {query.isPaused && <p role="status" className="hist-date-note">
+        Offline. History will load with the selected filters when you reconnect.
+      </p>}
+      {!query.isPaused && err && <div className="hist-error" role="alert">
         {status === 401
           ? "Sign in to view evaluation history"
           : status === 403
           ? "Evaluation history is not available for your role"
           : status === 422
           ? "Choose a valid UTC date range: the start must not follow the end."
-          : csvError || `Failed to load: ${err}`}
+          : `Failed to load: ${err}`}
+        {(invalidIds || canRetryHistoryRead(query.error)) && (
+          <button type="button" className="hist-reset" disabled={query.isFetching}
+            onClick={() => void query.refetch({ cancelRefetch: false })}>Retry history</button>
+        )}
       </div>}
 
       <div className="hist-table">
@@ -161,12 +191,12 @@ export default function HistoryPage() {
           <div>Time</div>
           <div>Project / Region</div>
           <div>Score</div>
-          <div title={SUCCESS_PROBABILITY_NOTE}>Prob · unvalidated</div>
+          <div title="Unvalidated estimate. Open the saved evaluation to check its recorded source.">Prob · unvalidated</div>
           <div>Risk</div>
           <div>Budget</div>
           <div>Months</div>
         </div>
-        {loading &&
+        {loading && !query.isPaused &&
           Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="hist-row hist-skel">
               <div /><div /><div /><div /><div /><div /><div />
@@ -179,19 +209,23 @@ export default function HistoryPage() {
           data.items.map((it) => (
             <button
               key={it.id}
+              ref={it.id === returned?.id ? returnedRow : undefined}
               className="hist-row hist-item"
-              onClick={() => nav("/evaluate?snapshot=" + it.id)}
+              onClick={() => openSnapshot(it.id)}
             >
-              <div className="tn">{formatSavedAt(it)}</div>
+              <div className="tn hist-time">{formatSavedAt(it)}</div>
               <div className="hist-project">
                 <span>{it.name ?? "Unnamed evaluation"}</span>
-                <small>{it.region ?? "—"}{it.variant_of_evaluation_id != null && <> · Variant of #{it.variant_of_evaluation_id}</>}</small>
+                <small>
+                  <span>Evaluation #{it.id}</span> · <span>{it.region ?? "—"}</span>
+                  {it.variant_of_evaluation_id != null && <> · <span>Variant of #{it.variant_of_evaluation_id}</span></>}
+                </small>
               </div>
-              <div className="tn">{it.total_score != null ? it.total_score.toFixed(1) : "—"}</div>
-              <div className="tn">{it.success_probability != null ? `${it.success_probability.toFixed(0)}%` : "—"}</div>
-              <div className={"hist-risk r-" + (it.risk_level || "").toLowerCase()}>{it.risk_level ?? "—"}</div>
-              <div className="tn">{it.budget != null ? "$" + it.budget.toLocaleString() : "—"}</div>
-              <div className="tn">{it.duration_months ?? "—"}</div>
+              <div className="tn" data-label="ESG score">{recordedScore(it.total_score)}</div>
+              <div className="tn hist-estimate" data-label="Success probability · unvalidated">{recordedProbability(it.success_probability, 0)}</div>
+              <div data-label="Risk" className={"hist-risk r-" + (it.risk_level || "").toLowerCase()}>{it.risk_level ?? "—"}</div>
+              <div className="tn" data-label="Budget (USD)">{it.budget != null ? fmtMoney(it.budget) : "—"}</div>
+              <div className="tn" data-label="Months">{it.duration_months ?? "—"}</div>
             </button>
           ))}
       </div>
@@ -211,6 +245,84 @@ export default function HistoryPage() {
           Next →
         </button>
       </div>
+    </div>
+  );
+}
+
+// The export lifetime belongs to the account, independent of list filters.
+function HistoryExport({ offline }: { offline: boolean }) {
+  const [cancelled, setCancelled] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [csvError, setCsvError] = useState<string | null>(null);
+  const exportRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    exportRequest.current?.abort();
+    exportRequest.current = null;
+  }, []);
+
+  // The whole history this account may read: the server ignores the page's
+  // filters for the export (app/api/evaluate.py export_csv), and so does the
+  // label. Through the shared transport, so it carries the Bearer and is
+  // aborted with the session; a Blob that arrives after the account changed is
+  // refused before it can become a download.
+  const downloadCSV = async () => {
+    if (exportRequest.current) return;
+    const controller = new AbortController();
+    exportRequest.current = controller;
+    setCancelled(false);
+    setExporting(true);
+    setCsvError(null);
+    const started = session.epoch();
+    const isCurrent = () => !controller.signal.aborted && session.isCurrent(started);
+    try {
+      const blob = await historyApi.exportCsv({ signal: controller.signal });
+      if (!isCurrent()) return;
+      const a = document.createElement("a");
+      const url = URL.createObjectURL(blob);
+      try {
+        a.href = url;
+        a.download = "sora_earth_projects.csv";
+        document.body.appendChild(a);
+        a.click();
+      } finally {
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+    } catch (e) {
+      if (isSessionEnded(e) || !isCurrent()) return;
+      if (e instanceof ApiError && e.status === 401) setCsvError("Sign in to export CSV");
+      else if (e instanceof ApiError && e.status === 403) setCsvError("CSV export is not available for your role");
+      else if (e instanceof ApiError) setCsvError(`Failed to download CSV: ${e.status}`);
+      else if (e instanceof IncompleteHistoryError) setCsvError("CSV is incomplete or invalid. Try exporting again.");
+      else setCsvError("Could not download CSV. Try exporting again.");
+    } finally {
+      if (exportRequest.current === controller) {
+        exportRequest.current = null;
+        setExporting(false);
+      }
+    }
+  };
+
+  const cancelExport = () => {
+    exportRequest.current?.abort();
+    exportRequest.current = null;
+    setExporting(false);
+    setCancelled(true);
+  };
+
+  return (
+    <div className="hist-download">
+      <div>
+        <span id="csv-scope">CSV includes all accessible evaluations. Page filters do not apply.</span>
+        <div id="csv-probability">Success Probability is an unvalidated estimate on a 0–100 scale. A value of 27.5 means 27.5%.</div>
+        {cancelled && <span role="status">Export cancelled.</span>}
+        {csvError && <span className="hist-error" role="alert">{csvError}</span>}
+      </div>
+      <button type="button" className="hist-export" disabled={exporting || offline}
+        onClick={downloadCSV} aria-describedby="csv-scope csv-probability">
+        {exporting ? "Exporting CSV…" : "Export CSV (all)"}
+      </button>
+      {exporting && <button type="button" className="hist-reset" onClick={cancelExport}>Cancel export</button>}
     </div>
   );
 }

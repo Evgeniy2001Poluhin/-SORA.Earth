@@ -30,7 +30,7 @@ describe("CountryRanking in mock mode", () => {
     const data = await evaluateApi.ranking(REQUEST);
 
     renderWithQuery(
-      <CountryRanking data={data} loading={false} currentCountry="Germany" onPickCountry={vi.fn()} />,
+      <CountryRanking data={data} status="success" currentCountry="Germany" onPickCountry={vi.fn()} />,
     );
 
     // The component reads data.ranking; the mock used to return rank/percentile/peers.
@@ -50,7 +50,7 @@ describe("CountryRanking in mock mode", () => {
 
   it("renders without rows when data is absent", () => {
     renderWithQuery(
-      <CountryRanking data={undefined} loading={false} currentCountry="Germany" onPickCountry={vi.fn()} />,
+      <CountryRanking data={undefined} status="idle" currentCountry="Germany" onPickCountry={vi.fn()} />,
     );
     expect(document.body.textContent).not.toBe("");
   });

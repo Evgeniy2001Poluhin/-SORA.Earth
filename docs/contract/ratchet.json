@@ -7,13 +7,15 @@
     "GET /api/v1/auth/login @app/main.py": "response_class=HTMLResponse",
     "GET /embed @app/api/embed/api.py": "response_class=HTMLResponse",
     "GET /embed/snippet @app/api/embed/api.py": "response_class=PlainTextResponse",
+    "GET /history/{eval_id}/comparison.pdf @app/api/evaluate.py": "response_class=Response",
     "GET /history/{eval_id}/report.pdf @app/api/evaluate.py": "response_class=Response",
     "GET /metrics @app/metrics_endpoint.py": "response_class=Response",
+    "POST /report/pdf @app/api/evaluate.py": "response_class=Response",
     "WS /ws/live @app/api/infra.py": "websocket"
   },
   "counts": {
-    "considered": 177,
-    "with_response_model": 38
+    "considered": 178,
+    "with_response_model": 40
   },
   "uncovered": [
     "DELETE /api/v1/webhooks/{sub_id} @app/api/webhooks.py",
@@ -148,7 +150,6 @@
     "POST /predict/explain/waterfall @app/api/explain.py",
     "POST /predict/neural @app/api/predict.py",
     "POST /predict/stacking @app/api/predict.py",
-    "POST /report/pdf @app/api/evaluate.py",
     "POST /reports/compliance-batch.pdf @app/api/reports.py",
     "POST /reports/compliance.pdf @app/api/reports.py",
     "POST /scheduler/refresh_external @app/api/scheduler_routes.py",

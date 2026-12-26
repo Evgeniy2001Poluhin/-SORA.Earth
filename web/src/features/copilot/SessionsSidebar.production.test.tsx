@@ -8,7 +8,8 @@
  * answers (#236).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { screen, waitFor } from "@testing-library/react";
 
 import { SessionsSidebar } from "./SessionsSidebar";
 import { renderWithQuery } from "@/test/utils";
@@ -56,4 +57,36 @@ describe("SessionsSidebar", () => {
     await waitFor(() => expect(listText(container)).toContain("Solar farm in Sweden"));
     expect(listText(container)).not.toContain("No chats yet");
   });
+});
+
+it.each([[null], [{id:"x"}, {id:"x"}], [{id:"x", title:{}}]])("rejects malformed or duplicate chat rows %#", async (...sessions) => {
+  stubJson({sessions});
+  renderSidebar();
+  expect(await screen.findByText("Could not read sessions")).toBeVisible();
+  expect(screen.queryByRole("button", {name:"Delete chat"})).toBeNull();
+});
+
+it("keeps a chat on cancelled or unconfirmed deletion and supports a manual refresh", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  const onDeleted = vi.fn();
+  const response = { sessions: [{ id: "s-1", title: "Test session", updated_at: "invalid" }] };
+  const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+    Response.json(init?.method === "DELETE" ? {deleted:true, id:"someone-else"} : response));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    renderWithQuery(<SessionsSidebar currentId="s-1" onSelect={() => {}} onNew={() => {}} onDeleted={onDeleted} />);
+    const del = await screen.findByRole("button", {name:"Delete chat"});
+    expect(screen.getByText("Time unknown")).toBeVisible();
+    await userEvent.click(del);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await userEvent.click(del);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Deletion unconfirmed");
+    expect(onDeleted).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button",{name:"Refresh chats"}));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(fetch).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.unstubAllGlobals();
+    confirm.mockRestore();
+  }
 });

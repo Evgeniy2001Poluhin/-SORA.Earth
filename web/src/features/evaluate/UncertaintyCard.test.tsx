@@ -32,13 +32,20 @@ describe("UncertaintyCard in mock mode", () => {
     expect(Number.isFinite(data.tree_distribution.votes_for)).toBe(true);
     expect(data.tree_distribution.votes_for).toBeGreaterThanOrEqual(0);
     expect(data.tree_distribution.votes_for).toBeLessThanOrEqual(data.tree_distribution.n_trees);
+    // Every tree in the synthetic example assigns at least 0.5 to class 1.
+    expect(data.tree_distribution.min).toBeGreaterThanOrEqual(0.5);
+    expect(data.tree_distribution.votes_for).toBe(data.tree_distribution.n_trees);
   });
 
   it("renders the mean probability and tree vote", async () => {
     renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
 
-    // The card shows "{votes_for} of {n_trees} trees vote for success".
-    await waitFor(() => expect(screen.getByText(/trees vote for success/)).toBeInTheDocument(), { timeout: 3000 });
+    // The card shows "{votes_for} of {n_trees} trees vote positive (score ≥ 50%)".
+    await waitFor(() => expect(screen.getByText(/trees vote positive/)).toBeInTheDocument(), { timeout: 3000 });
+    expect(screen.getByText(/trees vote positive/)).toHaveTextContent("score ≥ 50%");
+    expect(screen.getByText(/administrative status and closing date/)).toBeVisible();
+    expect(screen.getByText(/does not establish project success/)).toBeVisible();
+    expect(screen.queryByText(/trees vote for success/)).not.toBeInTheDocument();
     // The mean probability is shown as a percentage.
     expect(screen.getByText(/72\.3%/)).toBeInTheDocument();
   });
@@ -46,8 +53,8 @@ describe("UncertaintyCard in mock mode", () => {
   it("marks the probability as unvalidated, with the note on the number", async () => {
     renderWithQuery(<UncertaintyCard payload={PAYLOAD} />);
 
-    await waitFor(() => expect(screen.getByText(/Tree vote \(RandomForest\) · unvalidated/)).toBeInTheDocument(), { timeout: 3000 });
-    expect(screen.getByText(/72\.3%/)).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
+    expect(await screen.findByText(/72\.3%/)).toHaveAttribute("title", SUCCESS_PROBABILITY_NOTE);
+    expect(screen.getByText(/Tree vote \(RandomForest\) · unvalidated/)).toBeInTheDocument();
   });
 
   it("labels the badge as tree agreement, not a confidence level", async () => {

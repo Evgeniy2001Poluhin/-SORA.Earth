@@ -8,7 +8,7 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 # Smart template-based explanations (replaces HuggingFace LLM)
-from app.services.copilot_templates import generate_smart_explanation
+from app.services.copilot_templates import generate_smart_explanation, get_probability_level
 
 
 def _hf_enabled() -> bool:
@@ -48,7 +48,7 @@ FEATURE_RU = {
     "social_impact": "social impact",
     "duration_months": "duration (months)",
     "budget_per_month": "budget per month",
-    "co2_per_dollar": "CO2 per dollar",
+    "co2_per_dollar": "annual CO2 reduction per USD 1,000",
     "efficiency_score": "efficiency score",
     "impact_ratio": "impact ratio",
     "budget_efficiency": "budget efficiency",
@@ -58,24 +58,8 @@ FEATURE_RU = {
 
 
 def _verdict(p):
-    if p >= 0.85:
-        return {"label": "Very high success probability", "level": "excellent"}
-    if p >= 0.70:
-        return {"label": "High success probability", "level": "high"}
-    if p >= 0.50:
-        return {"label": "Moderate success probability", "level": "moderate"}
-    if p >= 0.30:
-        return {"label": "Low success probability", "level": "low"}
-    return {"label": "Very low success probability", "level": "critical"}
-
-
-def _confidence(p):
-    distance = abs(p - 0.5) * 2
-    if distance > 0.6:
-        return "high"
-    if distance > 0.3:
-        return "medium"
-    return "low"
+    level = get_probability_level(p).lower()
+    return {"label": f"{level.capitalize()} scenario assumption", "level": level}
 
 
 def _drivers_from_shap(shap_values):
@@ -96,45 +80,6 @@ def _drivers_from_shap(shap_values):
     return {"positive": _fmt(pos, +1), "negative": _fmt(neg, -1)}
 
 
-def _drivers_from_features(features):
-    pos, neg = [], []
-    if features.get("co2_reduction", 0) > 5000:
-        pos.append({"feature": "co2_reduction", "feature_label": "CO2 reduction", "note": "high (>5000)"})
-    if features.get("social_impact", 0) > 70:
-        pos.append({"feature": "social_impact", "feature_label": "social impact", "note": "high (>70)"})
-    if features.get("budget", 0) > 5_000_000:
-        neg.append({"feature": "budget", "feature_label": "budget", "note": "very high (>5M)"})
-    if features.get("duration_months", 0) > 24:
-        neg.append({"feature": "duration_months", "feature_label": "duration", "note": "long (>24 months)"})
-    return {"positive": pos[:3], "negative": neg[:3]}
-
-
-def _recommendation(level, confidence):
-    if level in ("excellent", "high"):
-        if confidence == "high":
-            return "Recommended for funding. Model is confident in success."
-        return "Recommended for funding with additional review."
-    if level == "moderate":
-        return "Requires deeper analysis. Consider optimizing key factors."
-    if level == "low":
-        return "High risk. Project refinement recommended before funding."
-    return "Not recommended for funding in current form."
-
-
-def _risks(features, drivers):
-    risks = []
-    if features.get("budget", 0) > 5_000_000:
-        risks.append("Very high budget increases financial risk")
-    if features.get("duration_months", 0) > 24:
-        risks.append("Long timeline increases uncertainty")
-    if features.get("co2_per_dollar", 0) < 0.5:
-        risks.append("Low environmental efficiency per dollar invested")
-    for d in drivers.get("negative", [])[:2]:
-        if "feature_label" in d:
-            risks.append("Negative factor: " + str(d["feature_label"]))
-    return risks[:5]
-
-
 def explain_prediction(probability, features, shap_values=None, project=None, model_version="v5", enrich=True):
     """Build structured explanation using smart template-based system.
 
@@ -142,13 +87,13 @@ def explain_prediction(probability, features, shap_values=None, project=None, mo
     to generate contextually appropriate explanations without requiring an LLM.
     """
     verdict = _verdict(probability)
-    confidence = _confidence(probability)
-    drivers = _drivers_from_shap(shap_values) if shap_values else _drivers_from_features(features)
+    # A supplied number cannot establish confidence or feature effects.
+    drivers = _drivers_from_shap(shap_values)
 
     response = {
         "verdict": verdict,
-        "probability": round(probability, 4),
-        "confidence": confidence,
+        "probability": probability,
+        "confidence": "unassessed",
         "key_drivers": drivers,
         "model_version": model_version,
         "explanation_mode": "smart_template",
@@ -167,10 +112,9 @@ def explain_prediction(probability, features, shap_values=None, project=None, mo
         response.update(smart_explanation)
     except Exception as e:
         log.warning("Smart template generation failed: %s", e)
-        # Fallback to legacy simple template
-        response["risks"] = _risks(features, drivers)
-        response["recommendation"] = _recommendation(verdict["level"], confidence)
-        response["executive_summary"] = f"Project shows {verdict['label'].lower()} with {confidence} model confidence."
+        response["risks"] = []
+        response["recommendation"] = "Review the original inputs. Detailed checks are unavailable."
+        response["executive_summary"] = "The scenario assumption has no verified project outcome."
 
     return response
 

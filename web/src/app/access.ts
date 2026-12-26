@@ -9,8 +9,16 @@ import type { UserInfo } from "@/api/types";
  * this only keeps the interface from offering what the server will refuse.
  */
 
-/** Pages a specialist may not open: their storage has no owner column. */
+/** Pages outside the approved specialist pilot. */
 const SPECIALIST_REFUSED = new Set(["/copilot"]);
+
+// infra/pilot/nginx.conf closes these services for every role. Avoid
+// mounting a page that would poll a blocked API or offer unavailable actions.
+const PILOT_UNAVAILABLE = new Set(["/drift", "/mlops", "/webhooks"]);
+
+export function outsidePilot(path: string) {
+  return import.meta.env.VITE_CLOSED_PILOT === "1" && PILOT_UNAVAILABLE.has(firstSegment(path));
+}
 
 export const NAV: ReadonlyArray<{ to: string; label: string }> = [
   { to: "/", label: "Home" },
@@ -32,11 +40,12 @@ export const NAV: ReadonlyArray<{ to: string; label: string }> = [
 function firstSegment(path: string): string {
   const p = path.split(/[?#]/)[0];
   const seg = p.split("/").filter(Boolean)[0];
-  return seg ? "/" + seg : "/";
+  return seg ? "/" + seg.toLowerCase() : "/";
 }
 
 /** May this user open this path? */
 export function canOpen(path: string, user: UserInfo | null): boolean {
+  if (outsidePilot(path)) return false;
   if (user?.role === "specialist" && SPECIALIST_REFUSED.has(firstSegment(path))) return false;
   return true;
 }
@@ -65,8 +74,28 @@ export function historyTitle(user: UserInfo | null): string {
 /** A same-origin path to come back to, or null. Never another origin, never /login. */
 export function safeReturnTo(raw: string | null | undefined): string | null {
   if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return null;
-  if (firstSegment(raw) === "/login") return null;
+  // Match the router's case-insensitive paths after the browser resolves
+  // dot segments. Never feed login back to itself as another return target.
+  try {
+    const path = decodeURIComponent(new URL(raw, "https://sora.invalid").pathname);
+    if (path.startsWith("//") || path.includes("\\") || firstSegment(path) === "/login") return null;
+  } catch {
+    return null;
+  }
   return raw;
+}
+
+/** A new account starts from its own history, not another user's record id. */
+export function signInTarget(pathname: string, search: string) {
+  const here = safeReturnTo(pathname + search);
+  if (!here) return null;
+  const path = decodeURIComponent(new URL(here, "https://sora.invalid").pathname).toLowerCase().replace(/\/+$/, "");
+  const privateEntry = path.startsWith("/compare/saved/")
+    || (path === "/evaluate" && new URLSearchParams(search).has("snapshot"));
+  return {
+    to: "/login?next=" + encodeURIComponent(privateEntry ? "/history" : here),
+    replace: privateEntry,
+  };
 }
 
 /** Where a user lands after signing in. */

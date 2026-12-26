@@ -22,6 +22,7 @@ from app.websocket import manager, WebSocket, WebSocketDisconnect
 logger = logging.getLogger(__name__)
 from app.cache import cache
 from app.drift_detection import drift_detector
+from app.api.monitoring_dependency import redis_unavailable
 from app.mlflow_tracking import get_experiment_stats
 from app.rate_limit import rate_limiter
 from app.middleware import METRICS, START_TIME
@@ -183,11 +184,13 @@ def clear_cache():
 
 # ===== DRIFT =====
 @router.get("/mlops/drift", tags=["mlops"])
+@redis_unavailable
 def check_drift_infra():
     return drift_detector.check_drift()
 
 
 @router.get("/mlops/health", tags=["mlops"])
+@redis_unavailable
 def mlops_health():
     # The status the readiness probe uses, not a literal. This said "healthy"
     # whatever the process had loaded, and the MLOps page draws it as a green

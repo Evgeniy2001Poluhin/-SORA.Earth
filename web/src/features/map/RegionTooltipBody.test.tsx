@@ -43,22 +43,31 @@ describe("the region tooltip", () => {
 
     expect(text).toContain(region.capital);
     expect(text).toContain("58.2");
-    expect(text).toContain("E60");
-    expect(text).toContain("S57");
-    expect(text).toContain("G55");
+    expect(text).toContain("E60.0");
+    expect(text).toContain("S57.1");
+    expect(text).toContain("G55.4");
+  });
+
+  it("distinguishes no score from a measured zero in the preview", () => {
+    const base = RUSSIA_REGIONS[0];
+    const { container, rerender } = render(<RegionTooltipBody region={base} />);
+    expect(container).toHaveTextContent("ESG · Нет балла");
+    expect(container).not.toHaveTextContent(/ESG [0-9]/);
+    rerender(<RegionTooltipBody region={{ ...base, esgScore: 0 }} />);
+    expect(container).toHaveTextContent("ESG 0");
+    expect(container).not.toHaveTextContent("Нет балла");
   });
 
   it("shows the short-form stale warning when staleSince is set", () => {
     const staleRegion: EnrichedRussianRegion = {
       ...region,
-      staleSince: "2026-09-20T00:00:00Z",
+      staleSince: "2026-09-20T23:59:00Z",
     };
     const { container } = render(<RegionTooltipBody region={staleRegion} />);
     const text = container.textContent ?? "";
 
     expect(text).toContain("не подтверждено с");
-    // Should show day.month format
-    expect(text).toMatch(/\d{2}\.\d{2}/);
+    expect(text).toContain("20.09.2026 UTC");
   });
 
   it("does not show stale warning when staleSince is null", () => {

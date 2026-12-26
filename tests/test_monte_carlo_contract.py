@@ -15,42 +15,13 @@ itself as a distribution.
 from __future__ import annotations
 
 import importlib
-import sys
-import types
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-# Installed before importing the endpoint, not in a fixture: `app.api.evaluate`
-# imports `app.mlflow_tracking` at module level, and importing *that* runs a
-# network call with no timeout (issue 243). A fixture is too late -- the import
-# has already blocked by the time one runs. This is why the first version of
-# this file took four minutes for eight tests.
-#
-# `setdefault`, deliberately: in CI `conftest.py` imports `app.main` first, so
-# the real module is already registered and this is a no-op. The stub is only
-# used where nothing has imported it yet -- a targeted local run. That keeps
-# the blast radius to the case that needs it rather than replacing a shared
-# module for the whole session, which is what an earlier version of the
-# clamping test did to `app.main` and what broke this file in CI.
-class _MlflowStub(types.ModuleType):
-    """Answers to any name with a no-op.
-
-    Listing the functions each test file happens to need makes the stub
-    order-dependent: whichever file installs it first wins, and the next one
-    fails on a name the first did not think of. That happened between the
-    simulate and Monte Carlo contract files -- `log_evaluation` was missing
-    from the stub the other had already installed.
-    """
-
-    def __getattr__(self, _name):
-        return lambda *a, **k: None
-
-
-sys.modules.setdefault("app.mlflow_tracking", _MlflowStub("app.mlflow_tracking"))
-
 evaluate_module = importlib.import_module("app.api.evaluate")
+real_simulate_once = evaluate_module._simulate_once
 
 OK_KEYS = {
     "status", "requested", "n", "failed", "mean", "stdev", "min", "max",
@@ -80,6 +51,9 @@ def seam(monkeypatch):
     The default is a deterministic score, so a test that cares only about the
     envelope does not have to say anything about the simulation.
     """
+    # The tracking module imports without I/O. Patching the endpoint only
+    # here keeps the real telemetry functions available to later tests.
+    monkeypatch.setattr(evaluate_module, "log_simulation", lambda *args, **kwargs: None)
     monkeypatch.setattr(evaluate_module, "_region_name", lambda region: "Europe")
     monkeypatch.setattr(evaluate_module, "_simulate_once", lambda req, region, jitter: 61.5)
 
@@ -100,6 +74,31 @@ def always_raises(exc: Exception):
 
 def post(client: TestClient, **overrides):
     return client.post("/api/v1/evaluate/monte-carlo", json={**REQUEST, **overrides})
+
+
+@pytest.mark.parametrize("scores", [
+    [0.10, 0.11, 0.12],  # decimal boundaries, minimum width
+    [11, 11.02, 11.41],  # width 0.0205, published first upper bound 11.02
+    [0, 5, 100],  # internal edge and inclusive final edge
+    [0, 0, 0], [100, 100, 100],
+])
+def test_histogram_uses_the_reported_intervals(client, monkeypatch, scores):
+    sample = scores * 20
+    draws = iter(sample)
+    monkeypatch.setattr(evaluate_module, "_simulate_once", lambda *_: next(draws))
+
+    response = post(client, n=len(sample))
+    assert response.status_code == 200
+    data = response.json()
+    edges = data["histogram"]["edges"]
+    counts = data["histogram"]["counts"]
+    assert len(edges) == 21 and len(counts) == 20
+    assert sum(counts) == data["n"] == len(sample)
+    assert (data["min"], data["max"]) == (min(sample), max(sample))
+    assert all(lo < hi for lo, hi in zip(edges, edges[1:]))
+    for i, count in enumerate(counts):
+        lo, hi = edges[i:i + 2]
+        assert count == sum(lo <= s < hi or (i == len(counts) - 1 and s == hi) for s in sample)
 
 
 def test_a_computed_distribution_states_both_counts(client):
@@ -137,6 +136,27 @@ def test_no_successful_run_is_a_failure_not_an_answer(client, monkeypatch):
     assert body["failed"] == 60
     assert body["requested"] == 60
     assert body["requested"] == body["n"] + body["failed"], "the invariant holds on failure too"
+
+
+@pytest.mark.parametrize(
+    "extra, expected_category",
+    [({}, "Solar Energy"), ({"category": "Wind Energy"}, "Wind Energy"), ({"category": None}, None)],
+)
+def test_preserves_project_category_in_every_sample(client, monkeypatch, extra, expected_category):
+    sampled = []
+
+    def score(req, region, jitter):
+        fields = evaluate_module._clamped_sample(req, jitter)
+        sampled.append(evaluate_module.Project(**fields))
+        return 61.5
+
+    monkeypatch.setattr(evaluate_module, "_simulate_once", score)
+
+    response = post(client, **extra)
+
+    assert response.status_code == 200
+    assert len(sampled) == REQUEST["n"]
+    assert {project.category for project in sampled} == {expected_category}
 
 
 def test_the_failure_body_carries_no_number_a_caller_could_chart(client, monkeypatch):
@@ -232,6 +252,55 @@ def test_out_of_range_input_is_clamped_rather_than_raising():
     assert fields["project_duration_months"] == 1, "a negative duration is floored"
 
 
+def test_simulation_matches_assessment_scores_when_probability_models_are_unavailable(client, monkeypatch):
+    from app import main
+
+    def full_assessment(req, region, jitter):
+        project = evaluate_module.Project(**evaluate_module._clamped_sample(req, jitter))
+        return main.calculate_esg(project, region)["total_score"]
+
+    monkeypatch.setattr(evaluate_module, "_simulate_once", full_assessment)
+    expected = post(client, n=50, project_duration_months=37)
+    assert expected.status_code == 200 and expected.json()["n"] == 50
+
+    class UnavailableModel:
+        def predict_proba(self, features):
+            raise RuntimeError("probability model unavailable")
+
+    monkeypatch.setattr(main, "rf_model", UnavailableModel())
+    monkeypatch.setattr(main, "ensemble_model_v2", UnavailableModel())
+    monkeypatch.setattr(evaluate_module, "_simulate_once", real_simulate_once)
+
+    result = post(client, n=50, project_duration_months=37)
+
+    assert result.status_code == 200, result.text
+    assert result.json() == expected.json()
+
+
+def test_valid_project_at_input_ceilings_completes_every_sample(client, monkeypatch):
+    projects = []
+
+    def score(req, region, jitter):
+        fields = evaluate_module._clamped_sample(req, jitter)
+        projects.append(evaluate_module.Project(**fields))
+        return 61.5
+
+    monkeypatch.setattr(evaluate_module, "_simulate_once", score)
+
+    response = post(
+        client, budget_usd=100_000_000_000, co2_reduction_tons_per_year=10_000,
+        project_duration_months=120, social_impact_score=10,
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert (result["requested"], result["n"], result["failed"]) == (60, 60, 0)
+    assert sum(result["histogram"]["counts"]) == 60
+    assert min(p.budget for p in projects) < max(p.budget for p in projects) == 100_000_000_000
+    assert min(p.co2_reduction for p in projects) < max(p.co2_reduction for p in projects) == 10_000
+    assert min(p.duration_months for p in projects) < max(p.duration_months for p in projects) == 120
+
+
 def test_the_clamps_leave_a_valid_sample_alone():
     """A negative control: clamping that changed everything would pass the
     test above while destroying the simulation."""
@@ -247,3 +316,72 @@ def test_the_clamps_leave_a_valid_sample_alone():
     assert fields["co2_reduction_tons_per_year"] == 120
     assert fields["social_impact_score"] == 8
     assert fields["project_duration_months"] == 24
+
+
+@pytest.mark.parametrize("co2,social", [(0, 0), (0.25, 0.125)])
+def test_simulation_uses_the_same_country_and_subunit_inputs_for_both_spellings(
+    client, monkeypatch, co2, social
+):
+    samples = []
+
+    def score(req, region, jitter):
+        fields = evaluate_module._clamped_sample(req, jitter)
+        samples.append((fields["project_name"], fields["region"], fields["budget_usd"],
+                        fields["co2_reduction_tons_per_year"], fields["social_impact_score"],
+                        fields["project_duration_months"]))
+        return 73
+
+    monkeypatch.setattr(evaluate_module, "_simulate_once", score)
+    cases = (
+        dict(project_name="Nord", country="France", budget_usd=12345.25,
+             co2_reduction_tons_per_year=co2, social_impact_score=social, project_duration_months=36),
+        dict(name="Nord", region="France", budget=12345.25,
+             co2_reduction=co2, social_impact=social, duration_months=36),
+    )
+    for payload in (*cases, {**cases[0], **cases[1]}):
+        samples.clear()
+        r = client.post("/api/v1/evaluate/monte-carlo", json={**payload, "n": 50})
+        assert r.status_code == 200 and r.json()["n"] == len(samples) == 50
+        assert all(name == "Nord" and country == "France" for name, country, *_ in samples)
+        assert all(0.85 * co2 <= c <= 1.15 * co2 and 0.85 * social <= s <= 1.15 * social
+                   for _, _, _, c, s, _ in samples)
+        assert r.headers["cache-control"] == "private, no-store"
+        if payload is cases[0]:
+            reference = samples.copy()
+        else:
+            assert samples == reference
+
+
+@pytest.mark.parametrize("extra", [
+    {"country": "France"}, {"region": "PRIVATE"}, {"co2_reduction": 170},
+    {"project": REQUEST}, {"projects": [REQUEST]}, {"name": "PRIVATE"},
+    {"budget_usd": "PRIVATE"}, {"social_impact_score": True}, {"project_duration_months": False},
+    {"renewable_share": 25}, {"population_density": 0}, {"n": True}, {"noise": "NaN"},
+])
+def test_bad_simulation_input_is_private_and_never_starts_sampling(client, monkeypatch, extra):
+    def unexpected(*args, **kwargs):
+        pytest.fail("No samples or shared telemetry for a refused request")
+
+    monkeypatch.setattr(evaluate_module, "_simulate_once", unexpected)
+    monkeypatch.setattr(evaluate_module, "log_simulation", unexpected)
+    r = post(client, **extra)
+    assert r.status_code == 422
+    assert "PRIVATE" not in r.text
+    assert r.headers["cache-control"] == "private, no-store"
+
+
+@pytest.mark.parametrize("bad", [True, float("nan"), float("inf"), -0.01, 100.01])
+def test_invalid_scores_cannot_skew_the_distribution(client, monkeypatch, bad):
+    scores = iter([bad, 37] * 30)
+    monkeypatch.setattr(evaluate_module, "_simulate_once", lambda *_: next(scores))
+    r = post(client)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["reason_code"] == "partial_sample"
+    assert (data["n"], data["failed"], data["mean"]) == (30, 30, 37)
+    assert sum(data["histogram"]["counts"]) == 30
+    monkeypatch.setattr(evaluate_module, "_simulate_once", lambda *_: bad)
+    failed = post(client)
+    assert failed.status_code == 503
+    assert failed.json()["failed"] == 60 and failed.json()["n"] == 0
+    assert failed.headers["cache-control"] == "private, no-store"

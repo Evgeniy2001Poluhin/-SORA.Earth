@@ -1,4 +1,5 @@
 """System health and readiness endpoints."""
+from contextlib import closing
 import time, os, platform
 from fastapi import APIRouter, status
 from fastapi.responses import JSONResponse
@@ -23,26 +24,25 @@ def _check_models():
             "neural_network_loaded": nn_model is not None,
             "xgboost_loaded": xgb_model is not None,
         }
-    except Exception as e:
-        return {"status": "unhealthy", "error": str(e)}
+    except Exception:
+        return {"status": "unhealthy", "error": "models_check_failed"}
 
 def _check_db():
     try:
         from app.database import SessionLocal
-        db = SessionLocal()
-        db.execute(text("SELECT 1"))
-        db.close()
+        with closing(SessionLocal()) as db:
+            db.execute(text("SELECT 1"))
         return {"status": "healthy"}
-    except Exception as e:
-        return {"status": "degraded", "error": str(e)}
+    except Exception:
+        return {"status": "degraded", "error": "database_check_failed"}
 
 def _check_external_data():
     try:
         from app.external_data import get_refresh_status
         count = get_refresh_status().get("static_countries", 0)
         return {"status": "healthy" if count >= 20 else "degraded", "countries_loaded": count}
-    except Exception as e:
-        return {"status": "unhealthy", "error": str(e)}
+    except Exception:
+        return {"status": "unhealthy", "error": "external_data_check_failed"}
 
 def _model_provenance():
     """Where the serving model came from (#191).
@@ -67,10 +67,13 @@ async def health_check():
         "database": _check_db(),
         "external_data": _check_external_data(),
     }
-    ok = all(c["status"] != "unhealthy" for c in checks.values())
+    # HTTP liveness stays 200 for degraded components. The health verdict
+    # follows the same stricter rule as the public component summary.
+    healthy = all(c.get("status") == "healthy" for c in checks.values())
+    available = all(c.get("status") in ("healthy", "degraded") for c in checks.values())
     return JSONResponse(
         content={
-            "status": "healthy" if ok else "degraded",
+            "status": "healthy" if healthy else "degraded",
             "version": VERSION,
             "uptime_seconds": round(time.time() - START_TIME),
             "python": platform.python_version(),
@@ -81,7 +84,8 @@ async def health_check():
             "model_provenance": _model_provenance(),
             "checks": checks,
         },
-        status_code=200 if ok else 503,
+        status_code=200 if available else 503,
+        headers={"Cache-Control": "no-store"},
     )
 
 @router.get("/ready", summary="Readiness probe")

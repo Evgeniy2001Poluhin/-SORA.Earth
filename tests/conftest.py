@@ -258,6 +258,7 @@ def mock_ltrim(key, start, stop):
 mock_client = MagicMock()
 mock_client.get.side_effect = mock_get
 mock_client.set.side_effect = mock_set
+mock_client.mset.side_effect = lambda entries: all(mock_set(k, v) for k, v in entries.items())
 mock_client.setex.side_effect = lambda k, ttl, v: mock_set(k, v, ttl)
 mock_client.delete.side_effect = mock_delete
 mock_client.ping.side_effect = mock_ping
@@ -732,7 +733,7 @@ def make_account():
             # RESTRICT, so on PostgreSQL the users cannot go while their saved
             # evaluations or audit events remain. The audit has no deletion
             # path in the application; this is the test's own scratch data.
-            from app.database import (Evaluation, PredictionLog, ProjectAccessEvent,
+            from app.database import (CopilotChat, CopilotTurn, Evaluation, PredictionLog, ProjectAccessEvent,
                                       ProjectAccessTarget)
             events = sa.select(ProjectAccessEvent.id).where(
                 ProjectAccessEvent.actor_user_id.in_(created))
@@ -742,5 +743,8 @@ def make_account():
                 ProjectAccessEvent.actor_user_id.in_(created)))
             session.execute(sa.delete(Evaluation).where(Evaluation.owner_user_id.in_(created)))
             session.execute(sa.delete(PredictionLog).where(PredictionLog.owner_user_id.in_(created)))
+            chats = sa.select(CopilotChat.id).where(CopilotChat.owner_user_id.in_(created))
+            session.execute(sa.delete(CopilotTurn).where(CopilotTurn.chat_id.in_(chats)))
+            session.execute(sa.delete(CopilotChat).where(CopilotChat.owner_user_id.in_(created)))
             session.execute(sa.delete(User).where(User.id.in_(created)))
             session.commit()

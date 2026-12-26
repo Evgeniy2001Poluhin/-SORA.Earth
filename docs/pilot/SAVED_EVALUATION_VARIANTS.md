@@ -34,10 +34,90 @@ the selected source. Calculating or saving uses current calculation settings;
 this is not an exact replay of the original model or benchmarks. Other optional
 macro parameters are not reconstructed from a legacy saved row.
 
+When a saved v1 assessment used the macro formula, the card explains that
+the project form copies only the base project fields. The form reminds the
+specialist that the two scores are not directly comparable. Choosing **Save
+independently** removes the link but retains this reminder because the form
+still contains the copied fields. Choosing a preset clears both.
+
 History shows project names, regions and the variant marker. A variant's saved
 card links to a still-existing original. PDF uses the stored result/provenance,
 including the historical original id; it does not recalculate either record.
 The ordinary unlinked reuse-inputs action remains available.
+
+From History, open the saved variant and choose **Compare with original**.
+The page requests `GET /api/v1/history/{id}/comparison`. The server follows
+the variant's current original link and checks access to each record before
+returning either. The PDF endpoint adds `.pdf` to that path and checks both
+records again. A missing original link or a failed read leaves the pair unavailable.
+Opening the comparison never recalculates or saves an evaluation. **Save conclusion**
+writes a separate note on the variant.
+
+After **Save conclusion**, the editor waits for HTTP 200 and the submitted
+text, or an explicit null for removal. If the reply is lost, incomplete or
+different, the draft stays in the editor. Choose **Review saved conclusion**
+to read what reached the server before making another change. The review
+does not write anything.
+
+The comparison and its PDF flag a change between a formula and a model,
+different recorded models, or uncertainty about whether both estimates
+used the same model. Even matching identities do not establish accuracy.
+If the first complete reference change cannot fit on the page, the brief
+shows a count and directs the reader to the full comparison.
+
+The browser requests the PDF for the original ID, variant ID and saved
+conclusion currently on screen. It sends a SHA-256 digest of those values
+in `X-Sora-Comparison-Revision` over HTTPS or loopback. The server verifies
+access to both records before checking the digest against the exact data used
+for the PDF. A mismatch returns HTTP 409. Choose **Reload comparison** to
+review the latest conclusion before downloading. The browser also refuses
+an unconfirmed response. Direct authorized GET requests without the header
+still return the current saved version.
+
+In the downloaded brief, match each project name to the saved ID beside it.
+Check the save time below each ID. Confirmed times are displayed in UTC to
+the second. An older clock with no confirmed timezone is labelled **timezone
+unknown**. An absent time is never replaced with the export date.
+Long names wrap to two lines. An ellipsis indicates omitted text. Open the
+corresponding saved record to check the full name.
+
+The page shows changed project inputs, stored component scores and the origins
+of both probabilities. Score changes require matching methodology and weights.
+If two complete snapshots have different component weights, **Checks before
+deciding** lists the original and variant weights even when the methodology
+identifiers match. The two saved scores remain visible. Missing weights prevent
+a comparison and are never filled from today's formula.
+
+### Recorded calculation factors
+
+For two matching project v1 assessments, **Checks before deciding** shows
+changes to the duration multiplier and the three regional multipliers.
+For example, a change from 1 to 0.9 concerns the multiplier applied to the
+weighted score. It does not by itself establish the cause of the final score
+difference. The duration in months stays in the input table. The comparison
+reads known numeric factors from both snapshots and skips missing or
+duplicated entries. The one-page brief directs readers to the saved comparison
+when more checks remain.
+
+### Reference changes
+
+Choose **Review reference changes** in the decision summary to compare recorded
+benchmarks separately from project inputs. For an indicator captured on both
+sides, `evidence.reference_changes` lists the fields that differ between the
+two saved snapshots. These can include series identifier, period, source,
+value, unit and retrieval date. A series or period can change even when both
+numbers and scores are equal. A difference alone cannot explain a score change.
+
+**Benchmark country** compares the geography actually used for scoring whenever
+both snapshots identify different benchmarks. The project country can stay the
+same. The summary flags **Global Average** even when it applies to both records.
+Each changed value carries its own recorded unit. The comparison never converts
+units or infers the benchmark from the project's address.
+
+A missing field is marked **Not recorded**. A missing snapshot does not support a
+comparison against today's catalogue. If there are no recorded differences, the
+table is hidden. The one-page PDF shows whole rows and directs readers to the
+saved comparison if more rows remain. It reserves space for the saved conclusion.
 
 ## Schema and deletion
 
@@ -74,3 +154,8 @@ Final measured results belong to the validation artifact, not an assumption
 that every developer machine has a PostgreSQL server or all model artifacts.
 No production deployment, real-user pilot, model training or scientific claim
 is part of these local checks.
+
+`tests/test_saved_reference_differences.py` changes the reference catalogue between
+saves and before reading, and checks PDF layout with long codes. Browser scenario
+`e2e/ownership/tests/08-reference-changes.spec.ts` compares the original and variant
+values with both viewport sizes and the actual downloaded brief.

@@ -39,7 +39,7 @@ import json
 import logging
 import os
 import pickle
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from app.model_source import (
@@ -69,6 +69,9 @@ class Champion:
     meta: dict
     metrics: dict
     source: ModelSource
+    # Runtime-only. A replacement model/scaler cannot inherit the old tree
+    # explainer through dataclasses.replace.
+    explainer: Any = field(default=None, init=False, repr=False, compare=False)
 
 
 def _load_set(directory: str) -> Champion:
@@ -199,7 +202,9 @@ def reload_champion() -> ModelSource:
         # probability computed in between is recorded as of unknown provenance.
         running.champion = champion
         try:
-            running.explainer_shap = __import__("shap").TreeExplainer(champion.model)
+            champion.explainer = __import__("shap").TreeExplainer(champion.model)
+            if running.champion is champion:
+                running.explainer_shap = champion.explainer
         except Exception as exc:
             # SHAP is explanation, not prediction. A failure here must not stop
             # a promoted model from serving; it must not be silent either.

@@ -312,6 +312,48 @@ def test_the_ranking_sweep_emits_one_event_for_twenty_seven_countries(api, event
     assert _metrics(events)["countries"] == r.json()["count"] > 1
 
 
+@pytest.mark.parametrize("fail_all", [False, True])
+def test_ranking_errors_preserve_coverage_without_exception_details(api, events, monkeypatch, fail_all):
+    from app import main
+
+    marker = "synthetic internal diagnostic"
+    calculate = main.calculate_esg
+    countries = set(main.COUNTRIES)
+    failed = countries if fail_all else {"Sweden"}
+    attempts = []
+
+    def interrupted(project, region, *, model_snapshot):
+        attempts.append(project.region)
+        if project.region in failed:
+            raise ValueError(marker)
+        return calculate(project, region, model_snapshot=model_snapshot)
+
+    monkeypatch.setattr(main, "calculate_esg", interrupted)
+    payload = _project(country="Sweden")
+    result = api.post("/api/v1/evaluate/ranking", json=payload)
+    assert result.status_code == 200
+    assert marker not in result.text
+    assert marker not in repr(events)
+    assert _names(events) == ["log_simulation"]
+    metrics = _metrics(events)
+    rows = result.json()["ranking"]
+    assert sorted(attempts) == sorted(countries)
+    assert len(rows) == result.json()["count"] == metrics["countries"] == len(countries)
+    assert metrics["failed"] == len(failed)
+    assert metrics["succeeded"] == len(countries - failed)
+    assert {row["country"] for row in rows if "total_score" in row} == countries - failed
+    errors = [row for row in rows if "error" in row]
+    assert {row["country"] for row in errors} == failed
+    assert all(row == {"country": row["country"], "error": "Score unavailable"} for row in errors)
+
+    monkeypatch.setattr(main, "calculate_esg", calculate)
+    recovered = api.post("/api/v1/evaluate/ranking", json=payload)
+    assert recovered.status_code == 200
+    assert {row["country"] for row in recovered.json()["ranking"] if "total_score" in row} == countries
+    assert _names(events) == ["log_simulation", "log_simulation"]
+    assert _metrics(events, 1)["failed"] == 0
+
+
 def test_the_prediction_endpoints_keep_their_own_telemetry(api, events):
     """Check 7. This change removes duplicates, not the prediction record."""
     r = api.post("/api/v1/predict", json=_project())

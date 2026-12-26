@@ -10,14 +10,46 @@
  */
 import {
   BAND_COLOR, INPUT_LABELS, INPUT_ORDER, NEUTRAL_COLOR, describeInput, measuredPhysicalOf, reasonSentence,
-  scoreOf, sourceLabelOf, type MapCountry,
+  scoreOf, sourceLabelOf, utcDayStartMs, type InputProvenance, type MapCountry,
 } from "./countryData";
+
+function PhysicalRow({ label, unit, value, input, nowMs, compact }: {
+  label: string;
+  unit: string;
+  value: number | null;
+  input?: InputProvenance;
+  nowMs?: number;
+  compact: boolean;
+}) {
+  const expiry = utcDayStartMs(input?.expires_at);
+  const expired = expiry !== null && nowMs !== undefined && nowMs >= expiry;
+  // map_data.score_country rounds the physical summary to one decimal.
+  // Never borrow a citation from an input that cannot explain the summary.
+  const source = typeof input?.source === "string" ? input.source.trim() : "";
+  const matches = value !== null && input && Number.isFinite(input.value) &&
+    Math.abs(value - input.value) <= 0.05 + 1e-12 && /^\d{4}$/.test(input.year) && source;
+  const origin = matches ? `${input.year} · ${source}` : "Year and source unverified";
+  return (
+    <div>
+      <span>{label}
+        {!compact && value !== null && !expired && <small>{origin}</small>}
+      </span>
+      <b className={expired || value === null ? "tip-nodata" : undefined}>
+        {expired ? "expired" : value === null ? "no data" : `${value}${unit}`}
+      </b>
+    </div>
+  );
+}
 
 export default function CountryTooltipBody({
   country: c,
+  compact = false,
+  nowMs,
   meanings,
 }: {
   country: MapCountry;
+  compact?: boolean;
+  nowMs?: number;
   /** `esg_source_meanings` from the response, when it sent one. */
   meanings?: Readonly<Record<string, string>> | null;
 }) {
@@ -48,7 +80,7 @@ export default function CountryTooltipBody({
             <div className="tip-score-num">{c.client_expired ? "withheld" : "incomplete"}</div>
             <div className="tip-score-band">no score</div>
           </div>
-          {c.client_expired ? (
+          {compact ? null : c.client_expired ? (
             <div className="tip-missing">
               Score withheld: an input expired on {c.client_expired_on ?? "an unknown date"} (UTC); waiting for fresh data.
             </div>
@@ -70,39 +102,53 @@ export default function CountryTooltipBody({
             <div className="tip-score-num">{score}</div>
             <div className="tip-score-band">{c.band}</div>
           </div>
-          <div className="tip-bar">
-            <div className="tip-bar-fill" style={{ width: score + "%", background: color }} />
-          </div>
+          {score > 100 ? (
+            <div className="tip-missing">Index above the chart scale (0–100).</div>
+          ) : (
+            <div className="tip-scale" role="meter" aria-label="Country ESG score"
+              aria-valuenow={score} aria-valuemin={0} aria-valuemax={100}>
+              <div className="tip-fill" style={{ width: score + "%", background: color }} />
+            </div>
+          )}
         </>
       )}
 
-      <div className="tip-rows">
-        <div>
-          <span>Renewables</span>
-          <b className={renew == null ? "tip-nodata" : undefined}>{renew == null ? "no data" : `${renew}%`}</b>
+      {!c.client_expired && (
+        <div className="tip-rows">
+          <PhysicalRow label="Renewables" unit="%" value={renew}
+            input={c.inputs?.renewable_share} nowMs={nowMs} compact={compact} />
+          <PhysicalRow label="CO2 / capita" unit=" t" value={co2}
+            input={c.inputs?.co2_per_capita} nowMs={nowMs} compact={compact} />
         </div>
-        <div>
-          <span>CO2 / capita</span>
-          <b className={co2 == null ? "tip-nodata" : undefined}>{co2 == null ? "no data" : `${co2} t`}</b>
-        </div>
-      </div>
-
-      {score !== null && c.inputs && (
-        <ul className="tip-inputs">
-          {INPUT_ORDER.filter((k) => c.inputs?.[k]).map((k) => {
-            const line = describeInput(k, c.inputs![k]!);
-            return (
-              <li key={k}>
-                <span>{line.label}</span> {line.text}
-              </li>
-            );
-          })}
-        </ul>
       )}
-      {score !== null && (
-        <div className="tip-source">source: {sourceLabelOf(c.esg_source, meanings)}</div>
+      {!compact && score !== null && (
+        <details className="tip-evidence">
+          <summary>Inputs and sources</summary>
+          {c.inputs && <ul className="tip-inputs">
+            {INPUT_ORDER.filter((k) => c.inputs?.[k]).map((k) => {
+              const input = c.inputs![k]!;
+              const line = describeInput(k, input);
+              return (
+                <li key={k}>
+                  <div className="tip-input-heading">
+                    <span>{line.label}</span>
+                    <time dateTime={input.year}>{input.year}</time>
+                  </div>
+                  <div className="tip-measure"><data value={input.value}>{line.value}</data> {input.unit}</div>
+                  <div className="tip-citation">{input.source}</div>
+                  {input.expires_at && (
+                    <small className="tip-deadline">
+                      usable until <time dateTime={input.expires_at + "T00:00:00Z"}>{input.expires_at} · 00:00 UTC</time>
+                    </small>
+                  )}
+                </li>
+              );
+            })}
+          </ul>}
+          <div className="tip-source">source: {sourceLabelOf(c.esg_source, meanings)}</div>
+        </details>
       )}
-      <div className="tip-cta">click to evaluate →</div>
+      {compact && <div className="tip-cta">Select for data &amp; sources</div>}
     </div>
   );
 }

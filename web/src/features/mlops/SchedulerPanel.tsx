@@ -2,6 +2,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { schedulerApi, type SchedulerStatus } from "@/api/endpoints/scheduler";
 import { useAuth } from "@/store/auth";
+import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
+import { count, duration, validRun } from "./measurements";
 
 /**
  * The status only when the scheduler actually answered; null otherwise.
@@ -28,20 +30,53 @@ export function SchedulerPanel() {
   const status = useQuery({ queryKey: ["sched-status"], queryFn: schedulerApi.status, enabled, refetchInterval: 15000 });
   const history = useQuery({ queryKey: ["sched-hist"], queryFn: schedulerApi.history, enabled, refetchInterval: 30000 });
 
-  const trigger = useMutation({ mutationFn: schedulerApi.trigger, onSuccess: () => { setMsg("OK Retrain triggered"); qc.invalidateQueries({ queryKey: ["sched-status"] }); qc.invalidateQueries({ queryKey: ["sched-hist"] }); }, onError: () => setMsg("ERR Trigger failed") });
-  const refresh = useMutation({ mutationFn: schedulerApi.refreshExternal, onSuccess: () => setMsg("OK ESG refresh queued"), onError: () => setMsg("ERR Refresh failed") });
-
+  const admin = user?.role === "admin";
+  const operation = useMutation({
+    ...immediateCalculationOptions,
+    mutationFn: (job: "retrain" | "refresh") => job === "retrain" ? schedulerApi.trigger() : schedulerApi.refreshExternal(),
+    onMutate: () => {
+      setMsg("");
+      immediateCalculationOptions.onMutate();
+    },
+    onSuccess: (answer, job) => {
+      const label = job === "retrain" ? "Retraining" : "ESG refresh";
+      const outcome = (answer as {status?: unknown} | null)?.status;
+      switch (outcome) {
+        case "success": setMsg(label + " completed."); break;
+        case "skipped": setMsg(label + " was skipped. Check the scheduler before retrying."); break;
+        case "degraded": setMsg(label + " completed with gaps. Check data sources."); break;
+        case "error": case "failed": setMsg(label + " failed. Review the run log."); break;
+        default: setMsg("No confirmation received. Check the run log before retrying.");
+      }
+      void qc.invalidateQueries({queryKey:["sched-status"]});
+      void qc.invalidateQueries({queryKey:["sched-hist"]});
+      void qc.invalidateQueries({queryKey:["admin-retrain-log"]});
+      if (job === "retrain") {
+        for (const key of ["model-status", "model-metrics", "feature-importance", "mlops-health"]) {
+          void qc.invalidateQueries({queryKey:[key]});
+        }
+      }
+    },
+    onError: (error) => setMsg(error instanceof OfflineCalculationError
+      ? "You are offline. Nothing was sent. Reconnect and confirm again."
+      : "Could not confirm the action. Check the run log before retrying."),
+  });
   if (!enabled) return (<div className="kpi"><div className="kpi-lbl">Scheduler</div><div className="kpi-val" style={{ fontSize: 13 }}>Sign in required</div></div>);
 
   // Every value below comes from `live`, so a pending, failed or fallback
   // answer shows as unknown rather than as a healthy or empty success.
   const live = answeredStatus(status.isError, status.data);
-  const items = (history.data ?? []).slice(0, 10);
+  const historyFailed = history.isError || (history.isSuccess && (!Array.isArray(history.data)
+    || history.data.some(item => !validRun(item) || typeof item.started_at !== "string"
+      || !Number.isFinite(Date.parse(item.started_at)) || count(item.id) === null
+      || (item.duration_sec != null && duration(item.duration_sec) === "—"))));
+  const items = historyFailed ? [] : (history.data ?? []).slice(0, 10);
   const statusText = live ? (live.running ? "RUNNING" : "IDLE") : status.isPending ? "LOADING" : "UNKNOWN";
-  const jobsText = live && Array.isArray(live.jobs) ? String(live.jobs.length) : "\u2014";
-  const enabledText = live?.enabled == null ? "\u2014" : live.enabled ? "YES" : "NO";
-  const runsText = live?.retrain_history_count ?? "\u2014";
-  const historyNote = history.isError
+  const jobsText = live && Array.isArray(live.jobs) &&
+    (!("jobs_count" in live) || live.jobs_count === live.jobs.length) ? String(live.jobs.length) : "—";
+  const enabledText = typeof live?.enabled === "boolean" ? (live.enabled ? "YES" : "NO") : "—";
+  const runsText = count(live?.retrain_history_count) ?? "—";
+  const historyNote = historyFailed
     ? "Run history unavailable"
     : history.isPending
       ? "Loading run history..."
@@ -58,22 +93,28 @@ export function SchedulerPanel() {
         <div className="kpi"><div className="kpi-lbl">Enabled</div><div className="kpi-val" style={{ fontSize: 18 }}>{enabledText}</div></div>
         <div className="kpi"><div className="kpi-lbl">History</div><div className="kpi-val tabular">{runsText}</div></div>
       </div>
-      <div style={{ display: "flex", gap: 12, marginBottom: 16 }}>
-        <button disabled={trigger.isPending} onClick={() => trigger.mutate()} style={{ padding: "10px 16px", background: "var(--planet)", color: "var(--bg)", border: "none", borderRadius: 8, fontWeight: 600, cursor: "pointer" }}>{trigger.isPending ? "..." : "Trigger retrain"}</button>
-        <button disabled={refresh.isPending} onClick={() => refresh.mutate()} style={{ padding: "10px 16px", background: "var(--bg-2)", color: "var(--fg)", border: "1px solid var(--line)", borderRadius: 8, fontWeight: 600, cursor: "pointer" }}>{refresh.isPending ? "..." : "Refresh ESG"}</button>
-      </div>
-      {msg && (<div style={{ marginBottom: 16, color: msg.startsWith("OK") ? "var(--planet)" : "var(--danger, #EF4444)" }}>{msg}</div>)}
-      <div className="mlops-table">
+      {admin && <div style={{display:"flex", gap:12, flexWrap:"wrap", marginBottom:16}}>
+        <button type="button" className="theme-toggle" disabled={operation.isPending} onClick={() => {
+          if (window.confirm("Start a model retraining run now?")) operation.mutate("retrain");
+        }}>Trigger retrain</button>
+        <button type="button" className="theme-toggle" disabled={operation.isPending} onClick={() => {
+          if (window.confirm("Request an update from external ESG sources?")) operation.mutate("refresh");
+        }}>Refresh ESG</button>
+      </div>}
+      {admin && (operation.isPending || msg) && <p role="status" style={{marginBottom:16}}>
+        {operation.isPending ? "Waiting for the scheduler…" : msg}
+      </p>}
+      <div className="mlops-table mlops-scheduler" role="region" aria-label="Scheduler history" tabIndex={0}>
         <div className="mlops-row mlops-head"><div>Started</div><div>Job</div><div>Trigger</div><div className="tabular">Dur</div><div>Version</div><div>Status</div></div>
-        {historyNote && (<div className="mlops-row"><div style={{ color: history.isError ? "var(--danger, #EF4444)" : "var(--muted)" }}>{historyNote}</div></div>)}
+        {historyNote && (<div className="mlops-row mlops-message"><div style={{ color: historyFailed ? "var(--danger, #EF4444)" : "var(--muted)" }}>{historyNote}</div></div>)}
         {!history.isError && items.map((r) => (
           <div key={r.id} className="mlops-row">
-            <div style={{ fontSize: 11, color: "var(--muted)" }}>{new Date(r.started_at).toLocaleString()}</div>
-            <div className="mono" style={{ fontSize: 11 }}>{r.job_name}</div>
-            <div style={{ color: "var(--muted)", fontSize: 12 }}>{r.trigger_source}</div>
-            <div className="tabular">{r.duration_sec != null ? r.duration_sec.toFixed(1) + "s" : "-"}</div>
-            <div className="mono" style={{ fontSize: 11 }}>{r.model_version ?? "-"}</div>
-            <div><span className="pill" style={{ color: r.status === "success" ? "var(--planet)" : "var(--danger, #EF4444)", background: r.status === "success" ? "rgba(47,224,166,0.12)" : "rgba(239,68,68,0.12)" }}>{r.status}</span></div>
+            <div data-label="Started" style={{ fontSize: 11, color: "var(--muted)" }}>{new Date(r.started_at).toLocaleString()}</div>
+            <div data-label="Job" className="mono">{r.job_name || "—"}</div>
+            <div data-label="Trigger">{r.trigger_source || "—"}</div>
+            <div className="tabular" data-label="Time">{duration(r.duration_sec)}</div>
+            <div data-label="Version" className="mono">{r.model_version || "—"}</div>
+            <div data-label="Status"><span className="pill" data-state={r.status}>{r.status}</span></div>
           </div>
         ))}
       </div>

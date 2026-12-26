@@ -21,6 +21,9 @@ describe("SHAP explain in mock mode", () => {
     });
 
     // The mock previously returned features/name/shap, none of which this page reads.
+    expect(data.prediction).toBe(0.723);
+    expect(data.base_value).toBe(0.5);
+    expect(data.top_contributions[0].shap_value).toBe(0.084);
     expect(Array.isArray(data.top_contributions)).toBe(true);
     expect(data.top_contributions.length).toBeGreaterThan(0);
     for (const c of data.top_contributions) {
@@ -43,6 +46,8 @@ describe("SHAP explain in mock mode", () => {
   });
 
   it("renders the waterfall after picking a preset", async () => {
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: vi.fn(() => "blob:test") });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: vi.fn() });
     const user = userEvent.setup();
     renderWithQuery(<ExplainPage />);
 
@@ -54,9 +59,9 @@ describe("SHAP explain in mock mode", () => {
 
     // Rows are keyed by contribution.feature, so this only renders if the mock
     // returns top_contributions with a feature field.
-    await waitFor(() => expect(screen.getByText("co2_reduction")).toBeInTheDocument(), {
+    await waitFor(() => expect(screen.getByText("Annual CO₂ reduction")).toHaveAttribute("title", "co2_reduction"), {
       timeout: 3000,
     });
-    expect(screen.getByText("social_impact")).toBeInTheDocument();
+    expect(screen.getByText("Social impact")).toHaveAttribute("title", "social_impact");
   });
 });

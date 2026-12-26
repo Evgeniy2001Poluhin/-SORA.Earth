@@ -22,8 +22,11 @@ test('revocation: a blocked specialist\'s next save ends the session and writes 
   const idsBefore = await getHistoryIds(baseURL!, adminToken);
   const logBefore = await countPredictionLog(baseURL!, adminToken);
 
-  const saveAuth: Array<string | undefined> = [];
-  page.on('request', (req) => { if (isSaveRequest(req)) saveAuth.push(req.headers()['authorization']); });
+  // Keep the exact match, but never include the header value in assertion diffs.
+  const ownerAuthorized: boolean[] = [];
+  page.on('request', req => {
+    if (isSaveRequest(req)) ownerAuthorized.push(req.headers()['authorization'] === `Bearer ${tokenA}`);
+  });
 
   await blockUser(baseURL!, adminToken, userId);
 
@@ -34,14 +37,17 @@ test('revocation: a blocked specialist\'s next save ends the session and writes 
   const notice = page.locator('.session-notice');
   await expect(notice).toHaveText('Your session has expired. Sign in again. Sign in');
   await expect(notice).toHaveAttribute('role', 'alert');
-  await expect(notice.getByRole('link', { name: 'Sign in', exact: true })).toHaveAttribute('href', '/login?next=%2Fevaluate');
-  expect(await sessionToken(page)).toBeNull();
+  const recovery = notice.getByRole('link', { name: 'Sign in', exact: true });
+  await expect(recovery).toHaveAttribute('href', '/login?next=%2Fevaluate');
+  await expect(recovery).toBeInViewport({ ratio: 1 });
+  await expect(recovery).toBeFocused();
+  expect((await sessionToken(page)) === null, 'revocation must clear the session').toBe(true);
   await expect(page.locator('.shell-user')).toHaveCount(0);
   await expect(saveButton(page)).toHaveCount(0);
 
   // No anonymous retry: one save request, and it carried A's Bearer.
   await page.waitForTimeout(2000);
-  expect(saveAuth).toEqual([`Bearer ${tokenA}`]);
+  expect(ownerAuthorized, 'exactly one save with the original session').toEqual([true]);
 
   // The refused save wrote nothing.
   expect(await getHistoryIds(baseURL!, adminToken)).toEqual(idsBefore);

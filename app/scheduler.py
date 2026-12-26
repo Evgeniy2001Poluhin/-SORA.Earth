@@ -908,7 +908,7 @@ def scheduled_pretrain_forecast_models():
         # One session for the whole function would fix the lost reference and
         # replace it with a read transaction held open across LSTM and Prophet
         # training. Reading is separated from training instead.
-        from app.services.forecasting.data_loader import load_time_series
+        from app.services.forecasting.data_loader import InvalidSeriesValue, load_time_series
 
         with SessionLocal() as read_db:
             # The precheck counts what the loader will read: public rows. A
@@ -922,10 +922,15 @@ def scheduled_pretrain_forecast_models():
                 logger.info("Forecast pretrain: insufficient data (%d rows)", len(rows) if rows else 0)
                 return {"status": "skipped", "reason": "insufficient_data"}
 
-            series_by_metric = {
-                metric_name: load_time_series(read_db, metric_name)
-                for metric_name in PRETRAIN_METRICS
-            }
+            series_by_metric = {}
+            invalid_metrics = []
+            for metric_name in PRETRAIN_METRICS:
+                try:
+                    series_by_metric[metric_name] = load_time_series(read_db, metric_name)
+                except InvalidSeriesValue:
+                    # An invalid source must not enter any fit or suppress other metrics.
+                    invalid_metrics.append(metric_name)
+                    logger.warning("Forecast pretrain: unsupported input scale for %s", metric_name)
         # Read transaction closed. Nothing below holds a database connection
         # while a model is being fitted.
 
@@ -1061,6 +1066,9 @@ def scheduled_pretrain_forecast_models():
                     pass  # Don't fail if logging fails
 
         result = {"status": "ok", "metrics_trained": metrics_trained}
+        if invalid_metrics:
+            result["status"] = "partial" if metrics_trained else "error"
+            result["invalid_metrics"] = invalid_metrics
         logger.info("Forecast pretrain complete: %s", result)
         return result
     except Exception as e:

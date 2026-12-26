@@ -11,6 +11,8 @@ appended a job, by union. The union is right for added lines and wrong for a
 repeated key, and nothing in the ordinary toolchain distinguishes the two.
 """
 import pathlib
+import shutil
+import subprocess
 
 import pytest
 import yaml
@@ -90,3 +92,55 @@ def test_every_needs_names_a_job_that_exists(path):
         for dependency in ([needs] if isinstance(needs, str) else needs):
             assert dependency in jobs, \
                 f"{path.name}: job {name} needs {dependency!r}, which does not exist"
+
+
+def _ownership_steps():
+    workflow = next(path for path in WORKFLOWS if path.name == "ci.yml")
+    return yaml.safe_load(workflow.read_text())["jobs"]["e2e-ownership"]["steps"]
+
+
+def test_ownership_uploads_only_the_compact_report():
+    uploads = [s for s in _ownership_steps() if s.get("uses", "").startswith("actions/upload-artifact@")]
+    assert [s["with"]["path"] for s in uploads] == ["e2e/ownership/e2e-ownership-report.json"]
+    assert uploads[0]["if"] == "always()"
+    assert uploads[0]["with"]["if-no-files-found"] == "error"
+    assert not uploads[0].get("continue-on-error")
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="Linux workflow requires Bash")
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_ownership_browser_preserves_exit_without_printing_private_output(tmp_path, exit_code):
+    step = next(s for s in _ownership_steps() if s.get("id") == "ownership_browser")
+    assert not step.get("continue-on-error")
+    (tmp_path / "e2e/ownership").mkdir(parents=True)
+    # No package runner, network, browser or application. Limit PATH to the stub.
+    runner = tmp_path / "npx"
+    runner.write_text(
+        '#!/bin/sh\n[ "$*" = "playwright test" ] || exit 99\n'
+        'echo synthetic-private-stdout\necho synthetic-private-stderr >&2\n'
+        f'exit {exit_code}\n'
+    )
+    runner.chmod(0o700)
+    result = subprocess.run(
+        [shutil.which("bash"), "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path, env={"PATH": str(tmp_path), "RUNNER_TEMP": str(tmp_path)},
+        capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == exit_code
+    assert "synthetic-private" not in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("bash") or not shutil.which("tail"), reason="Requires Bash and tail")
+def test_ownership_timeout_keeps_backend_log_private(tmp_path):
+    startup = next(s for s in _ownership_steps() if s.get("name") == "Start backend with SPA")
+    (tmp_path / "tail").symlink_to(shutil.which("tail"))
+    # Simulate the failed health check after the log has been written.
+    stubs = "nohup() { echo synthetic-private-startup; }\ntimeout() { wait; return 124; }\n"
+    result = subprocess.run(
+        [shutil.which("bash"), "-eo", "pipefail", "-c", stubs + startup["run"]],
+        cwd=tmp_path, env={"PATH": str(tmp_path)}, capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 1
+    assert "synthetic-private-startup" in (tmp_path / "uvicorn.log").read_text()
+    assert "not ready" in result.stdout + result.stderr
+    assert "synthetic-private" not in result.stdout + result.stderr

@@ -1,0 +1,3 @@
+interface:
+  display_name: "SORA — проверка результатов пилота"
+  short_description: "Проверить наблюдения ESG-пилота и выводы по ним"

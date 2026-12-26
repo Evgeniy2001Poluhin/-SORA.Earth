@@ -59,7 +59,8 @@ export default function TourTooltip({
     border: "1px solid rgba(255,255,255,0.10)",
     borderRadius: 2,
     boxShadow: "0 40px 90px rgba(0,0,0,0.7)",
-    overflow: "hidden",
+    maxHeight: "calc(100dvh - 24px)",
+    overflow: "auto",
     fontFamily: "inherit",
   };
   const head: React.CSSProperties = {
@@ -72,7 +73,7 @@ export default function TourTooltip({
   };
   // Skip is a 40px target. The negative margins keep the header the size it was.
   const skip: React.CSSProperties = {
-    background: "none", border: "none", color: "#5d706a", fontSize: 17, cursor: "pointer",
+    background: "none", border: "none", color: "#aac4bb", fontSize: 17, cursor: "pointer",
     lineHeight: 1, width: 40, height: 40, padding: 0, display: "grid", placeItems: "center",
     margin: "-12px -15px -12px 0",
   };
@@ -103,7 +104,9 @@ export default function TourTooltip({
       </div>
       <div style={head}>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <div style={iconBox}><Svg d={ICONS[index]} /></div>
+          <div style={iconBox}><Svg d={step.target === '[data-tour="history"]'
+            ? <path d="M5 3h14v18H5zM9 8h6M9 12h6M9 16h4" />
+            : ICONS[index]} /></div>
           <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.16em", textTransform: "uppercase", color: "#6f8980" }}>
             {String(index + 1).padStart(2, "0")} / {String(size).padStart(2, "0")}
           </span>

@@ -9,7 +9,7 @@
  * `/api/v1/model/drift/mlflow-history` (app/api/drift.py, `drift_mlflow_history`).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 
 vi.mock("@/api/mock", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/mock")>();
@@ -171,6 +171,76 @@ describe("the timeline is not judged against a threshold the server never sent (
       "tags.baseline_id": "baseline-x", "params.drifted_features": "budget,co2",
     }],
   };
+
+  it.each(["history", "ks"])("removes only the stale %s report on failed refresh, then recovers", async target => {
+    let fail = false;
+    let recovered = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+      const history = urlOf(input).includes("/model/drift/mlflow-history");
+      if (fail && history === (target === "history")) return Response.json({ detail: "PRIVATE" }, { status: 503 });
+      const event = { ...ONE_EVENT.events[0], run_id: recovered ? "new-run-123" : "old-run-123" };
+      return Response.json(history ? { ...ONE_EVENT, events: [event] }
+        : ksWith({ ks_stat: recovered ? .38 : .26, p_value: .01, drift: true }));
+    });
+    const { container, queryClient } = renderWithQuery(<DriftTimeline />);
+    await waitFor(() => {
+      expect(container).toHaveTextContent("old-run-");
+      expect(container).toHaveTextContent("0.2600");
+    });
+    fail = true;
+    await act(async () => { await queryClient.refetchQueries(); });
+    await waitFor(() => expect(container).toHaveTextContent(target === "history"
+      ? "MLflow could not be queried" : "the test could not be run"));
+    expect(container).not.toHaveTextContent(target === "history" ? "old-run-" : "0.2600");
+    expect(container).toHaveTextContent(target === "history" ? "0.2600" : "old-run-");
+    expect(container).not.toHaveTextContent("PRIVATE");
+    fail = false;
+    recovered = true;
+    await act(async () => { await queryClient.refetchQueries(); });
+    await waitFor(() => {
+      expect(container).toHaveTextContent("new-run-");
+      expect(container).toHaveTextContent("0.3800");
+    });
+    expect(container).not.toHaveTextContent("old-run-");
+    expect(container).not.toHaveTextContent("0.2600");
+  });
+
+  it.each([
+    { count: 1, events: [] },
+    { count: 0, events: ONE_EVENT.events },
+    { count: 1, events: [null] },
+  ])("rejects inconsistent history without hiding the independent KS report ($count)", async payload => {
+    serve(ksWith({ ks_stat: .31, p_value: .1, drift: false }), { ...NO_EVENTS, ...payload });
+    const { container } = renderWithQuery(<DriftTimeline />);
+    await waitFor(() => expect(container).toHaveTextContent("0.3100"));
+    expect(container).toHaveTextContent("History data incomplete");
+    expect(container).not.toHaveTextContent("0 events");
+    expect(container).not.toHaveTextContent("01234567");
+  });
+
+  it("keeps the timeline available if a KS feature is null", async () => {
+    serve({ ...ksWith({}), features: { budget: null } }, ONE_EVENT);
+    const { container } = renderWithQuery(<DriftTimeline />);
+    await waitFor(() => {
+      expect(container).toHaveTextContent("incomplete feature report");
+      expect(container).toHaveTextContent("01234567");
+    });
+  });
+
+  it.each([[1.1, -2], [-.3, 1.5], [false, true], [" ", ""]])(
+    "suppresses impossible rates and counts (%s, %s)", async (score, count) => {
+      serve(ksWith({ ks_stat: -0.5, p_value: 1.5, drift: false }), {
+        ...ONE_EVENT,
+        events: [{ ...ONE_EVENT.events[0], "metrics.drift_score": score, "metrics.drifted_features_count": count }],
+      });
+      const { container } = renderWithQuery(<DriftTimeline />);
+      await waitFor(() => {
+        expect(tabularCells(runRow(container, "01234567")).map(v => v.textContent)).toEqual(["—", "—"]);
+        expect(tabularCells(ksRow(container, "budget")).map(v => v.textContent)).toEqual(["unavailable", "unavailable"]);
+        expect(ksRow(container, "budget")).toHaveTextContent("unknown");
+      });
+    },
+  );
 
   it("draws no 0.31 reference line", async () => {
     // The backend returns no threshold, and the drift timeline's trigger is

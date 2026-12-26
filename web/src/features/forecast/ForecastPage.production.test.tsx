@@ -11,7 +11,7 @@
  * Measured with a transport stub returning the early-return body.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -57,7 +57,7 @@ describe("ForecastPage confidence", () => {
     // Control: an unconditional dash would pass the test above.
     stubJson({
       history: [1, 2, 3, 4, 5].map((i) => ({ ds: `2026-09-0${i}`, y: 60 + i })),
-      forecast: [6, 7, 8].map((i) => ({ ds: `2026-09-0${i}`, yhat: 66 + i, yhat_lower: 60 + i, yhat_upper: 72 + i })),
+      forecast: forecastOf(6),
       model: "ensemble", metric: "score", confidence: "medium", metadata: null,
     });
     const { container } = renderPage();
@@ -66,10 +66,10 @@ describe("ForecastPage confidence", () => {
 });
 
 /** Calendar days 2026-09-DD, as the server writes `ds`. */
-const day = (i: number) => `2026-09-${String(i).padStart(2, "0")}`;
+const day = (i: number) => new Date(Date.UTC(2026, 8, i)).toISOString().slice(0, 10);
 const historyOf = (days: number[]) => days.map((i) => ({ ds: day(i), y: 60 + i }));
-const forecastOf = (days: number[]) =>
-  days.map((i) => ({ ds: day(i), yhat: 66 + i, yhat_lower: 60 + i, yhat_upper: 72 + i }));
+const forecastOf = (start: number) =>
+  Array.from({length: 30}, (_, i) => ({ ds: day(start + i), yhat: 70, yhat_lower: 65, yhat_upper: 75 }));
 
 describe("ForecastPage: what the numbers and labels claim", () => {
   beforeEach(() => {
@@ -80,7 +80,7 @@ describe("ForecastPage: what the numbers and labels claim", () => {
   // F063: a row is a calendar day (the server fills gaps), so say days, with dates.
   it("says how many calendar days the history spans, with both dates", async () => {
     stubJson({
-      history: historyOf([1, 2, 3, 4, 5]), forecast: forecastOf([6, 7, 8]),
+      history: historyOf([1, 2, 3, 4, 5]), forecast: forecastOf(6),
       model: "ensemble", metric: "score", confidence: "medium", metadata: null,
     });
     const { container } = renderPage();
@@ -92,7 +92,7 @@ describe("ForecastPage: what the numbers and labels claim", () => {
   // F064: the marker is the last history date, so it is not "now".
   it("labels the last-history marker with its date, not as now", async () => {
     stubJson({
-      history: historyOf([1, 2, 3, 4, 5]), forecast: forecastOf([6, 7, 8]),
+      history: historyOf([1, 2, 3, 4, 5]), forecast: forecastOf(6),
       model: "ensemble", metric: "score", confidence: "medium", metadata: null,
     });
     const { container } = renderPage();
@@ -111,7 +111,7 @@ describe("ForecastPage: what the numbers and labels claim", () => {
     ["no metadata at all", null, "model interval (model-based, coverage not validated)"],
   ])("names the band from the stated level (%s)", async (_case, metadata, expected) => {
     stubJson({
-      history: historyOf([1, 2, 3, 4, 5]), forecast: forecastOf([6, 7, 8]),
+      history: historyOf([1, 2, 3, 4, 5]), forecast: forecastOf(6),
       model: "ensemble", metric: "score", confidence: "medium", metadata,
     });
     const { container } = renderPage();
@@ -123,13 +123,28 @@ describe("ForecastPage: what the numbers and labels claim", () => {
   // F067: the backend's avg_ci_width is upper minus lower, the full width.
   it("shows a width of 10 as a width, never as ±10", async () => {
     stubJson({
-      history: historyOf([1, 2, 3, 4, 5]), forecast: forecastOf([6, 7, 8]),
+      history: historyOf([1, 2, 3, 4, 5]), forecast: forecastOf(6),
       model: "lstm", metric: "score", confidence: "medium",
       metadata: { mc_samples: 50, avg_ci_width: 10, max_ci_width: 12, seq_length: 14, autoregressive: true },
     });
     const { container } = renderPage();
+    fireEvent.click(screen.getByRole("button", {name: "LSTM"}));
     await waitFor(() => expect(container.textContent).toContain("Avg interval width"));
     expect(container.textContent).toContain("10.000");
     expect(container.textContent).not.toContain("±");
   });
+});
+
+it("does not render a chart or print the response for an invalid series", async () => {
+  stubJson({ model: "linear", history: [], forecast: [{ds:"2026-09-10", yhat:"bad", yhat_lower:3, yhat_upper:7}] });
+  renderWithQuery(<MemoryRouter><ForecastPage /></MemoryRouter>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Forecast unavailable");
+  expect(screen.getByRole("button",{name:"Retry"})).toBeEnabled();
+});
+
+it("shows a real zero in the forecast and omits unavailable weights", async () => {
+  stubJson({ model: "ensemble", metric: "score", history: historyOf([7,8,9]), forecast: forecastOf(10).map(p => ({...p,yhat:0,yhat_lower:0,yhat_upper:1})),metadata:{weights:{prophet:1}} });
+  const {container} = renderWithQuery(<MemoryRouter><ForecastPage /></MemoryRouter>);
+  await waitFor(() => expect(screen.getByText("+30d est").parentElement?.querySelector("b")).toHaveTextContent(/^0\.00$/));
+  expect(container.textContent).not.toContain("NaN");
 });

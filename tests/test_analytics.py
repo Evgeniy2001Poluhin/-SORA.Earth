@@ -67,6 +67,70 @@ class TestMonteCarlo:
 
 
 class TestModelCompare:
+    path = "/api/v1/analytics/model-compare"
+
+    @pytest.mark.parametrize("co2", [0, 0.25, 10000])
+    def test_compare_uses_the_submitted_project_in_both_formats(self, monkeypatch, co2):
+        from app import main
+        from app.api.analytics import ModelCompareRequest
+
+        captured = []
+        original = main.make_features
+
+        def features(project, **kwargs):
+            captured.append((project.budget, project.co2_reduction, project.social_impact, project.duration_months))
+            return original(project, **kwargs)
+
+        monkeypatch.setattr(main, "make_features", features)
+        short = dict(name="Check", budget=12345.25, co2_reduction=co2, social_impact=9,
+                     duration_months=36, region="France")
+        long = dict(project_name="Check", budget_usd="12345.25", co2_reduction_tons_per_year=str(co2),
+                    social_impact_score="9", project_duration_months="36", country="France")
+        outputs = []
+        for project in (long, short, {**short, **long}):
+            response = client.post(self.path, json=project)
+            assert response.status_code == 200
+            assert captured[-1] == (12345.25, co2, 9, 36)
+            assert ModelCompareRequest.model_validate(project).model_dump() == short
+            outputs.append(response.json())
+        assert len(captured) == 3
+        assert outputs[0] == outputs[1] == outputs[2]
+
+    @pytest.mark.parametrize("body", [
+        {"project": PROJECT}, {"projects": [PROJECT]}, [PROJECT],
+        {"name": "Check", "project_name": "Other"},
+        {"region": "France", "country": "Germany"},
+        {"budget": 12000, "budget_usd": 13000},
+        {"co2_reduction": 170, "co2_reduction_tons_per_year": 0},
+        {"social_impact": 5, "social_impact_score": 8},
+        {"duration_months": 24, "project_duration_months": 36},
+        {"social_impact": True}, {"project_duration_months": True},
+        {"co2_reduction": False}, {"co2_reduction_tons_per_year": None},
+        {"budget": 10**400}, {"budget_usd": 1e15},
+        {"budget_usd": "PRIVATE-VALUE"}, {"region": ["PRIVATE-VALUE"]},
+        {"co2_reduction": 10000.01}, {"co2_reduction_tons_per_year": "inf"},
+        {"duration_months": 1.5},
+    ])
+    def test_compare_refuses_invalid_or_conflicting_fields_without_echo(self, monkeypatch, body):
+        from app import main
+
+        def unexpected(*args, **kwargs):
+            pytest.fail("invalid inputs reached model features")
+
+        monkeypatch.setattr(main, "make_features", unexpected)
+        response = client.post(self.path, json=body)
+        assert response.status_code == 422
+        assert "PRIVATE-VALUE" not in response.text
+        assert '"input":' not in response.text
+
+    def test_compare_keeps_legacy_defaults_for_omitted_fields(self):
+        from app.api.analytics import ModelCompareRequest
+
+        assert ModelCompareRequest.model_validate({}).model_dump() == {
+            "name": "Test Project", "budget": 100000, "co2_reduction": 50,
+            "social_impact": 7, "duration_months": 24, "region": "Germany",
+        }
+
     def test_compare_returns_the_loaded_models(self):
         import app.main as main
 

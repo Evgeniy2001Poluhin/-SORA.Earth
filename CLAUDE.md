@@ -17,7 +17,7 @@ MLflow tracking, scheduled retraining.
 
 ```
 Product      SORA.Earth ESG platform -- this file and README.md.
-             In production, 168 published endpoints: 168 (path, method) pairs under /api/,
+             In production, 171 published endpoints: 171 (path, method) pairs under /api/,
              HEAD and OPTIONS excluded. Remaining work is a punch-list.
 
 Experiment   Environmental crisis analytics -- ROADMAP_ENV_CRISIS_2026.md. Phase 1
@@ -192,7 +192,7 @@ plus year and quarter. SHAP's TreeExplainer is built at startup; endpoints
 
 ### Database Schema
 
-Twenty SQLAlchemy models in `app/database.py`, with the table each creates (most
+Twenty-two SQLAlchemy models in `app/database.py`, with the table each creates (most
 plural, two not). Read from `__tablename__` and checked by
 `tests/test_docs_name_real_tables.py`, which also refuses SQL here naming a table
 no model creates. **Edit the code, then regenerate this; do not hand-edit the
@@ -218,6 +218,8 @@ table.**
 | `EnvironmentalObservation` | `environmental_observations` |
 | `EnvironmentalJobLog` | `environmental_job_log` |
 | `User` | `users` |
+| `CopilotChat` | `copilot_chats` |
+| `CopilotTurn` | `copilot_turns` |
 | `ProjectAccessEvent` | `project_access_events` |
 | `ProjectAccessTarget` | `project_access_targets` |
 

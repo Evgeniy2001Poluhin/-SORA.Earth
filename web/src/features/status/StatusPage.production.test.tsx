@@ -11,11 +11,12 @@
  * DOM cannot tell them apart -- the thrown TypeError is the only observable
  * difference, so that is what is asserted (as in MapPage.production.test).
  */
-import { act } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import StatusPage from "./StatusPage";
-import { renderWithQuery } from "@/test/utils";
+import { deferred, renderWithQuery, routeFetch } from "@/test/utils";
 import { stubJson, stubStatus } from "@/test/http";
 
 const ALL_UP = JSON.stringify({
@@ -67,6 +68,39 @@ function captureTypeErrors(): string[] {
 describe("StatusPage survives an unhealthy backend", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  afterEach(() => onlineManager.setOnline(true));
+
+  it.each([206, 200])("rejects a partial response with all four green checks (HTTP %i)", async status => {
+    routeFetch([["GET", "/api/v1/status/uptime", () => {
+      const r = new Response(ALL_UP, { status });
+      if (status === 200) r.headers.set("Content-Range", "bytes 0-99/300");
+      return r;
+    }]]);
+    const { queryByText, findByText } = renderWithQuery(<StatusPage />);
+    expect(await findByText("Status temporarily unavailable")).toBeTruthy();
+    expect(queryByText("All four core checks passed")).toBeNull();
+  });
+
+  it("removes all green checks when offline until the reconnect request succeeds", async () => {
+    const fresh = deferred<Response>();
+    let checks = 0;
+    routeFetch([["GET", "/api/v1/status/uptime", () =>
+      ++checks === 1 ? new Response(ALL_UP) : fresh.promise]]);
+    const { findByText, queryByText, queryAllByText } = renderWithQuery(<StatusPage />);
+    await findByText("All four core checks passed");
+    act(() => onlineManager.setOnline(false));
+    await findByText(/You are offline/);
+    expect(queryByText("All four core checks passed")).toBeNull();
+    expect(queryAllByText("Passed")).toHaveLength(0);
+    expect(checks).toBe(1);
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(checks).toBe(2));
+    expect(queryByText("All four core checks passed")).toBeNull();
+    fresh.resolve(new Response(ALL_UP));
+    await findByText("All four core checks passed");
+    expect(checks).toBe(2);
   });
 
   it("does not crash when /status/uptime answers 500 (its error body is not a status)", async () => {
@@ -142,14 +176,16 @@ describe("StatusPage does not keep saying operational after a failed refresh (F0
     );
     const { getByText, queryByText, container } = renderWithQuery(<StatusPage />);
     await settle();
-    expect(getByText("All systems operational")).toBeTruthy();
+    expect(getByText("All four core checks passed")).toBeTruthy();
 
     await tickRefresh();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(queryByText("All systems operational")).toBeNull();
+    expect(queryByText("All four core checks passed")).toBeNull();
     expect(getByText("Current status unknown")).toBeTruthy();
-    expect(container.textContent).toMatch(/Last successful check:/);
+    expect(container.textContent).toMatch(/Last response received/);
+    expect(container.querySelectorAll("tbody td")).toHaveLength(4);
+    expect(Array.from(container.querySelectorAll("tbody td")).every(td => td.textContent?.includes("Previously passed"))).toBe(true);
     // The last successful rows stay on the page, labelled, rather than vanishing.
     expect(getByText("API")).toBeTruthy();
   });
@@ -167,7 +203,7 @@ describe("StatusPage does not keep saying operational after a failed refresh (F0
     expect(getByText("Current status unknown")).toBeTruthy();
 
     await tickRefresh();
-    expect(getByText("All systems operational")).toBeTruthy();
+    expect(getByText("All four core checks passed")).toBeTruthy();
     expect(queryByText("Current status unknown")).toBeNull();
   });
 
@@ -177,12 +213,12 @@ describe("StatusPage does not keep saying operational after a failed refresh (F0
     await settle();
 
     expect(getByText("Status temporarily unavailable")).toBeTruthy();
-    expect(queryByText("All systems operational")).toBeNull();
+    expect(queryByText("All four core checks passed")).toBeNull();
   });
 });
 
 describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
-  it("shows a component with no ok field as Unknown, not as Down", async () => {
+  it("shows a component with no ok field as Unknown, not as Failed", async () => {
     stubJson({
       overall: "operational",
       components: [
@@ -194,9 +230,9 @@ describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
     const { findByText, getByText, queryByText } = renderWithQuery(<StatusPage />);
 
     expect(await findByText("Database")).toBeTruthy();
-    expect(getByText("● Unknown")).toBeTruthy();
-    expect(queryByText("● Down")).toBeNull();
-    expect(queryByText("All systems operational")).toBeNull();
+    expect(getByText("Unknown")).toBeTruthy();
+    expect(queryByText("Failed")).toBeNull();
+    expect(queryByText("All four core checks passed")).toBeNull();
     expect(getByText("Status incomplete")).toBeTruthy();
   });
 
@@ -214,11 +250,33 @@ describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
     const { findByText, getAllByText, queryByText } = renderWithQuery(<StatusPage />);
 
     expect(await findByText("ML Models")).toBeTruthy();
-    expect(getAllByText("● Unknown")).toHaveLength(2);
-    expect(queryByText("● Down")).toBeNull();
+    expect(getAllByText("Unknown")).toHaveLength(2);
+    expect(queryByText("Failed")).toBeNull();
   });
 
-  it("still renders a real false as Down, and the page as degraded", async () => {
+  it("explains probe scope and identifies the local receipt time", async () => {
+    stubJson(JSON.parse(ALL_UP));
+    const { findByRole, getByRole, container } = renderWithQuery(<StatusPage />);
+    const table = await findByRole("table", { name: "Latest service checks" });
+    expect(table).toHaveTextContent(/RandomForest/);
+    expect(table).toHaveTextContent(/at least 20 countries/i);
+    expect(table).toHaveTextContent(/freshness is not checked/i);
+    expect(getByRole("status")).toHaveTextContent("All four core checks passed");
+    expect(container.querySelector("time")?.getAttribute("datetime")).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(container).toHaveTextContent("Response received");
+  });
+
+  it("does not claim a provider outage when the country count check fails", async () => {
+    const data = JSON.parse(ALL_UP);
+    data.components[3].ok = false;
+    stubJson(data);
+    const { findByText } = renderWithQuery(<StatusPage />);
+    const row = (await findByText("External Data")).closest("tr");
+    expect(row).toHaveTextContent("Failed");
+    expect(row).not.toHaveTextContent("Down");
+  });
+
+  it("still renders a real false as Failed, and the page as degraded", async () => {
     stubJson({
       overall: "degraded",
       components: [
@@ -229,18 +287,71 @@ describe("StatusPage reads components[].ok as a boolean only (F054)", () => {
 
     const { findByText, getByText, queryByText } = renderWithQuery(<StatusPage />);
 
-    expect(await findByText("● Down")).toBeTruthy();
-    expect(getByText("Degraded performance")).toBeTruthy();
-    expect(queryByText("● Unknown")).toBeNull();
+    expect(await findByText("Failed")).toBeTruthy();
+    expect(getByText("Some checks failed")).toBeTruthy();
+    expect(queryByText("Unknown")).toBeNull();
   });
 
-  it("still renders real true values as Operational under the all-clear headline", async () => {
+  it.each([
+    ["api"],
+    ["api", "database", "models", "models"],
+    ["api", "database", "models", "__proto__"],
+    ["api", "database", "models", "external_data", "api"],
+  ].map(names => ({ names })))("does not give a green headline for $names", async ({ names }) => {
+    stubJson({ overall: "operational", components: names.map(component => ({ component, ok: true })) });
+    const { findByText, queryByText } = renderWithQuery(<StatusPage />);
+    expect(await findByText("Status incomplete")).toBeTruthy();
+    expect(queryByText("All four core checks passed")).toBeNull();
+  });
+
+  it("still renders real true values as Passed under the all-clear headline", async () => {
     stubJson(JSON.parse(ALL_UP));
 
     const { findAllByText, getByText, queryByText } = renderWithQuery(<StatusPage />);
 
-    expect(await findAllByText("● Operational")).toHaveLength(4);
-    expect(getByText("All systems operational")).toBeTruthy();
-    expect(queryByText("● Unknown")).toBeNull();
+    expect(await findAllByText("Passed")).toHaveLength(4);
+    expect(queryByText("All systems operational")).toBeNull();
+    expect(getByText(/Drift monitoring and the model registry/)).toBeTruthy();
+    expect(getByText("All four core checks passed")).toBeTruthy();
+    expect(queryByText("Unknown")).toBeNull();
+  });
+});
+
+describe("deadline on a live status refresh", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each(["headers", "body"])("drops stale green during stalled %s and accepts the next poll", async stage => {
+    vi.useFakeTimers();
+    const late = deferred<Response>();
+    const json = deferred<unknown>();
+    let pendingSignal: AbortSignal | undefined;
+    let count = 0;
+    routeFetch([["GET", "/api/v1/status/uptime", ({ init }) => {
+      if (++count !== 2) return new Response(ALL_UP);
+      pendingSignal = init.signal ?? undefined;
+      if (stage === "headers") return late.promise;
+      const response = new Response(ALL_UP);
+      vi.spyOn(response, "json").mockReturnValue(json.promise);
+      return response;
+    }]]);
+    const { getByText, queryByText } = renderWithQuery(<StatusPage />);
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(50);
+    expect(getByText("All four core checks passed")).toBeTruthy();
+    await advance(30_000);
+    expect(count).toBe(2);
+    expect(pendingSignal?.aborted).toBe(false);
+    await advance(10_000);
+    expect(pendingSignal?.aborted).toBe(true);
+    expect(queryByText("All four core checks passed")).toBeNull();
+    expect(getByText("Current status unknown")).toBeTruthy();
+    late.resolve(new Response(ALL_UP));
+    json.resolve(JSON.parse(ALL_UP));
+    await advance(50);
+    expect(getByText("Current status unknown")).toBeTruthy();
+    expect(count).toBe(2);
+    await advance(30_000);
+    expect(count).toBe(3);
+    expect(getByText("All four core checks passed")).toBeTruthy();
   });
 });

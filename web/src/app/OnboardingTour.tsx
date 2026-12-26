@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import TourTooltip from "./TourTooltip";
 import Joyride, {
+  ACTIONS,
   EVENTS,
   STATUS,
   type CallBackProps,
@@ -49,6 +50,13 @@ const STEPS: Step[] = [
   },
 ];
 
+const HISTORY_STEPS: Step[] = STEPS.map((step) => step.target === '[data-tour="copilot"]' ? {
+  ...step,
+  target: '[data-tour="history"]',
+  title: "Saved evaluations",
+  content: "Open History to revisit a saved evaluation, compare its variants or download its PDF report.",
+} : step);
+
 const ST = {
   options: {
     primaryColor: "#15B887",
@@ -91,16 +99,19 @@ const FLOATER_PROPS: Partial<FloaterProps> = {
  * only meaningful once the nav is laid out: the tour calls it when a step is
  * about to open and on resize, never during render.
  */
-function offScreenSteps(): boolean[] {
+function offScreenSteps(steps: Step[]): boolean[] {
   const viewport = {
     width: document.documentElement.clientWidth,
     height: document.documentElement.clientHeight,
   };
-  return STEPS.map((step) => {
+  return steps.map((step) => {
     const el = typeof step.target === "string" ? document.querySelector(step.target) : step.target;
     let rect: Rect | null = null;
     if (el) {
       const r = el.getBoundingClientRect();
+      // A link may be inside the viewport but clipped behind a nav arrow.
+      const nav = el.closest(".shell-nav")?.getBoundingClientRect();
+      if (nav && (r.left < nav.left || r.right > nav.right)) return true;
       rect = { left: r.left, top: r.top, width: r.width, height: r.height };
     }
     return resolvePlacement("bottom", rect, viewport) === "center";
@@ -111,7 +122,11 @@ function focusNext() {
   document.querySelector<HTMLElement>('[data-action="primary"]')?.focus({ preventScroll: true });
 }
 
-export default function OnboardingTour({ runSignal = 0 }: { runSignal?: number }) {
+export default function OnboardingTour({ runSignal = 0, showHistory = false }: {
+  runSignal?: number;
+  showHistory?: boolean;
+}) {
+  const availableSteps = showHistory ? HISTORY_STEPS : STEPS;
   // Whether the tour was already completed is known before the first paint,
   // so read it as lazy initial state rather than setting it from an effect.
   const [run, setRun] = useState(() => {
@@ -127,11 +142,11 @@ export default function OnboardingTour({ runSignal = 0 }: { runSignal?: number }
   }
 
   // Steps start on their own placement; measured before each step opens.
-  const [offScreen, setOffScreen] = useState<boolean[]>(() => STEPS.map(() => false));
+  const [offScreen, setOffScreen] = useState<boolean[]>(() => availableSteps.map(() => false));
   const measure = useCallback(() => {
-    const next = offScreenSteps();
+    const next = offScreenSteps(availableSteps);
     setOffScreen((prev) => (prev.every((v, i) => v === next[i]) ? prev : next));
-  }, []);
+  }, [availableSteps]);
 
   useEffect(() => {
     window.addEventListener("resize", measure);
@@ -139,8 +154,8 @@ export default function OnboardingTour({ runSignal = 0 }: { runSignal?: number }
   }, [measure]);
 
   const steps = useMemo(
-    () => STEPS.map((step, i) => (offScreen[i] ? { ...step, placement: "center" as const } : step)),
-    [offScreen],
+    () => availableSteps.map((step, i) => (offScreen[i] ? { ...step, placement: "center" as const } : step)),
+    [offScreen, availableSteps],
   );
 
   const cb = (d: CallBackProps) => {
@@ -151,12 +166,14 @@ export default function OnboardingTour({ runSignal = 0 }: { runSignal?: number }
     // mounts does nothing. Focus Next once the card is open, without scrolling.
     // Include the welcome card so keyboard focus cannot start behind its overlay.
     if (d.type === EVENTS.TOOLTIP) window.setTimeout(focusNext, 0);
-    if (([STATUS.FINISHED, STATUS.SKIPPED] as string[]).includes(d.status)) {
-      localStorage.setItem(KEY, "1");
+    // Joyride's default Escape/overlay action advances to the next step.
+    if (d.action === ACTIONS.CLOSE || d.status === STATUS.FINISHED || d.status === STATUS.SKIPPED) {
+      try { localStorage.setItem(KEY, "1"); } catch { /* Storage may be disabled. */ }
       setRun(false);
     }
   };
 
+  if (!run) return null;
   return (
     <Joyride
       steps={steps}

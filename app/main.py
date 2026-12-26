@@ -13,7 +13,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from app.rate_limit import limiter, rate_limit_handler, SlowAPIMiddleware, RateLimitExceeded
 from app.logging_config import setup_logging
 from app.middleware import MetricsMiddleware, METRICS
-from app.validators import ProjectInput
+from app.validators import ProjectInput, binary_probability
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 import pickle, numpy as np, math, os, json, logging, shap
@@ -402,7 +402,7 @@ app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), na
 # not fitted on, the probabilities stay in [0, 1], and every check passes.
 #
 # recover() runs here, once, at process start. It is not on the prediction path.
-from app.model_loader import load_champion
+from app.model_loader import Champion, load_champion
 
 _champion = load_champion(recover_first=True)
 rf_model = _champion.model
@@ -453,7 +453,9 @@ ENS_PATH = os.path.join(ROOT_DIR, "models", "ensemble_model.pkl")
 ensemble_model = None
 
 # v2 stacking model
+ensemble_model_v2_revision = None
 try:
+    import hashlib
     with open(os.path.join(ROOT_DIR, "models", "cat_encodings.json")) as _f:
         cat_encodings = json.load(_f)
     with open(os.path.join(ROOT_DIR, "models", "scaler_v2.pkl"), "rb") as _f:
@@ -462,6 +464,9 @@ try:
     _ens = os.path.join(ROOT_DIR, "models", "ensemble_model_v2.pkl")
     with open(_cal if os.path.exists(_cal) else _ens, "rb") as _f:
         ensemble_model_v2 = pickle.load(_f)
+        # Bind shared predictions to the exact file loaded, once at startup.
+        _f.seek(0)
+        ensemble_model_v2_revision = hashlib.file_digest(_f, "sha256").hexdigest()
     FEATURE_COLS_V2 = ["budget","co2_reduction","social_impact","duration_months",
                        "budget_per_month","co2_per_dollar","efficiency_score",
                        "impact_ratio","budget_efficiency","category_enc","region_enc",
@@ -553,7 +558,8 @@ nn_model = load_neural_network(NN_PATH)
 
 logger.info("SORA.Earth AI Platform started")
 
-explainer_shap = shap.TreeExplainer(rf_model)
+champion.explainer = shap.TreeExplainer(champion.model)
+explainer_shap = champion.explainer
 
 # ===== SHARED FUNCTIONS =====
 FEATURE_COLS = ["budget", "co2_reduction", "social_impact", "duration_months", "budget_per_month", "co2_per_dollar", "efficiency_score", "year", "quarter"]
@@ -566,7 +572,7 @@ FEATURE_COLS_BASE = ["budget", "co2_reduction", "social_impact", "duration_month
 # imports the real one from `app.mlflow_tracking` directly.
 
 
-def make_features(data):
+def make_features(data, *, feature_scaler=None):
     """Returns 9-feature DataFrame consistent with retrain feature_cols."""
     from datetime import datetime as _dt
     from app.scales import social_impact_to_model
@@ -605,7 +611,8 @@ def make_features(data):
         ],
     )
 
-    scaled = pd.DataFrame(scaler.transform(df9), columns=df9.columns)
+    transform = scaler if feature_scaler is None else feature_scaler
+    scaled = pd.DataFrame(transform.transform(df9), columns=df9.columns)
     return scaled[FEATURE_COLS]
 
 def make_features_xgb(data):
@@ -710,14 +717,8 @@ def _esg_components(budget, co2_reduction, social_impact, cb, rf):
     return (score_env, score_soc, score_eco)
 
 
-def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
-                  calculation_context_out=None):
-    """ESG score and the champion's success probability.
-
-    `provenance_out`, when a list, receives the identity of the model that
-    computed `success_probability`, taken together with the model itself before
-    the prediction -- not re-read afterwards, when a reload may have replaced it.
-    """
+def _project_scores(project, region_name: str, calculation_context_out=None):
+    """Apply the shared ESG formula and optionally record its calculation context."""
     rf = dict(REGIONAL_FACTORS.get(region_name, REGIONAL_FACTORS["Europe"]))
     try:
         from app.country_benchmarks import BENCHMARKS, GLOBAL_AVG, RETRIEVED, SOURCES
@@ -755,7 +756,9 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
             })
         values.append({
             "name": "regional_factors",
-            "value": dict(rf),
+            # Record exactly the multipliers read by _esg_components.
+            # The regional catalogue also contains unused configuration.
+            "value": {key: rf[key] for key in ("env_mult", "soc_mult", "eco_mult")},
             "unit": None,
             "source": "SORA.Earth methodology",
             "series": None,
@@ -782,10 +785,44 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
     )
 
     total = round((score_env * 0.4 + score_soc * 0.3 + score_eco * 0.3) * duration_factor * 100, 2)
-    total = min(total, 100.0)
-    features_scaled = make_features(project)
-    model, current = rf_model, champion
-    success_prob = round(float(model.predict_proba(features_scaled)[0][1]) * 100, 2)
+    return min(total, 100.0), (score_env, score_soc, score_eco), cb, rf
+
+
+def calculate_esg_score(project, region_name: str = "Europe") -> float:
+    """Return the formula score without computing probabilities or recommendations."""
+    total, _, _, _ = _project_scores(project, region_name)
+    return total
+
+
+def _project_probability_pct(model, features) -> float:
+    try:
+        return round(binary_probability(model, features) * 100, 2)
+    except ValueError:
+        raise HTTPException(503, "Model probability unavailable", headers={"Cache-Control": "private, no-store"}) from None
+
+
+def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
+                  calculation_context_out=None, *, model_snapshot: Champion | None = None):
+    """ESG score and the champion's success probability.
+
+    `provenance_out`, when a list, receives the identity of the model that
+    computed `success_probability`, taken together with the model itself before
+    the prediction -- not re-read afterwards, when a reload may have replaced it.
+    Scenario comparisons can pass one model_snapshot for all their probabilities.
+    """
+    from app.services.evaluation_provenance import format_project_number
+
+    total, (score_env, score_soc, score_eco), cb, rf = _project_scores(
+        project, region_name, calculation_context_out
+    )
+    if model_snapshot is None:
+        model, current = rf_model, champion
+    else:
+        model, current = model_snapshot.model, model_snapshot
+    # Use the captured model's own scaler when its provenance is known.
+    feature_scaler = current.scaler if current is not None and current.model is model else None
+    features_scaled = make_features(project, feature_scaler=feature_scaler)
+    success_prob = _project_probability_pct(model, features_scaled)
     if provenance_out is not None:
         provenance_out.append(model_identity(model, current))
 
@@ -793,7 +830,7 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
     region   = getattr(project, "region",   "Europe")
     if ensemble_model_v2 is not None:
         feats_v2 = make_features_v2(project, category, region)
-        success_prob_v2 = round(float(ensemble_model_v2.predict_proba(feats_v2)[0][1]) * 100, 2)
+        success_prob_v2 = _project_probability_pct(ensemble_model_v2, feats_v2)
     else:
         success_prob_v2 = success_prob
 
@@ -808,7 +845,7 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
                 target_co2 = t
                 break
         if target_co2 is not None:
-            recommendations.append(f"Increase CO2 reduction from {project.co2_reduction:.0f} to {target_co2}+ t/yr to reach a Strong environmental rating")
+            recommendations.append(f"Increase CO2 reduction from {format_project_number(project.co2_reduction)} to {target_co2}+ t/yr to reach a Strong environmental rating")
         else:
             s_env_max, _, _ = _esg_components(project.budget, 500, project.social_impact, cb, rf)
             country_name = getattr(project, "region", None) or "this country"
@@ -823,7 +860,7 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
                 target_si = t
                 break
         if target_si is not None:
-            recommendations.append(f"Raise social impact from {project.social_impact:g} to {target_si}+ to reach a Strong social rating (community engagement, job creation programs)")
+            recommendations.append(f"Raise social impact from {format_project_number(project.social_impact)} to {target_si}+ to reach a Strong social rating (community engagement, job creation programs)")
         else:
             _, s_soc_max, _ = _esg_components(project.budget, project.co2_reduction, 10, cb, rf)
             country_name = getattr(project, "region", None) or "this country"
@@ -852,7 +889,7 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
             # Verify the target
             _, _, s_eco_verify = _esg_components(target_budget, project.co2_reduction, project.social_impact, cb, rf)
             if s_eco_verify >= 0.7:
-                recommendations.append(f"Increase budget from ${project.budget:,.0f} to ${target_budget:,.0f}+ to reach a Strong economic rating")
+                recommendations.append(f"Increase budget from ${format_project_number(project.budget)} to ${target_budget:,.0f}+ to reach a Strong economic rating")
             else:
                 # Should not happen, but fall back to unreachable
                 country_name = getattr(project, "region", None) or "this country"
@@ -862,19 +899,18 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
             country_name = getattr(project, "region", None) or "this country"
             recommendations.append(f"A Strong economic rating (70) is out of reach in {country_name}: at any budget the score is capped at {s_eco_max * 100:.1f}, set by the country's GDP per capita")
 
-    # Other recommendations unchanged
+    # Scores below 50 trigger extra advice. The High risk threshold is 40.
+    risk_level = "Low" if total >= 75 and success_prob >= 70 else ("Medium" if total >= 40 else "High")
     if project.duration_months > 36:
         recommendations.append(f"Duration of {project.duration_months} months applies a penalty. Consider splitting into phases under 36 months")
     elif project.duration_months < 6:
         recommendations.append("Very short timeline may limit impact. Consider extending to 6-12 months")
     if total < 50:
-        recommendations.append("⚠️ High risk: focus on CO2 reduction and social impact as priority improvements")
-    elif total >= 75 and success_prob >= 70:
+        recommendations.append(f"{risk_level} risk. Prioritize improvements to CO2 reduction and social impact.")
+    elif risk_level == "Low":
         recommendations.append("[OK] Strong ESG profile: a candidate for assessment against green bond standards")
     if not recommendations:
         recommendations.append("Strong project across all ESG dimensions — consider scaling up")
-
-    risk_level = "Low" if total >= 75 and success_prob >= 70 else ("Medium" if total >= 40 else "High")
 
     result = {
         "total_score": total,
@@ -1189,7 +1225,7 @@ def _favicon():
     return _RR(url="/favicon.svg", status_code=302)
 
 # ===== SORA_SPA_MOUNT =====
-from fastapi.staticfiles import StaticFiles
+from app.spa_assets import SpaAssets
 from fastapi.responses import FileResponse
 from fastapi import HTTPException
 from pathlib import Path as _P
@@ -1201,7 +1237,7 @@ _SPA_INDEX = _SPA_DIR / "index.html"
 _SPA_ASSETS = _SPA_DIR / "assets"
 
 if _SPA_ASSETS.exists():
-    app.mount("/assets", StaticFiles(directory=_SPA_ASSETS), name="spa_assets")
+    app.mount("/assets", SpaAssets(directory=_SPA_ASSETS), name="spa_assets")
 
 if _SPA_INDEX.exists():
     @app.get("/{spa_path:path}", include_in_schema=False)

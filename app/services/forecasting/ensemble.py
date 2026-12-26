@@ -1,28 +1,22 @@
 """Ensemble forecaster with auto-weighting and cold-start handling."""
 
 import logging
+import math
+from datetime import date
+from numbers import Real
 import numpy as np
 import pandas as pd
 from typing import Dict, Optional
 
-from .base import BaseForecastModel, ForecastResult
+from .base import (
+    BaseForecastModel, ForecastResult, LSTM_MIN_ROWS, observed_sample_count,
+    observed_series, verify_prediction,
+)
 from .lstm import LSTMForecaster
 from .prophet import ProphetForecaster
 from .linear import LinearTrendForecaster
 
 log = logging.getLogger(__name__)
-
-LSTM_MIN_ROWS = 33  # seq_length(14) + max_lag(14) + buffer(5) = 33
-# Feature engineering drops ~14 rows (for t-14 lag via dropna)
-# Then need seq_length=14 rows for sequences
-# Math: 33 samples - 14 (dropna) = 19 rows, 19 - 14 (seq) = 5 sequences (minimum viable)
-# Currently: 13 unique days → ~28 after interpolation → below threshold (correct behavior)
-
-
-def observed_sample_count(df: pd.DataFrame) -> int:
-    """Count evidence, not interpolated dates; legacy frames have no mask."""
-    return int(df["is_observed"].sum()) if "is_observed" in df.columns else len(df)
-
 
 class EnsembleForecaster(BaseForecastModel):
     """Ensemble model with intelligent auto-weighting and cold-start strategy.
@@ -93,6 +87,7 @@ class EnsembleForecaster(BaseForecastModel):
         self.linear = LinearTrendForecaster()
         self.weights = {"lstm": 0.5, "prophet": 0.5}  # Initial default
         self._active_models: list[tuple[str, BaseForecastModel]] = []
+        self._last_day: date | None = None
 
     def fit(self, df: pd.DataFrame, target_col: str, **kwargs) -> None:
         """Fit models with cold-start aware strategy.
@@ -138,10 +133,10 @@ class EnsembleForecaster(BaseForecastModel):
         # Both frames carry only ds and the target: the provenance column must
         # not reach a model as if it were a feature.
         dense_df = df[["ds", target_col]]
-        observed_df = (df.loc[df["is_observed"], ["ds", target_col]]
-                       if "is_observed" in df.columns else dense_df)
+        observed_df = observed_series(df, target_col)
 
         self._active_models = []
+        self._last_day = pd.Timestamp(df["ds"].max()).date() if not df.empty else None
 
         # Cold-start: very small data — augment for Prophet, always include LinearTrend
         if n_samples < 10:
@@ -311,17 +306,34 @@ class EnsembleForecaster(BaseForecastModel):
             RuntimeError: If all models fail
         """
         predictions = []
+        weights = dict(self.weights)
+        if self._last_day is None:
+            raise RuntimeError("No fitted forecast origin")
+        expected = {"lstm": "LSTM", "prophet": "Prophet", "linear": "LinearTrend"}
+        if any(name not in expected or not isinstance(w, Real) or isinstance(w, bool)
+               or not math.isfinite(w) or not 0 <= w <= 1 for name, w in weights.items()):
+            raise ValueError("Invalid ensemble weights")
+        if sum(weights.values()) > 1 + 1e-9:
+            raise ValueError("Excess ensemble weight")
 
+        seen = set()
         for name, model in self._active_models:
-            weight = self.weights.get(name, 0.0)
-            if weight <= 0:
+            if name in seen or name not in expected:
+                raise ValueError("Unexpected ensemble member")
+            seen.add(name)
+            weight = weights.get(name, 0.0)
+            if weight == 0:
                 continue
             try:
                 forecast = model.predict(horizon)
-                predictions.append((weight, name, forecast))
-                log.debug(f"{name} predict success, weight={weight}")
             except Exception as e:
                 log.warning(f"{name} predict failed: {e}")
+                continue
+
+            # A missing forecast can be omitted. An inconsistent result must
+            # invalidate the mix before NumPy can broadcast or align by index.
+            verify_prediction(forecast, expected[name], self._last_day, horizon)
+            predictions.append((weight, name, forecast))
 
         if not predictions:
             raise RuntimeError("All ensemble models failed during prediction")
@@ -332,8 +344,7 @@ class EnsembleForecaster(BaseForecastModel):
         yhat_lower = sum(w * np.array(f.yhat_lower) for w, _, f in predictions) / total_weight
         yhat_upper = sum(w * np.array(f.yhat_upper) for w, _, f in predictions) / total_weight
 
-        # Use dates from first available forecast
-        dates = predictions[0][2].dates
+        dates = list(predictions[0][2].dates)
 
         # Weighted confidence score
         confidence_map = {"high": 3, "medium": 2, "low": 1}
@@ -359,7 +370,7 @@ class EnsembleForecaster(BaseForecastModel):
             model_version="1.0",
             confidence=confidence,
             metadata={
-                "weights": self.weights,
+                "weights": weights,
                 "models_used": models_used,
                 "total_weight": float(total_weight),
                 "interval_level": None,

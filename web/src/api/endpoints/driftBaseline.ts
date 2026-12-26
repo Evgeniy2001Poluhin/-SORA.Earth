@@ -1,4 +1,4 @@
-import { api } from "../client";
+import { api, postCalculation } from "../client";
 import type { DriftBaselineStatus, DriftBaselineFitResponse, DriftSimulateResponse } from "../types";
 import { isMock } from "../mock";
 export type MlflowDriftEvent={run_id:string;start_time:string;experiment_id?:string;"metrics.drift_score"?:number;"metrics.drifted_features_count"?:number;"metrics.n_samples_ref"?:number;"metrics.n_samples_cur"?:number;"tags.baseline_id"?:string;"params.drifted_features"?:string;};
@@ -38,7 +38,7 @@ export const driftBaselineApi={
    *  an unauthenticated caller named any path on the server and got back its
    *  row count and per-column statistics (GHSA-2xr2-4767-23gm). The parameter
    *  is gone from the handler and no longer sent. */
-  fit:()=>isMock?delay<DriftBaselineFitResponse>({status:"fitted",n_samples:734,features:["budget","co2_reduction","social_impact","duration_months"]}):api<DriftBaselineFitResponse>("/mlops/drift/baseline/fit",{method:"POST"}),
+  fit:()=>isMock?delay<DriftBaselineFitResponse>({status:"fitted",n_samples:734,features:["budget","co2_reduction","social_impact","duration_months"]}):postCalculation<DriftBaselineFitResponse>("/mlops/drift/baseline/fit", undefined),
   remove:()=>isMock?delay({status:"removed"}):api<{status:string}>("/mlops/drift/baseline",{method:"DELETE"}),
   simulate:(mode:"stable"|"drift"|"custom",n=50,shift?:number)=>{
     if(isMock)return delay<DriftSimulateResponse>({status:"simulated",mode,shift_sigma:shift??(mode==="drift"?2:0),shifts:{},observations:n,reason_code:null});

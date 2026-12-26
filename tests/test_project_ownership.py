@@ -191,6 +191,8 @@ def _ids(response):
 
 def _csv_ids(response):
     assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers.get("X-Sora-CSV-Bytes") == str(len(response.content))
     lines = response.text.strip().splitlines()
     assert lines[0].startswith("ID,"), lines[0]
     return {int(line.split(",", 1)[0]) for line in lines[1:]}
@@ -293,6 +295,19 @@ def test_the_owner_is_the_token_not_anything_the_request_says(client, world):
 
 
 # --------------------------------------------- 6-8: who reads which rows
+
+
+def test_export_size_counts_utf8_bytes_and_empty_history(client, world, make_account):
+    name = "Ветряной парк, этап 2"
+    own, _ = world.add_pilot(world.people.a, name=name)
+    response = client.get("/api/v1/export/csv", headers=H(world.people.a))
+    assert name.encode("utf-8") in response.content
+    assert len(response.content) > len(response.text)
+    assert _csv_ids(response) == {world.a_eval, own}
+
+    empty = client.get("/api/v1/export/csv", headers=H(make_account(prefix="empty-csv")))
+    assert _csv_ids(empty) == set()
+    assert len(empty.content.splitlines()) == 1
 
 
 def test_a_specialist_reads_only_their_own_rows(client, world):
@@ -704,6 +719,36 @@ def test_compare_periods_counts_public_rows_only(world):
         compare_periods()
     assert refused.value.status_code == 400
     assert refused.value.detail == "Not enough data"
+
+
+def test_forecast_rejects_bad_public_scale_but_ignores_private_percentages(client, world, monkeypatch):
+    from app.api import forecast as forecast_api
+
+    path = "/api/v1/forecast?metric=prob&horizon=1&model=linear"
+    headers = H(world.people.a)
+    fitted = []
+
+    def known_line(x, y, degree):
+        fitted.append(list(y))
+        return [0.1, 0.4]
+
+    monkeypatch.setattr(forecast_api.np, "polyfit", known_line)
+    # This fixture starts with unscaled percentage values in its legacy rows.
+    refused = client.get(path, headers=headers)
+    assert refused.status_code == 503
+    assert refused.json()["detail"]["reason_code"] == "invalid_forecast_scale"
+    assert not fitted
+
+    with world.Session.begin() as s:
+        for record_id, fraction in zip(world.legacy, (0.4, 0.5, 0.6)):
+            s.get(Evaluation, record_id).success_probability = fraction
+
+    for actor in (world.people.a, world.people.admin):
+        response = client.get(path, headers=H(actor))
+        assert response.status_code == 200
+        assert [p["y"] for p in response.json()["history"]] == [0.4, 0.5, 0.6]
+        assert response.json()["forecast"][0]["yhat"] == 0.7
+    assert fitted == [[0.4, 0.5, 0.6]] * 2
 
 
 def test_the_forecast_series_is_built_from_public_rows(world):
@@ -1235,6 +1280,56 @@ def test_save_time_is_explicit_in_history_pdf_and_csv(client, world):
         assert f"Saved at: {expected}" in content
 
 
+@pytest.mark.parametrize("risk, legacy_advice, conflict", [
+    ("MEDIUM", True, True),
+    (" med ", True, True),
+    ("Low", True, True),
+    ("High", True, False),
+    ("Medium", False, False),
+    (None, True, False),
+])
+def test_legacy_risk_warning_preserves_original_evidence(
+    client, world, monkeypatch, risk, legacy_advice, conflict
+):
+    from io import BytesIO
+    from pypdf import PdfReader
+    from app import main
+
+    def no_inference(*args, **kwargs):
+        raise AssertionError("an archived assessment must not be recalculated")
+
+    monkeypatch.setattr(main, "calculate_esg", no_inference)
+    recommendation = "Review budget; " + (
+        "High risk: focus on CO2 reduction and social impact as priority improvements"
+        if legacy_advice else "High risk: check supply chain delays"
+    )
+    with world.Session.begin() as session:
+        record = session.get(Evaluation, world.a_eval)
+        record.risk_level = risk
+        record.recommendation = recommendation
+
+    path = f"/api/v1/history/{world.a_eval}"
+    headers = H(world.people.a)
+    detail = client.get(path, headers=headers)
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["risk_level"] == risk
+    assert body["recommendation"] == recommendation
+    pdf = client.get(path + "/report.pdf", headers=headers)
+    assert pdf.status_code == 200
+    pages = PdfReader(BytesIO(pdf.content)).pages
+    text = " ".join(" ".join(page.extract_text() for page in pages).split())
+    assert recommendation in text
+    assert ("Stored risk and recommendation disagree" in text) is conflict
+    assert body.get("risk_advice_conflict", False) is conflict
+    if not conflict:
+        assert "risk_advice_conflict" not in body
+    assert client.get(path + "/report.pdf", headers=H(world.people.b)).status_code == 404
+    with world.session() as session:
+        record = session.get(Evaluation, world.a_eval)
+        assert (record.risk_level, record.recommendation) == (risk, recommendation)
+
+
 def test_saved_pdf_does_not_recompute_and_matches_history(client, world, monkeypatch):
     import app.main as main
     from pypdf import PdfReader
@@ -1329,6 +1424,33 @@ def test_saved_pdf_openapi_declares_binary_document(client):
 
 
 # ------------------------------------------------- history filter by risk
+
+
+@pytest.mark.parametrize("country, expected", [
+    ("Germany", "High"), ("Sweden", "Medium"), ("France", "Medium"),
+])
+def test_risk_agrees_across_advice_saved_assessment_and_pdf(client, world, country, expected):
+    from io import BytesIO
+    from pypdf import PdfReader
+
+    headers = H(world.people.a)
+    payload = dict(PROJECT, region=country, budget=100_000, co2_reduction=50, social_impact=5)
+    response = client.post("/api/v1/evaluate?save=true", json=payload, headers=headers)
+    assert response.status_code == 201
+    saved = response.json()
+    assert saved["total_score"] < 50
+    assert saved["risk_level"] == expected
+    path = f"/api/v1/history/{saved['evaluation_id']}"
+    detail = client.get(path, headers=headers)
+    assert detail.status_code == 200
+    record = detail.json()
+    assert record["risk_level"] == expected
+    pdf = client.get(path + "/report.pdf", headers=headers)
+    assert pdf.status_code == 200
+    text = " ".join(" ".join(page.extract_text() for page in PdfReader(BytesIO(pdf.content)).pages).split())
+    assert f"Risk: {expected}" in text
+    for advice in (text, record["recommendation"], " ".join(saved["recommendations"])):
+        assert re.findall(r"\b(High|Medium|Low) risk\b", advice) == [expected]
 
 
 def test_a_save_stores_one_of_the_three_risk_names(client, world, make_account):

@@ -7,8 +7,8 @@
  * a Bearer, so the server could not refuse it either. And every sign-in went to
  * /mlops, whatever the role.
  */
-import { describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -57,11 +57,22 @@ describe("the rule", () => {
     expect(landingPath(ANALYST, "//evil.example/")).toBe("/");
     expect(landingPath(ANALYST, "https://evil.example/")).toBe("/");
     expect(landingPath(ANALYST, "/login")).toBe("/");
+    for (const path of ["/Login/", "/x/../login", "/x/..//LOGIN/?next=%2Fhistory"]) {
+      expect(safeReturnTo(path)).toBeNull();
+      expect(landingPath(ANALYST, path)).toBe("/");
+    }
     expect(safeReturnTo("/\\evil.example")).toBeNull();
   });
 });
 
 describe("the route guard", () => {
+  it("offers a guest a sign-in path instead of requesting private history", async () => {
+    const stub = routeFetch([], () => jsonResponse({}));
+    renderApp("/history", <App />);
+    expect(await screen.findByRole("link", { name: /Sign in to open history/ })).toHaveAttribute("href", "/login?next=%2Fhistory");
+    expect(callsOf(stub).some(c => c.url.includes("/history"))).toBe(false);
+  });
+
   it("refuses /copilot to a specialist before the page mounts or sends anything", async () => {
     const stub = routeFetch([], () => jsonResponse({}));
     seedSession(SPECIALIST_A, "tok-a");
@@ -69,7 +80,9 @@ describe("the route guard", () => {
 
     expect(await screen.findByText("Not available for your role")).toBeInTheDocument();
     expect(screen.queryByText(/Why this/)).not.toBeInTheDocument();
-    await new Promise((r) => setTimeout(r, 50));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
     expect(callsOf(stub).some((c) => c.url.includes("/copilot") || c.url.includes("/predict/explain"))).toBe(false);
   });
 
@@ -77,11 +90,41 @@ describe("the route guard", () => {
     routeFetch([], () => jsonResponse({ sessions: [] }));
     seedSession(ANALYST, "tok-ana");
     renderApp("/copilot", <App />);
+    // The analyst reaches the actual lazy page, unlike a refused route.
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect(await screen.findByText(/Why this/)).toBeInTheDocument();
   });
 });
 
 describe("signing in", () => {
+  it.each([
+    [401, "Could not sign in. Check your username and password."],
+    [429, "Too many sign-in attempts. Wait before trying again."],
+    [503, "Sign-in is unavailable. Try again later."],
+  ] as const)("gives a safe next step for %s without echoing the response", async (status, message) => {
+    const fetch = routeFetch([
+      ["POST", "/api/v1/auth/login-json", () => jsonResponse({ detail: "internal diagnostic" }, status)],
+    ], () => jsonResponse({}));
+    renderApp("/login", <App />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Username"), "spec-a");
+    await user.type(screen.getByLabelText("Password"), "test-only{Enter}");
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText(/internal diagnostic|API \d+/)).toBeNull();
+    expect(screen.getByLabelText("Password")).toHaveValue("");
+    expect(callsOf(fetch).filter(call => call.method === "POST")).toHaveLength(1);
+  });
+
+  it("uses a text field for the username and requires a nonblank account", async () => {
+    renderApp("/login", <App />);
+    const user = userEvent.setup();
+    const username = screen.getByLabelText("Username");
+    expect(username).not.toHaveClass("preset-btn");
+    await user.type(username, "  ");
+    await user.type(screen.getByLabelText("Password"), "test-only");
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
+  });
+
   it("takes a specialist to their history, not to MLOps", async () => {
     routeFetch(
       [
@@ -103,5 +146,34 @@ describe("signing in", () => {
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "My evaluations" })).toBeInTheDocument());
     expect(screen.queryByText(/Retrain/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("closed pilot edge routes", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(["/drift", "/webhooks", "/mlops"])("does not offer or load %s when its API is disabled", async path => {
+    vi.stubEnv("VITE_CLOSED_PILOT", "1");
+    for (const actor of [SPECIALIST_A, ADMIN, ANALYST, null]) {
+      expect(navFor(actor).map(item => item.to)).not.toContain(path);
+      expect(canOpen(path + "?view=details", actor)).toBe(false);
+      expect(canOpen("/status", actor)).toBe(true);
+    }
+    const stub = routeFetch([], () => jsonResponse({}));
+    seedSession(ADMIN, "test-admin");
+    renderApp(path, <App />);
+    const section = await screen.findByRole("region", {name: "Closed pilot workspace"});
+    expect(section.querySelector('a[href="/history"]')).toBeTruthy();
+    expect(section.querySelector('a[href="/status"]')).toBeTruthy();
+    expect(callsOf(stub).some(c => /\/api\/v1\/(mlops|webhooks|model|infra|cache|metrics)\b/.test(c.url))).toBe(false);
+  });
+
+  it("preserves ordinary routes and the admin's existing landing URL", () => {
+    vi.stubEnv("VITE_CLOSED_PILOT", "0");
+    expect(navFor(ADMIN).map(item => item.to)).toEqual(expect.arrayContaining(["/webhooks", "/mlops", "/drift"]));
+    vi.stubEnv("VITE_CLOSED_PILOT", "1");
+    expect(landingPath(ADMIN, null)).toBe("/mlops");
+    expect(landingPath(SPECIALIST_A, null)).toBe("/history");
+    expect(landingPath(ANALYST, "/drift")).toBe("/");
   });
 });

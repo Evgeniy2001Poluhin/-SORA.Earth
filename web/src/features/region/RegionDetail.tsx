@@ -1,73 +1,12 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, useLocation, Link } from "react-router-dom";
 import "./region-detail.css";
+import { ReadTimeoutError, withReadDeadline } from "@/api/client";
 import { ScoreKindNote, StaleNote } from "@/features/map/ProvenanceNotes";
-import { detailSourcesText } from "@/features/map/regionProvenance";
+import { esgColor } from "@/features/map/regionScale";
+import { detailSourcesText, regionSourceName, regionTimestamp } from "@/features/map/regionProvenance";
 
-type Input = {
-  source: string;
-  indicator: string;
-  value: number | null;
-  unit: string | null;
-  temporal_kind: string | null;
-  period_start: string | null;
-  period_end: string | null;
-  delivered_at: string | null;
-  source_revision: string | null;
-  missing: boolean;
-};
-
-/** GET /api/v1/map/russia/{code} answers with a region, or an error envelope. */
-type RegionDetailData = {
-  error?: string;
-  detail?: string;
-  region: {
-    code: string;
-    name: string;
-    capital?: string;
-    district?: string;
-    lat?: number;
-    lon?: number;
-    population?: number;
-  };
-  esg: { score: number; e_score: number; s_score: number; g_score: number } | null;
-  confidence: number | null;
-  sources_used: string[];
-  sources_missing: string[];
-  model_version: string | null;
-  computed_at: string | null;
-  score_kind?: string | null;
-  score_vintage?: string | null;
-  stale_since?: string | null;
-  /** null when the server could not read the inputs -- not the same as none. */
-  inputs: Input[] | null;
-};
-
-const GREEN = "#5A9A6F";
-const YELLOW = "#C9A96E";
-const RED = "#B85C5C";
-
-function colorForScore(s: number): string {
-  if (s >= 80) return GREEN;
-  if (s >= 60) return "#8FB069";
-  if (s >= 40) return YELLOW;
-  if (s >= 20) return "#D08770";
-  return RED;
-}
-
-const INDICATOR_LABELS: Record<string, string> = {
-  "esg_index_baseline": "Базовый ESG-индекс",
-  "unemployment_rate": "Уровень безработицы",
-  "avg_income_rub": "Средний доход",
-  "life_expectancy": "Ожидаемая продолжительность жизни",
-  "budget_transparency": "Прозрачность бюджета",
-  "digital_gov_index": "Индекс цифрового госуправления",
-};
-
-const SOURCE_LABELS: Record<string, string> = {
-  "sber_veb_baseline": "Сбер/ВЭБ, базовая линия",
-  "rosstat": "Росстат",
-};
+import { indicatorLabel, validRegionDetail, type Input, type RegionDetailData } from "./regionData";
 
 const UNIT_LABELS: Record<string, string> = {
   "%": "%",
@@ -82,6 +21,7 @@ function formatValue(value: number, unit: string | null): string {
 }
 
 function formatPeriod(input: Input): string {
+  if (input.missing) return "-";
   if (input.temporal_kind === "period" && input.period_start && input.period_end) {
     // The period bounds are midnight UTC: read the year in UTC, or a viewer
     // west of Greenwich sees 2024-01-01 as 2023.
@@ -97,50 +37,97 @@ function formatPeriod(input: Input): string {
 
 export default function RegionDetail() {
   const { code = "" } = useParams();
+  return <Region key={code} code={code} />;
+}
+
+function Region({ code }: { code: string }) {
+  const { state } = useLocation();
+  const back = <Link to="/map" className="rd-back" replace
+    state={{ regionCode: code, regionMode: state?.regionMode === "population" ? "population" : "esg" }}>
+    ← К карте
+  </Link>;
   const [data, setData] = useState<RegionDetailData | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<"absent" | "unavailable" | "timeout" | null>(null);
+  const [attempt, retry] = useState(0);
 
   useEffect(() => {
-    fetch("/api/v1/map/russia/" + code)
-      .then(r => r.json())
-      .then(d => setData(d))
-      .catch(e => setErr(String(e)));
-  }, [code]);
+    const controller = new AbortController();
+    withReadDeadline(controller.signal, "Regional details timed out.", async signal => {
+      const r = await fetch("/api/v1/map/russia/" + encodeURIComponent(code), { signal, cache: "no-store" });
+      if (r.status === 404) return null;
+      if (r.status !== 200 || r.headers.has("content-range")) throw new Error();
+      const d = await r.json();
+      if (d?.error === "region not found" && d.region_code === code) return null;
+      if (d?.error || d?.detail || !validRegionDetail(d, code)) throw new Error();
+      return d as RegionDetailData;
+    })
+      .then(d => {
+        if (controller.signal.aborted) return;
+        if (d === null) setErr("absent");
+        else setData(d);
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setErr(error instanceof ReadTimeoutError ? "timeout" : "unavailable");
+      });
+    return () => controller.abort();
+  }, [code, attempt]);
 
-  if (err) return <div className="rd-page" style={{ color: RED }}>Error: {err}</div>;
-  if (!data) return <div className="rd-page" style={{ color: "var(--muted)" }}>Loading {code}...</div>;
-  if (data.error || data.detail) {
-    return <div className="rd-page" style={{ color: "var(--muted)" }}>Region not found: {code}</div>;
-  }
+  if (err) return <div className="rd-page">
+    {back}
+    <p role="alert">{err === "absent" ? "Регион не найден · " + code
+      : err === "timeout" ? "Время ожидания данных региона истекло. Повторите загрузку или вернитесь к карте."
+      : "Не удалось загрузить данные региона."}</p>
+    {err !== "absent" && <button type="button" className="rd-retry" onClick={() => { setErr(null); retry(n => n+1); }}>Повторить</button>}
+  </div>;
+  if (!data) return <div className="rd-page">
+    {back}
+    <p role="status">Загружаем данные региона {code}…</p>
+  </div>;
 
   const esg = data.esg;
+  const inputs = data.inputs;
+  const present = inputs?.filter(input => !input.missing);
+  // Snapshot and latest measurements are independent reads. Even when
+  // timestamps look compatible the API doesn't bind the two revisions.
+  // regional_esg_snapshot aliases updated_at as computed_at. Equal
+  // recomputations keep this timestamp, so it cannot date the last run.
+  const changedAt = esg && data.computed_at ? Date.parse(data.computed_at) : null;
+  const later = changedAt != null && present?.some(input =>
+    input.delivered_at && Date.parse(input.delivered_at) > changedAt);
   const kpis = esg ? [
-    { label: "Total ESG", v: esg.score },
-    { label: "Environmental", v: esg.e_score },
-    { label: "Social", v: esg.s_score },
-    { label: "Governance", v: esg.g_score },
+    { label: "Индекс ESG", v: esg.score },
+    { label: "E · Экология", v: esg.e_score },
+    { label: "S · Общество", v: esg.s_score },
+    { label: "G · Управление", v: esg.g_score },
   ] : [];
 
   return (
     <div className="rd-page">
-      <Link to="/map" className="rd-back">← Back to map</Link>
+      {back}
       <h1 className="rd-title">
         {data.region.name}
         <span className="code">{data.region.code}</span>
       </h1>
       <div className="rd-meta">
-        {data.region.capital && <span>Capital: <b>{data.region.capital}</b></span>}
-        {data.region.district && <span>District: <b>{data.region.district}</b></span>}
-        {data.region.population && <span>Population: <b>{data.region.population.toLocaleString("ru-RU")}</b></span>}
+        {data.region.capital && <span>Столица <b>{data.region.capital}</b></span>}
+        {data.region.district && <span>Округ <b>{data.region.district}</b></span>}
+        {data.region.population != null && data.region.population > 0 && <span>Население (справочно) <b>{data.region.population.toLocaleString("ru-RU")}</b></span>}
       </div>
 
-      <ScoreKindNote scoreKind={data.score_kind} scoreVintage={data.score_vintage} />
-      <StaleNote staleSince={data.stale_since} />
+      {esg ? <>
+        <ScoreKindNote scoreKind={data.score_kind} scoreVintage={data.score_vintage} />
+        <StaleNote staleSince={data.stale_since} />
+      </> : (
+        <div className="rd-empty" role="status">
+          <strong>Оценка ESG пока недоступна</strong>
+          <p>Для этого региона нет подтверждённого расчёта. Ниже показано, какие исходные данные удалось получить.</p>
+        </div>
+      )}
 
       {esg && (
         <div className="rd-kpis">
           {kpis.map(k => (
-            <div key={k.label} className="rd-card" style={{ "--score-color": colorForScore(k.v) } as CSSProperties}>
+            <div key={k.label} className="rd-card" style={{ "--score-color": esgColor(k.v) } as CSSProperties}>
               <div className="label">{k.label}</div>
               <div className="value">{k.v.toFixed(1)}</div>
             </div>
@@ -148,26 +135,33 @@ export default function RegionDetail() {
         </div>
       )}
 
+      {esg && (data.model_version || data.computed_at) && <div className="rd-footer">
+        {[data.model_version && "Модель " + data.model_version, data.computed_at && "Последнее изменение оценки · " + regionTimestamp(data.computed_at)].filter(Boolean).join(" · ")}
+      </div>}
+
+      <h2 className="rd-section-title">Данные региона</h2>
       <div className="rd-row">
-        <div className="rd-card">
-          <div className="label">Источников</div>
-          <div className="value" style={{ fontSize: 24 }}>
-            {detailSourcesText(data.inputs, data.sources_used) ?? "-"}
-          </div>
+        <div>
+          <div className="label">Источники с данными</div>
+          <strong>{detailSourcesText(inputs, data.sources_used) ?? "Нет сведений"}</strong>
+        </div>
+        <div>
+          <div className="label">Показатели со значениями</div>
+          <strong>{inputs && present ? `${present.length} из ${inputs.length}` : "Неизвестно"}</strong>
         </div>
         {(data.sources_used.length > 0 || data.sources_missing.length > 0) && (
-          <div className="rd-card">
-            <div className="label">Sources</div>
-            <div className="rd-chips">
-              {data.sources_used.map(s => <span key={s} className="rd-chip used">{s}</span>)}
-              {data.sources_missing.map(s => <span key={s} className="rd-chip missing">{s}</span>)}
-            </div>
+          <div className="rd-chips">
+            {data.sources_used.map(s => <span key={s} className="rd-chip used">{s}</span>)}
+            {data.sources_missing.map(s => <span key={s} className="rd-chip missing">Нет данных · {s}</span>)}
           </div>
         )}
       </div>
 
-      <h2 className="rd-section-title">Входные данные оценки</h2>
-      <div className="rd-table-wrap">
+      {esg && inputs && <p className={later ? "rd-caution" : "rd-context"}>
+        {later && <strong>Некоторые показатели поступили после изменения оценки. </strong>}
+        Здесь показаны последние доступные значения. Состав данных на момент расчёта не подтверждён.
+      </p>}
+      <div className="rd-table-wrap" tabIndex={0} role="region" aria-label="Исходные показатели">
         <table className="rd-table">
           <thead>
             <tr>
@@ -175,7 +169,7 @@ export default function RegionDetail() {
               <th className="num">Значение</th>
               <th>Источник</th>
               <th>Период</th>
-              <th>Получено</th>
+              <th>Получено (UTC)</th>
             </tr>
           </thead>
           <tbody>
@@ -186,16 +180,16 @@ export default function RegionDetail() {
             )}
             {data.inputs && data.inputs.map((inp, i) => (
               <tr key={i}>
-                <td>{INDICATOR_LABELS[inp.indicator] || inp.indicator}</td>
+                <td>{indicatorLabel(inp)}</td>
                 <td className="num">
                   {inp.missing || inp.value == null
                     ? <span className="muted">нет данных</span>
                     : formatValue(inp.value, inp.unit)}
                 </td>
-                <td className="muted">{SOURCE_LABELS[inp.source] || inp.source}</td>
-                <td className="muted">{formatPeriod(inp)}</td>
-                <td className="muted">
-                  {inp.delivered_at ? new Date(inp.delivered_at).toLocaleDateString("ru-RU") : "-"}
+                <td className="muted" data-label="Источник">{regionSourceName(inp.source)}</td>
+                <td className="muted" data-label="Период" data-empty={formatPeriod(inp) === "-"}>{formatPeriod(inp)}</td>
+                <td className="muted" data-label="Получено (UTC)" data-empty={inp.missing || !inp.delivered_at}>
+                  {!inp.missing && inp.delivered_at ? new Date(inp.delivered_at).toLocaleDateString("ru-RU", {timeZone:"UTC"}) : "-"}
                 </td>
               </tr>
             ))}
@@ -203,7 +197,6 @@ export default function RegionDetail() {
         </table>
       </div>
 
-      <div className="rd-footer">model: {data.model_version || "-"} . computed at: {data.computed_at || "-"}</div>
     </div>
   );
 }

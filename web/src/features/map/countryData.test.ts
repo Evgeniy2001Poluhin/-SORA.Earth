@@ -11,6 +11,7 @@ import {
   describeInput,
   expiredSinceFetch,
   expiryDatesOf,
+  isCountryMap,
   isScoreExpiredAt,
   measuredPhysicalOf,
   meanScore,
@@ -70,13 +71,13 @@ describe("sourceLabelOf", () => {
     expect(sourceLabelOf("pinned_table", MEANINGS)).toBe("Every input is read from the pinned official table.");
   });
 
-  it("falls back to the raw token when there is no meaning for it", () => {
-    expect(sourceLabelOf("pinned_table")).toBe("pinned_table");
-    expect(sourceLabelOf("mock", MEANINGS)).toBe("mock");
+  it("uses a readable label and never invents a provider for unmatched keys", () => {
+    expect(sourceLabelOf("pinned_table")).toBe("Pinned reference table");
+    expect(sourceLabelOf("mock", MEANINGS)).toBe("unknown");
   });
 
   it("does not read an inherited property as a meaning", () => {
-    expect(sourceLabelOf("constructor", MEANINGS)).toBe("constructor");
+    expect(sourceLabelOf("constructor", MEANINGS)).toBe("unknown");
   });
 
   it("says unknown when there is no token", () => {
@@ -325,5 +326,16 @@ describe("expiryDatesOf", () => {
       "2027-01-01",
     );
     expect(dates.sort()).toEqual(["2027-01-01", "2027-06-01"]);
+  });
+});
+
+describe("country formula boundaries", () => {
+  it.each([
+    [0, "lagging"], [49.99, "lagging"], [50, "emerging"], [59.99, "emerging"],
+    [60, "developing"], [69.99, "developing"], [70, "advanced"], [79.99, "advanced"],
+    [80, "leader"], [105, "leader"],
+  ] as const)("accepts %s in %s", (esg, band) => {
+    const row = country({ esg, band, esg_status: "ok" });
+    expect(isCountryMap({ total_countries: 1, countries: [row], bands: {} })).toBe(true);
   });
 });

@@ -14,8 +14,10 @@
  *
  * Measured with a transport stub returning 200 and `{}`, not deduced.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { useAuth } from "@/store/auth";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { onlineManager } from "@tanstack/react-query";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/api/mock", async (importOriginal) => {
@@ -41,18 +43,22 @@ import { DriftPage } from "./DriftPage";
 import { LSTMProgressWidget } from "./LSTMProgressWidget";
 import { DriftTimeline } from "./DriftTimeline";
 import { isMock } from "@/api/mock";
-import { renderWithQuery } from "@/test/utils";
+import { deferred, renderWithQuery } from "@/test/utils";
 import { stubJson, stubStatus } from "@/test/http";
 
-/** A real `check_drift()` answer, with values no canned payload produces. */
+/** Synthetic control with two changed features out of three, matching the API rounding. */
 const SERVER_DRIFT = {
   status: "drift_detected",
   timestamp: "2026-09-05T00:00:00Z",
   observations: 417,
   drift_detected: true,
-  drift_score: 0.6125,
+  drift_score: 0.67,
   drifted_features: ["budget", "co2_reduction"],
-  features: {},
+  features: {
+    budget: { baseline_mean: 4, baseline_std: 2, current_mean: 10, z_score: 3, drift: true, drift_level: "HIGH" },
+    co2_reduction: { baseline_mean: 10, baseline_std: 5, current_mean: 20, z_score: 2, drift: true, drift_level: "MEDIUM" },
+    social_impact: { baseline_mean: 6, baseline_std: 1, current_mean: 6, z_score: 0, drift: false, drift_level: "LOW" },
+  },
   recent_alerts: [],
 };
 
@@ -73,7 +79,7 @@ describe("DriftPage when the API answers with nothing", () => {
     const { container } = renderWithQuery(<DriftPage />);
 
     await waitFor(
-      () => expect(screen.getByText(/No drift data available yet/i)).toBeInTheDocument(),
+      () => expect(screen.getByText(/Drift report incomplete/i)).toBeInTheDocument(),
       { timeout: 3000 },
     );
     const text = container.textContent ?? "";
@@ -102,20 +108,20 @@ describe("DriftPage when the API answers with nothing", () => {
     await waitFor(() => expect(screen.getByText("DRIFT DETECTED")).toBeInTheDocument(), {
       timeout: 3000,
     });
-    expect(container.textContent ?? "").toContain("61%");
+    expect(container.textContent ?? "").toContain("67%");
   });
 
   it("renders a no_baseline answer rather than swallowing it", async () => {
     // `check_drift()` returns status/drift_detected/drift_score on every
     // branch, so "no baseline yet" is a real answer and must reach the screen.
-    stubJson({ ...SERVER_DRIFT, status: "no_baseline", drift_detected: false, drift_score: 0.0, observations: 3 });
+    stubJson({ status: "no_baseline", drift_detected: false, drift_score: 0.0, observations: 3 });
 
     renderWithQuery(<DriftPage />);
 
     await waitFor(() => expect(screen.getByText("NO BASELINE")).toBeInTheDocument(), {
       timeout: 3000,
     });
-    expect(screen.queryByText(/No drift data available yet/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Drift report incomplete/i)).not.toBeInTheDocument();
   });
 });
 
@@ -165,9 +171,8 @@ describe("LSTMProgressWidget when the API answers with nothing", () => {
     expect(container.textContent ?? "").not.toContain("samples");
   });
 
-  it("draws the active block even if the server omits its lists", async () => {
-    // Explicit fitted membership can be known even in a partial response.
-    // Missing model/weight lists must not crash the widget (#236).
+  it("keeps the card visible without confirming activity on a partial response", async () => {
+    // Missing observations, model and weight lists cannot corroborate membership (#236).
     stubJson({
       status: "ok", active: true, samples: 40, threshold: 33, days_remaining: 0,
       next_activation_date: null, message: "LSTM active", reason_code: null, lstm_in_ensemble: true,
@@ -176,14 +181,14 @@ describe("LSTMProgressWidget when the API answers with nothing", () => {
 
     const { container } = renderWithQuery(<LSTMProgressWidget />);
 
-    await waitFor(() => expect(container.textContent ?? "").toContain("LSTM is active"), {
+    await waitFor(() => expect(container.textContent ?? "").toContain("Unavailable"), {
       timeout: 3000,
     });
     expect(container.textContent ?? "").not.toContain("NaN");
   });
 
   it("renders the real progress the server reports", async () => {
-    stubJson({ active: false, samples: 137, observed_samples: 137, eligible_for_training: false, observations_remaining: 363, threshold: 500, days_remaining: 12, next_activation_date: null, models_active: [], weights: {}, message: "" });
+    stubJson({ status: "ok", active: false, samples: 137, observed_samples: 137, eligible_for_training: false, observations_remaining: 363, threshold: 500, days_remaining: 12, next_activation_date: null, models_active: [], weights: {}, message: "" });
 
     const { container } = renderWithQuery(<LSTMProgressWidget />);
 
@@ -203,16 +208,12 @@ describe("DriftTimeline when an event arrives malformed", () => {
     vi.restoreAllMocks();
   });
 
-  it("guards the payload correctly already", async () => {
-    // Included as the negative control for the sweep: this component was
-    // checked and its top-level guard is the shape the others now use.
+  it("distinguishes a missing history from a confirmed empty history", async () => {
     stubJson({});
-
     const { container } = renderWithQuery(<DriftTimeline />);
-    await waitFor(() => expect(container.textContent ?? "").toContain("No drift events yet"), {
-      timeout: 3000,
-    });
-    expect(container.textContent ?? "").toContain("0 events");
+    await waitFor(() => expect(container).toHaveTextContent("History data incomplete"));
+    expect(container).not.toHaveTextContent("No drift events yet");
+    expect(container).not.toHaveTextContent("0 events");
   });
 
   it("survives an event with no run_id instead of taking the page down", async () => {
@@ -222,7 +223,7 @@ describe("DriftTimeline when an event arrives malformed", () => {
     stubJson({ status: "ok", reason_code: null, count: 1, events: [{ start_time: "2026-09-05T10:00:00Z", "metrics.drift_score": 0.42 }] });
 
     const { container } = renderWithQuery(<DriftTimeline />);
-    await waitFor(() => expect(container.textContent ?? "").toContain("1 events"), { timeout: 3000 });
+    await waitFor(() => expect(container.textContent ?? "").toContain("1 event"), { timeout: 3000 });
 
     expect(container.textContent ?? "").not.toBe("");
     expect(container.textContent ?? "").toContain("42%");
@@ -289,7 +290,15 @@ describe("DriftTimeline when an event arrives malformed", () => {
 
 describe("the simulate button against its migrated contract", () => {
   beforeEach(() => {
+    useAuth.setState({ user: { username: "test-admin", user_id: "1", role: "admin" } });
+  });
+  afterEach(() => {
+    act(() => { useAuth.setState({ user: null }); });
     vi.restoreAllMocks();
+  });
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
   /** Route each request by URL.
@@ -309,8 +318,8 @@ describe("the simulate button against its migrated contract", () => {
           : url.includes("/mlops/drift")
             ? {
                 status: "stable", timestamp: "2026-09-06T00:00:00Z", observations: 50,
-                drift_detected: false, drift_score: 0.1, drifted_features: [],
-                features: {}, recent_alerts: [],
+                drift_detected: false, drift_score: 0, drifted_features: [],
+                features: { social_impact: SERVER_DRIFT.features.social_impact }, recent_alerts: [],
               }
             : { events: [], count: 0, status: "ok", reason_code: null };
       return { ok: true, status: 200, statusText: "OK", json: async () => body } as Response;
@@ -319,6 +328,103 @@ describe("the simulate button against its migrated contract", () => {
 
   beforeEach(() => {
     toastCalls.length = 0;
+  });
+
+  async function submitFit(body: unknown, status = 200) {
+    routed(null);
+    const transport = vi.mocked(globalThis.fetch);
+    const read = transport.getMockImplementation()!;
+    const pending = deferred<Response>();
+    transport.mockImplementation((input, init) => init?.method === "POST"
+      ? pending.promise : read(input, init));
+    renderWithQuery(<DriftPage />);
+    const fit = await screen.findByRole("button", { name: "Fit baseline" });
+    await waitFor(() => expect(fit).toBeEnabled());
+    await userEvent.click(fit);
+    expect(await screen.findByRole("button", { name: "Fitting..." })).toBeDisabled();
+    await act(async () => pending.resolve(Response.json(body, { status })));
+    await screen.findByRole("button", { name: "Fit baseline" });
+    expect(toastCalls).toHaveLength(1);
+    expect(fit).toBeEnabled();
+    expect(transport.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    return toastCalls[0];
+  }
+
+  it.each([
+    { status: "ok", n_samples: 20, features: [] },
+    { status: "ok", n_samples: 20 },
+    { status: "ok", n_samples: 1, features: ["budget"] },
+    { status: "ok", n_samples: 20, features: ["budget", "budget"] },
+    { status: "ok", n_samples: 20, features: [" "] },
+  ])("does not confirm a fit without a usable reference: %j", async body => {
+    expect(await submitFit(body)).toEqual({ kind: "error", text: expect.stringMatching(/could not confirm/i) });
+  });
+
+  it("rejects a partial fit response even with plausible figures", async () => {
+    const body = { status: "ok", n_samples: 20, features: ["budget"] };
+    expect((await submitFit(body, 206)).kind).toBe("error");
+  });
+
+  it("explains rejected training values without displaying the server diagnostic", async () => {
+    const reply = await submitFit({ reason_code: "invalid_baseline_data", detail: "private diagnostic" }, 422);
+    expect(reply.kind).toBe("error");
+    expect(reply.text).toContain("The reference sample was not changed");
+    expect(reply.text).not.toContain("private diagnostic");
+  });
+
+  it.each([
+    ["Fit baseline", "POST", "/baseline/fit"],
+    ["Delete baseline", "DELETE", "/baseline"],
+    ["Simulate stable", "POST", "/simulate?mode=stable&n=50"],
+    ["Simulate drift", "POST", "/simulate?mode=drift&n=50"],
+  ])("requires a fresh click on %s after reconnecting", async (name, method, suffix) => {
+    routed({status:"simulated", mode:name.endsWith("stable") ? "stable" : "drift", observations:50});
+    const transport = vi.mocked(globalThis.fetch);
+    const read = transport.getMockImplementation()!;
+    const writes: string[] = [];
+    transport.mockImplementation(async (input, init) => {
+      if (init?.method === "POST" || init?.method === "DELETE") {
+        writes.push(init.method + " " + String(input).split("/mlops/drift").pop());
+        if (!String(input).includes("/simulate")) {
+          return Response.json(init.method === "DELETE" ? {status:"reset"} : {status:"fitted", n_samples:500, features:["budget"]});
+        }
+      }
+      return read(input, init);
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      renderWithQuery(<DriftPage />);
+      const button = await screen.findByRole("button", {name});
+      await waitFor(() => expect(button).toBeEnabled());
+      confirm.mockReturnValueOnce(false);
+      await userEvent.click(button);
+      expect(writes).toEqual([]);
+      expect(confirm).toHaveBeenCalledOnce();
+      const expected = name.startsWith("Simulate") ? /replace.*50 generated observations/i
+        : method === "DELETE" ? /remove.*observations/i : /replace.*reference sample/i;
+      expect(confirm.mock.calls[0][0]).toMatch(expected);
+      onlineManager.setOnline(false);
+      await userEvent.click(button);
+      await act(async () => { onlineManager.setOnline(true); });
+      expect(writes).toEqual([]);
+      expect(toastCalls).toContainEqual({kind:"error", text:expect.stringMatching(/offline/i)});
+      await userEvent.click(button);
+      await waitFor(() => expect(toastCalls.some(t => t.kind === "success")).toBe(true));
+      expect(writes).toEqual([method + " " + suffix]);
+    } finally {
+      onlineManager.setOnline(true);
+      confirm.mockRestore();
+    }
+  });
+
+  it.each([{}, {status:"simulated", mode:"drift", observations:50}])("does not confirm a missing or mismatched simulation", async body => {
+    routed(body);
+    renderWithQuery(<DriftPage />);
+    const button = await screen.findByRole("button", {name:"Simulate stable"});
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    await waitFor(() => expect(toastCalls.some(t => t.kind === "error")).toBe(true));
+    expect(toastCalls.some(t => t.kind === "success")).toBe(false);
   });
 
   /** The same routing, but the simulate call fails with a body. */
@@ -333,8 +439,8 @@ describe("the simulate button against its migrated contract", () => {
         : url.includes("/mlops/drift")
           ? {
               status: "stable", timestamp: "2026-09-06T00:00:00Z", observations: 50,
-              drift_detected: false, drift_score: 0.1, drifted_features: [],
-              features: {}, recent_alerts: [],
+              drift_detected: false, drift_score: 0, drifted_features: [],
+              features: { social_impact: SERVER_DRIFT.features.social_impact }, recent_alerts: [],
             }
           : { events: [], count: 0, status: "ok", reason_code: null };
       return { ok: true, status: 200, statusText: "OK", json: async () => ok } as Response;
@@ -345,6 +451,17 @@ describe("the simulate button against its migrated contract", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /Simulate stable/i }));
   };
+
+  it.each([
+    [401, "Sign in again"],
+    [403, "Administrator access is required"],
+  ] as const)("gives a readable action on %i and hides the response body", async (status, hint) => {
+    routedFailure(status, JSON.stringify({detail:"internal test diagnostic"}));
+    renderWithQuery(<DriftPage />);
+    await clickSimulate();
+    await waitFor(() => expect(toastCalls).toContainEqual({kind:"error", text:expect.stringContaining(hint)}));
+    expect(toastCalls.some(t => t.kind === "success" || t.text.includes("internal test diagnostic"))).toBe(false);
+  });
 
   it("does not claim a simulation ran when the server skipped it", async () => {
     // The endpoint debounces itself for two seconds and answers `skipped`.
@@ -608,7 +725,7 @@ describe("the MLflow timeline against its migrated contract", () => {
     stubJson({ status: "unavailable", events: [{ run_id: "should-not-render" }], count: 1, reason_code: "mlflow_unavailable" });
 
     const { container } = renderWithQuery(<DriftTimeline />);
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await waitFor(() => expect(container).toHaveTextContent("incomplete event history"));
 
     expect(container.textContent ?? "").not.toContain("should-n");
   });
@@ -640,7 +757,7 @@ describe("DriftPage when the server says nothing was measured", () => {
   /** A measured answer with values no fallback could produce. */
   const MEASURED = {
     status: "drift_detected", observations: 417, drift_detected: true,
-    drift_score: 0.61, drifted_features: ["budget", "co2_reduction"],
+    drift_score: 0.67, drifted_features: ["budget", "co2_reduction"],
     features: {
       budget:        { baseline_mean: 150000, baseline_std: 40000, current_mean: 274000, z_score: 3.1, drift: true,  drift_level: "HIGH",   severity: "high" },
       co2_reduction: { baseline_mean: 340,    baseline_std: 90,    current_mean: 556,    z_score: 2.4, drift: true,  drift_level: "MEDIUM", severity: "medium" },
@@ -651,7 +768,7 @@ describe("DriftPage when the server says nothing was measured", () => {
    *  server sends that feature as `{drift: false, reason}` and nothing else --
    *  the second shape `_baseline_drift_check` writes into `feature_results`. */
   const MEASURED_WITH_AN_EMPTY_FEATURE = {
-    ...MEASURED,
+    ...MEASURED, drift_score: 0.5,
     features: {
       ...MEASURED.features,
       duration_months: { drift: false, reason: "no numeric observations" },
@@ -717,7 +834,7 @@ describe("DriftPage when the server says nothing was measured", () => {
     serve(MEASURED, null);
     const { container } = renderWithQuery(<DriftPage />);
     await waitFor(() => expect(kpi(container, "Baseline")).not.toBeNull());
-    await waitFor(() => expect(kpi(container, "Drift score")).toBe("61%"));
+    await waitFor(() => expect(kpi(container, "Drift score")).toBe("67%"));
     expect(kpi(container, "Baseline")).not.toBe("not fitted");
     expect(kpi(container, "Baseline")).toBe("—");
   });
@@ -727,7 +844,7 @@ describe("DriftPage when the server says nothing was measured", () => {
   it("shows the measured drift score, count and feature total when there is one", async () => {
     serve(MEASURED, { exists: true, n_samples: 500, feature_count: 4 });
     const { container } = renderWithQuery(<DriftPage />);
-    await waitFor(() => expect(kpi(container, "Drift score")).toBe("61%"));
+    await waitFor(() => expect(kpi(container, "Drift score")).toBe("67%"));
     expect(kpi(container, "Drifted features")).toBe("2");
     expect(container.textContent).toMatch(/across 3 model features/);
   });
@@ -739,9 +856,11 @@ describe("DriftPage when the server says nothing was measured", () => {
     // read -- and only reading the handler's second shape showed it.
     serve(MEASURED_WITH_AN_EMPTY_FEATURE, { exists: true, n_samples: 500, feature_count: 4 });
     const { container } = renderWithQuery(<DriftPage />);
-    await waitFor(() => expect(kpi(container, "Drift score")).toBe("61%"));
+    await waitFor(() => expect(kpi(container, "Drift score")).toBe("50%"));
+    expect(container.textContent).toContain("Only 3 of 4 features have measurements");
     const row = Array.from(container.querySelectorAll(".drift-row"))
-      .find((r) => r.textContent?.startsWith("duration_months"));
+      .find((r) => r.querySelector('[title="duration_months"]'));
+    expect(row?.textContent).toContain("Duration months");
     expect(row, "the unmeasured feature has no row at all").toBeTruthy();
     expect(row!.textContent).not.toMatch(/\d\.\d{2,3}/);
     expect(row!.textContent).toContain("—");
@@ -754,10 +873,16 @@ describe("DriftPage when the server says nothing was measured", () => {
     await waitFor(() => expect(kpi(container, "Baseline")).toBe("not fitted"));
   });
 
+  it("labels a single reference sample and feature in the singular", async () => {
+    serve(MEASURED, { exists: true, n_samples: 1, feature_count: 1 });
+    const { container } = renderWithQuery(<DriftPage />);
+    await waitFor(() => expect(kpi(container, "Baseline")).toBe("1 sample / 1 feature"));
+  });
+
   it("shows the fitted baseline when there is one", async () => {
     serve(MEASURED, { exists: true, n_samples: 500, feature_count: 4 });
     const { container } = renderWithQuery(<DriftPage />);
-    await waitFor(() => expect(kpi(container, "Baseline")).toBe("500 samples / 4 feats"));
+    await waitFor(() => expect(kpi(container, "Baseline")).toBe("500 samples / 4 features"));
   });
 });
 
@@ -776,7 +901,7 @@ describe("DriftPage names the test each block actually runs (F056)", () => {
 
   const MEASURED = {
     status: "drift_detected", timestamp: "2026-09-06T00:00:00Z", observations: 417,
-    drift_detected: true, drift_score: 0.61, drifted_features: ["budget", "co2_reduction"],
+    drift_detected: true, drift_score: 0.67, drifted_features: ["budget", "co2_reduction"],
     features: {
       budget:        { baseline_mean: 150000, baseline_std: 40000, current_mean: 274000, z_score: 3.1, drift: true,  drift_level: "HIGH",   severity: "high" },
       co2_reduction: { baseline_mean: 340,    baseline_std: 90,    current_mean: 556,    z_score: 2.4, drift: true,  drift_level: "MEDIUM", severity: "medium" },
@@ -811,7 +936,7 @@ describe("DriftPage names the test each block actually runs (F056)", () => {
   it("does not call the main verdict KS-style", async () => {
     routeAll();
     const { container } = renderWithQuery(<DriftPage />);
-    await waitFor(() => expect(kpi(container, "Drift score")).toBe("61%"), { timeout: 3000 });
+    await waitFor(() => expect(kpi(container, "Drift score")).toBe("67%"), { timeout: 3000 });
 
     const subtitle = Array.from(container.querySelectorAll("p"))
       .find((p) => (p.textContent ?? "").includes("model features"));
@@ -824,10 +949,26 @@ describe("DriftPage names the test each block actually runs (F056)", () => {
     // The other half: the KS block's label is accurate and must stay.
     routeAll();
     const { container } = renderWithQuery(<DriftPage />);
-    await waitFor(() => expect(kpi(container, "Drift score")).toBe("61%"), { timeout: 3000 });
+    await waitFor(() => expect(kpi(container, "Drift score")).toBe("67%"), { timeout: 3000 });
 
     const heading = Array.from(container.querySelectorAll(".eyebrow"))
       .find((n) => (n.textContent ?? "").startsWith("Kolmogorov-Smirnov"));
     expect(heading, "the KS block heading").toBeTruthy();
+  });
+});
+
+describe("monitoring permissions and missing data", () => {
+  beforeEach(() => vi.restoreAllMocks());
+  afterEach(() => { act(() => { useAuth.setState({ user: null }); }); });
+  it.each([null, "specialist", "analyst", "viewer"] as const)("keeps %s read-only", async role => {
+    useAuth.setState({ user: role ? { username: "tester", user_id: "2", role } : null });
+    stubJson({ status: "insufficient_data", drift_detected: false,
+      observations: 3, required_min_samples: 10, drift_score: 0, exists: true });
+    renderWithQuery(<DriftPage />);
+    expect(await screen.findByText("WAITING FOR DATA")).toBeVisible();
+    expect(screen.getByText(/At least 10 observations/)).toBeVisible();
+    expect(screen.queryByText("NO BASELINE")).toBeNull();
+    expect(screen.queryByRole("button", { name: /baseline|simulate/i })).toBeNull();
+    if (!role) expect(screen.getByRole("link", { name: /Sign in/ })).toHaveAttribute("href", "/login?next=%2Fdrift");
   });
 });

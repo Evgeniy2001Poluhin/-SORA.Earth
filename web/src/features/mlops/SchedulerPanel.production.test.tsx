@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 /**
  * The scheduler panel must not render an unknown as a fact.
  *
@@ -321,5 +322,42 @@ describe("SchedulerPanel run history", () => {
     renderPanel();
 
     await waitFor(() => expect(screen.getByText("No history yet")).toBeInTheDocument());
+  });
+});
+
+describe("scheduler controls", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    useAuth.setState({user:{role:"admin",username:"test",user_id:"1"}});
+  });
+
+  it.each(["specialist", "analyst", "viewer"])("never offers changes to %s", role => {
+    useAuth.setState({user:{role,username:"test",user_id:"1"}});
+    route({body:UNREACHABLE}, {body:[]});
+    renderWithQuery(<SchedulerPanel />);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    ["Trigger retrain", "skipped", "was skipped"],
+    ["Refresh ESG", "degraded", "completed with gaps"],
+    ["Trigger retrain", "error", "failed"],
+    ["Refresh ESG", "unexpected", "No confirmation received"],
+    ["Refresh ESG", "success", "ESG refresh completed."],
+  ])("reports %s %s based on the outcome even with HTTP 200", async (label, status, message) => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    const stub = vi.spyOn(globalThis,"fetch").mockImplementation(async (input, init) => Response.json(
+      init?.method === "POST" ? {status,message:"internal server data"} : String(input).includes("/status") ? UNREACHABLE : []));
+    renderWithQuery(<SchedulerPanel />);
+    const button = screen.getByRole("button", {name:label});
+    const posts = () => stub.mock.calls.filter(([,init]) => init?.method === "POST");
+    await userEvent.click(button);
+    expect(posts()).toHaveLength(0);
+    await userEvent.click(button);
+    const output = await screen.findByRole("status");
+    await waitFor(() => expect(output).toHaveTextContent(message));
+    expect(output).not.toHaveTextContent("internal server data");
+    expect(posts()).toHaveLength(1);
+    confirm.mockRestore();
   });
 });

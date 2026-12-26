@@ -368,3 +368,30 @@ def test_the_session_variable_is_not_rebound_inside_the_metric_loop():
         "the read and write sessions share a name, which is how the previous "
         "one hid"
     )
+
+
+def test_out_of_scale_probability_is_isolated_before_pretraining(monkeypatch):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    import app.database as database
+    import app.scheduler as scheduler
+
+    # Ordinary models and their caches must never see a guessed conversion.
+    rows = [SimpleNamespace(created_at=datetime(2026, 1, i), total_score=50.0,
+                            co2_reduction=5.0, success_probability=0.6)
+            for i in range(1, 11)]
+    rows[0].success_probability = 1.4
+    ledger = Ledger(rows)
+    monkeypatch.setattr(database, "SessionLocal", FakeSessionLocal(ledger))
+    with patch("app.locks.RedisLock") as lock, \
+         patch("app.services.forecasting.ModelRegistry.get") as get, \
+         patch("app.services.forecasting.forecast_cache.store_fitted_model") as store:
+        result = scheduler.scheduled_pretrain_forecast_models()
+    assert result["metrics_trained"] == ["score", "co2_reduction"]
+    assert result["status"] == "partial"
+    assert result["invalid_metrics"] == ["prob"]
+    assert get.call_count == 2
+    assert [call.args[1] for call in store.call_args_list] == ["score", "co2_reduction"]
+    assert ledger.open_now == []
+    lock.return_value.release.assert_called_once()

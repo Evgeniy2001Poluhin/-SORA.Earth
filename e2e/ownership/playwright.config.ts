@@ -1,4 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { defineConfig, devices } from '@playwright/test';
+
+const closedPilot = process.env.E2E_CLOSED_PILOT ?? '0';
+if (closedPilot !== '0' && closedPilot !== '1') {
+  throw new Error('E2E_CLOSED_PILOT must be 0 or 1');
+}
 
 /**
  * E2E configuration for project ownership browser tests.
@@ -7,6 +13,13 @@ import { defineConfig, devices } from '@playwright/test';
  * No API mocking in the main scenarios.
  */
 export default defineConfig({
+  // Record the checkout when Playwright starts, before the report generator
+  // has an opportunity to see a different branch or commit.
+  metadata: {
+    soraClosedPilot: closedPilot,
+    soraRun: process.env.SORA_E2E_RUN_ID,
+    soraCommit: execFileSync('git', ['rev-parse', '--verify', 'HEAD'], {encoding: 'utf8'}).trim(),
+  },
   testDir: './tests',
   fullyParallel: false, // Sequential execution to avoid DB state conflicts
   forbidOnly: !!process.env.CI,
