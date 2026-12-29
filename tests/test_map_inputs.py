@@ -1,7 +1,7 @@
 """The pinned map inputs are verified, aged at the date of use, and scale-checked. Offline.
 
-Council decision C8, part 2. The table is data/map_inputs/2026-10-18, rebuilt from the
-raw snapshot by scripts/build_map_inputs.py. Tests that load a table from disk go
+Council decision C8, part 2. The historical fixture is data/map_inputs/2026-10-18,
+rebuilt by scripts/build_map_inputs.py. Tests that load a table from disk go
 through the production loader, including the manifest pin in app/map_inputs.py.
 Synthetic tables are pinned to their own manifest with `_write_table`, so the table
 checks they name are the ones reached.
@@ -21,10 +21,11 @@ import pytest
 from app import map_inputs
 from app.api import map_data
 
-SHIPPED_DIR: Path = map_inputs.TABLE_DIR
-SHIPPED_TABLE_SHA256 = "3832f89f1f1dc4e32120aee189089b7b459278e1b89e273a7da4413ddcd1fead"
-SHIPPED_MANIFEST_SHA256 = "5d133d3bf441092b9a1739a6ca2b1501327b493efd60609a52af2f10db027acf"
-SHIPPED_DOC = json.loads((SHIPPED_DIR / map_inputs.TABLE_NAME).read_bytes())
+HISTORICAL_DIR: Path = Path(__file__).resolve().parents[1] / "data" / "map_inputs" / "2026-10-18"
+HISTORICAL_TABLE_SHA256 = "3832f89f1f1dc4e32120aee189089b7b459278e1b89e273a7da4413ddcd1fead"
+HISTORICAL_MANIFEST_SHA256 = "5d133d3bf441092b9a1739a6ca2b1501327b493efd60609a52af2f10db027acf"
+# The Finland regression also imports this as a reference fixture.
+SHIPPED_DOC = json.loads((HISTORICAL_DIR / map_inputs.TABLE_NAME).read_bytes())
 
 
 @pytest.fixture(autouse=True)
@@ -83,26 +84,26 @@ def _state_for(doc):
     return map_inputs.TableState(table=table, reason=None)
 
 
-# ---------- the shipped table, its manifest and its pin ----------
+# ---------- the archived 2026-10-18 table, manifest and historical pin ----------
 
-def test_the_shipped_table_is_the_part_one_build():
-    assert hashlib.sha256((SHIPPED_DIR / map_inputs.TABLE_NAME).read_bytes()).hexdigest() == SHIPPED_TABLE_SHA256
-
-
-def test_the_pinned_manifest_is_the_shipped_manifest():
-    manifest_bytes = (SHIPPED_DIR / map_inputs.MANIFEST_NAME).read_bytes()
-
-    assert hashlib.sha256(manifest_bytes).hexdigest() == SHIPPED_MANIFEST_SHA256
-    assert map_inputs.PINNED_MANIFEST_SHA256 == SHIPPED_MANIFEST_SHA256
+def test_the_archived_table_is_the_part_one_build():
+    assert hashlib.sha256((HISTORICAL_DIR / map_inputs.TABLE_NAME).read_bytes()).hexdigest() == HISTORICAL_TABLE_SHA256
 
 
-def test_the_shipped_table_loads_and_names_its_manifest():
-    state = map_inputs.load_table(SHIPPED_DIR)
+def test_the_archived_manifest_matches_its_historical_digest():
+    manifest_bytes = (HISTORICAL_DIR / map_inputs.MANIFEST_NAME).read_bytes()
+
+    assert hashlib.sha256(manifest_bytes).hexdigest() == HISTORICAL_MANIFEST_SHA256
+
+
+def test_the_archived_table_loads_when_its_historical_manifest_is_selected(monkeypatch):
+    monkeypatch.setattr(map_inputs, "PINNED_MANIFEST_SHA256", HISTORICAL_MANIFEST_SHA256)
+    state = map_inputs.load_table(HISTORICAL_DIR)
 
     assert state.reason is None
     assert state.table is not None
-    assert state.table.table_sha256 == SHIPPED_TABLE_SHA256
-    assert state.table.manifest_sha256 == SHIPPED_MANIFEST_SHA256
+    assert state.table.table_sha256 == HISTORICAL_TABLE_SHA256
+    assert state.table.manifest_sha256 == HISTORICAL_MANIFEST_SHA256
     assert state.table.snapshot_date == "2026-10-18"
     assert len(state.table.rows) == 33
 

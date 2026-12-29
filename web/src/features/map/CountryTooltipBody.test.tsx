@@ -73,10 +73,71 @@ describe("the country tooltip", () => {
     expect(text).not.toMatch(/NaN|null|undefined/);
   });
 
-  it("gives no source line and no input list for an incomplete country", () => {
-    const text = renderBody(ICELAND_INCOMPLETE, MEANINGS).container.textContent ?? "";
+  it("does not invent input provenance for an incomplete country without observations", () => {
+    const { container } = renderBody(ICELAND_INCOMPLETE, MEANINGS);
+    const text = container.textContent ?? "";
     expect(text).not.toContain("source:");
     expect(text).not.toContain("Gini index 27");
+    expect(container.querySelectorAll(".tip-inputs li")).toHaveLength(0);
+    expect(container.querySelector("details")).toBeNull();
+  });
+
+  it("shows confirmed current indicators on an incomplete country without implying a score", () => {
+    const newZealand: MapCountry = {
+      ...ICELAND_INCOMPLETE, code: "NZ", name: "New Zealand", missing_inputs: ["gini_index"],
+      inputs: {
+        renewable_share: { ...SWEDEN_INPUTS.renewable_share!, release: "IEA W.E.B. 2025" },
+        co2_per_capita: { value: 3.6, unit: "t per capita", year: "2023", age_years: 1,
+          source: "National inventory", release: null, fetched_at: null },
+        gini_index: { ...SWEDEN_INPUTS.gini_index!, expires_at: "2027-01-01" },
+        hdi: { ...SWEDEN_INPUTS.gini_index!, value: 0.9, year: "unknown" },
+      },
+    };
+    const { container } = render(<CountryTooltipBody country={newZealand} nowMs={Date.parse("2026-06-01T00:00:00Z")} />);
+    const text = container.textContent ?? "";
+    const items = Array.from(container.querySelectorAll(".tip-inputs li"));
+
+    expect(text).toContain("incomplete");
+    expect(text).toContain("no score");
+    expect(container.querySelector(".tip-score-num")).toHaveTextContent("incomplete");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveTextContent("2021");
+    expect(items[0]).toHaveTextContent("World Bank EG.FEC.RNEW.ZS");
+    expect(items[0]).toHaveTextContent("Release: IEA W.E.B. 2025");
+    expect(text).not.toContain("National inventory");
+    expect(text).not.toContain("27.7");
+    expect(text).not.toContain("0.900");
+    expect(text).not.toContain("source: Pinned reference table");
+  });
+
+  it("requires an expiry date when nowMs is supplied and omits the empty disclosure", () => {
+    const country: MapCountry = {
+      ...ICELAND_INCOMPLETE,
+      inputs: { renewable_share: { ...SWEDEN_INPUTS.renewable_share!, expires_at: undefined } },
+    };
+    const { container } = render(<CountryTooltipBody country={country} nowMs={Date.parse("2026-06-01T00:00:00Z")} />);
+    expect(container.querySelector("details")).toBeNull();
+    expect(container.querySelectorAll(".tip-inputs li")).toHaveLength(0);
+    expect(container).not.toHaveTextContent("source:");
+  });
+
+  it("never revives a field marked missing via a conflicting physical summary", () => {
+    const {container} = renderBody({
+      ...ICELAND_INCOMPLETE, missing_inputs: ["renewable_share"], renewable_share_pct: 60.1,
+      inputs: {renewable_share: SWEDEN_INPUTS.renewable_share!},
+    });
+    expect(container).not.toHaveTextContent("60.1%");
+    expect(container.querySelector("details")).toBeNull();
+  });
+
+  it("omits all observation details when the client has withheld the country", () => {
+    const withheld: MapCountry = {
+      ...ICELAND_INCOMPLETE, client_expired: true, client_expired_on: "2027-01-01", inputs: SWEDEN_INPUTS,
+    };
+    const { container } = renderBody(withheld);
+    expect(container.querySelector("details")).toBeNull();
+    expect(container).not.toHaveTextContent("World Bank");
+    expect(container).not.toHaveTextContent("27.7");
   });
 
   it("ties the year and source to each observation even when the score is incomplete", () => {
@@ -169,6 +230,7 @@ describe("the country tooltip", () => {
     expect(items[0]).toContain("60.1");
     expect(items[0]).toContain("2021");
     expect(items[0]).toContain("World Bank EG.FEC.RNEW.ZS");
+    expect(items[0]).toContain("Release: World Bank lastupdated 2026-10-08");
     expect(items[1]).toContain("Gini index");
     expect(items[1]).toContain("27.7");
     expect(items[1]).toContain("2022");
@@ -269,5 +331,34 @@ describe("the country tooltip", () => {
     expect(text).not.toContain("usable until");
     expect(text, "the withheld score is not shown").not.toContain("81.5");
     expect(text).not.toContain("60.1%");
+  });
+});
+
+describe("Renewables attribution", () => {
+  const url = "https://www.iea.org/data-and-statistics/data-tools/energy-statistics-data-browser?country=SWEDEN&fuel=Sustainable%20Development%20Goals&indicator=SDG72";
+  const licence = "https://www.iea.org/terms/creative-commons-cc-licenses";
+  function withChart(chart: string, terms = licence): MapCountry {
+    return { ...SWEDEN_OK, inputs: { renewable_share: {
+      ...SWEDEN_INPUTS.renewable_share!, source: "IEA 2026", year: "2023", expires_at: "2029-01-01",
+      attribution: { url: chart, licence_url: terms, notice: "Derived score by SORA.Earth" },
+    } } };
+  }
+  it("shows links and attribution only in the full country card", () => {
+    const country = withChart(url);
+    const { container, rerender } = render(<CountryTooltipBody country={country} />);
+    const links = Array.from(container.querySelectorAll("a"), link => link.href);
+    expect(links).toEqual([url, licence]);
+    expect(container.textContent).toContain("Derived score by SORA.Earth");
+    expect(container.textContent).toContain("Renewable share in final energy consumption (SDG 7.2)");
+    rerender(<CountryTooltipBody country={country} compact />);
+    expect(container.querySelector("a")).toBeNull();
+  });
+  it("rejects foreign links and the modern-only series", () => {
+    for (const country of [withChart(url + "modern"), withChart(url.replace("www.iea.org", "example.org")),
+                           withChart(url, "https://example.org")]) {
+      const { container } = render(<CountryTooltipBody country={country} />);
+      expect(container.querySelector("a")).toBeNull();
+      expect(container.textContent).toContain("IEA 2026");
+    }
   });
 });
