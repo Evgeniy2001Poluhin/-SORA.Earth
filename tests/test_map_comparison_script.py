@@ -76,13 +76,17 @@ def test_untampered_new_side_runs_and_every_module_matches_its_blob():
 
 def _archive_table(mod, dest):
     mod.materialise(_head(mod), ["app", "data/map_inputs"], dest)
-    tables = sorted(p.parent for p in (Path(dest) / "data" / "map_inputs").glob("*/map_inputs.json"))
-    assert len(tables) == 1, f"expected one pinned table in the archive, found {tables}"
-    table_dir = tables[0]
-    rel_dir = table_dir.relative_to(Path(dest)).as_posix()
     source = (Path(dest) / "app" / "map_inputs.py").read_text(encoding="utf-8")
     declared = re.findall(r'^PINNED_MANIFEST_SHA256 = "([0-9a-f]{64})"$', source, flags=re.MULTILINE)
     assert len(declared) == 1
+    # Prior releases coexist with the active one. Select by the archived
+    # source pin and fail on zero or multiple matches, irrespective of date.
+    root = Path(dest) / "data" / "map_inputs"
+    tables = [path.parent for path in root.glob("*/manifest.json")
+              if _sha256(path.read_bytes()) == declared[0]]
+    assert len(tables) == 1, f"expected one table matching the archived pin, found {tables}"
+    table_dir = tables[0]
+    rel_dir = table_dir.relative_to(Path(dest)).as_posix()
     payload = {"table": {
         "available": True,
         "reason": None,
@@ -99,6 +103,25 @@ def test_archived_table_verifies_as_read(tmp_path):
     payload = _archive_table(mod, tmp_path)
     digests = mod.table_digests(tmp_path, payload)
     assert digests["table_sha256"] == payload["table"]["table_sha256"]
+
+
+def test_archive_refuses_an_ambiguous_pin(tmp_path, monkeypatch):
+    mod = _load()
+    real = mod.materialise
+
+    def duplicate(sha, paths, dest):
+        real(sha, paths, dest)
+        root = Path(dest) / "data" / "map_inputs"
+        for directory in list(root.iterdir()):
+            if (directory / "manifest.json").is_file():
+                copy = root / (directory.name + "-duplicate")
+                copy.mkdir()
+                for name in ("manifest.json", "map_inputs.json"):
+                    (copy / name).write_bytes((directory / name).read_bytes())
+
+    monkeypatch.setattr(mod, "materialise", duplicate)
+    with pytest.raises(AssertionError, match="expected one table matching"):
+        _archive_table(mod, tmp_path)
 
 
 def test_table_changed_after_the_new_side_read_it_is_refused(tmp_path):

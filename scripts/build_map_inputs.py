@@ -2,7 +2,9 @@
 """Build the map's per-country inputs from a pinned snapshot, offline.
 
 scripts/snapshot_map_sources.py fetches the sources once and keeps the bytes.
-This script reads only that snapshot directory: no network, no database, no
+With --iea-renewables a same-day IEA extract supplies SDG 7.2.1 to the
+whole map. The original WDI series is verified but never fills an IEA gap.
+This script reads only the supplied directories: no network, no database, no
 BENCHMARKS. It writes one table with, for each of the 33 map countries and each
 of the five inputs, either the value with its provenance or a missing value
 with the reason.
@@ -46,7 +48,7 @@ distribution); the manifest carries the shorter text.
     renewable_share      5   The renewables and CO2 series are annual with a lag of
                              one to three years; five keeps every country the final-
                              energy series reports at its latest year (2021 in the
-                             2026 snapshot).
+                             October 2026 snapshot).
     co2_per_capita       5   As renewable_share.
 
 Outputs, in a NEW directory (nothing is overwritten):
@@ -78,6 +80,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import snapshot_map_sources as snap  # noqa: E402
+import map_iea_renewables as iea  # noqa: E402
 
 BUILD_SCHEMA = "map-inputs/v1"
 OUTPUT_NAME = "map_inputs.json"
@@ -266,8 +269,8 @@ def _check_manifest_latest(manifest, key, observations):
             )
 
 
-def build_table(snapshot_dir):
-    """The inputs table as a dict, built only from the verified snapshot directory."""
+def build_table(snapshot_dir, *, iea_renewables=None):
+    """Build only from verified inputs, using one renewables source for all countries."""
     snapshot_dir = Path(snapshot_dir)
     manifest, manifest_sha = verify_snapshot(snapshot_dir)
     for key in INPUT_FOR_KEY:
@@ -279,6 +282,14 @@ def build_table(snapshot_dir):
     for key in INPUT_FOR_KEY:
         observations[key] = _observations(snapshot_dir, manifest, key, snapshot_year)
         _check_manifest_latest(manifest, key, observations[key])
+
+    supplement = {}
+    if iea_renewables is not None:
+        if (manifest["renewables_choice"] != "final"
+                or manifest["renewables_code"] != snap.RENEWABLE_CODES["final"]):
+            raise BuildError("SDG 7.2.1 requires a TFEC base snapshot")
+        observations["renewables"], receipt = iea.load(iea_renewables, manifest["snapshot_date_utc"])
+        supplement = {"iea_renewables": receipt}
 
     countries = []
     for iso3 in sorted(snap.MAP_ISO3):
@@ -311,6 +322,8 @@ def build_table(snapshot_dir):
                 "release": obs["release"],
                 "fetched_at": obs["fetched_at"],
             }
+            if "attribution" in obs:
+                inputs[name]["attribution"] = obs["attribution"]
         missing = sorted(n for n in INPUT_ORDER if inputs[n]["value"] is None)
         countries.append({"iso3": iso3, "complete": not missing, "missing": missing, "inputs": inputs})
 
@@ -329,7 +342,8 @@ def build_table(snapshot_dir):
             "manifest_sha256": manifest_sha,
             "snapshot_digest": manifest["snapshot_digest"],
             "renewables_choice": manifest["renewables_choice"],
-            "renewables_code": manifest["renewables_code"],
+            "renewables_code": iea.SERIES if supplement else manifest["renewables_code"],
+            **supplement,
             "co2_code": manifest["co2_code"],
             "gov_effectiveness_code": manifest["gov_effectiveness_code"],
         },
@@ -381,7 +395,7 @@ def _encode(obj):
     return (json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def write_build(snapshot_dir, out):
+def write_build(snapshot_dir, out, *, iea_renewables=None):
     """Write map_inputs.json and manifest.json into a new directory <out>. Nothing is overwritten."""
     out = Path(out)
     partial = out.with_name(out.name + ".partial")
@@ -389,7 +403,7 @@ def write_build(snapshot_dir, out):
         raise BuildError(f"refusing to write: {out} already exists")
     if partial.exists():
         raise BuildError(f"refusing to write: {partial} was left by an earlier run; inspect it, then remove it by hand")
-    table = build_table(snapshot_dir)
+    table = build_table(snapshot_dir, iea_renewables=iea_renewables)
     table_bytes = _encode(table)
     manifest = {
         "schema": BUILD_SCHEMA,
@@ -403,6 +417,8 @@ def write_build(snapshot_dir, out):
         "max_age_rationale": MAX_AGE_RATIONALE,
         "gini_age": gini_age_summary(table["countries"]),
     }
+    if "iea_renewables" in table["snapshot"]:
+        manifest["iea_renewables"] = table["snapshot"]["iea_renewables"]
     manifest_bytes = _encode(manifest)
 
     created = snap._missing_dirs(out.parent)
@@ -427,6 +443,7 @@ def main(argv=None):
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--snapshot", type=Path, help="a snapshot directory, <root>/<date>")
     source.add_argument("--latest-of", type=Path, help="the newest verified snapshot under this root")
+    parser.add_argument("--iea-renewables", type=Path, help="same-day IEA SDG 7.2.1 snapshot for all countries")
     parser.add_argument("--out", type=Path, required=True, help="a NEW directory to write into")
     args = parser.parse_args(argv)
     try:
@@ -435,7 +452,7 @@ def main(argv=None):
             snapshot = latest_verified_snapshot(args.latest_of)
             if snapshot is None:
                 raise BuildError(f"{args.latest_of}: no verified snapshot under this root")
-        table, manifest = write_build(snapshot, args.out)
+        table, manifest = write_build(snapshot, args.out, iea_renewables=args.iea_renewables)
     except (BuildError, snap.SnapshotError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

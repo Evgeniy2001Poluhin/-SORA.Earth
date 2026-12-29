@@ -695,3 +695,30 @@ def test_the_gini_rationale_makes_no_claim_about_the_size_of_a_stale_error(tmp_p
     assert "provisional" in text
     assert "observation year" in text
     assert "not a proven period of validity" in text
+
+
+def test_iea_cli_writes_one_source_for_every_country_and_no_fallback(tmp_path, world, capsys):
+    day = "2026-12-29"
+    _take(tmp_path, date=day)
+    source = _snapshot_dir(tmp_path, day)
+    out = tmp_path / "out"
+    iea = ROOT / "data/map_inputs/sources/iea-sdg72-2023.csv"
+    args = ["--snapshot", str(source), "--out", str(out), "--iea-renewables"]
+    bad = tmp_path / "incomplete.csv"
+    bad.write_bytes(iea.read_bytes().split(b"\n", 1)[1])
+    assert build.main([*args, str(bad)]) == 1
+    assert "unreviewed extract" in capsys.readouterr().err
+    assert not out.exists()
+    assert build.main([*args, str(iea)]) == 0
+    body = (out / "map_inputs.json").read_bytes()
+    table = json.loads(body)
+    manifest = json.loads((out / "manifest.json").read_bytes())
+    assert manifest["outputs"]["map_inputs.json"]["sha256"] == hashlib.sha256(body).hexdigest()
+    assert manifest["iea_renewables"] == table["snapshot"]["iea_renewables"]
+    assert table["snapshot"]["renewables_code"] == "SDG72"
+    assert manifest["iea_renewables"]["sha256"] == hashlib.sha256(iea.read_bytes()).hexdigest()
+    assert len(table["countries"]) == 33
+    for c in table["countries"]:
+        item = c["inputs"]["renewable_share"]
+        assert item["year"] == "2023" and item["attribution"]["url"].endswith("&indicator=SDG72")
+        assert "IEA" in item["source"] and "CC BY 4.0" in item["release"]

@@ -33,16 +33,16 @@ from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-TABLE_DIR: Path = Path(__file__).resolve().parents[1] / "data" / "map_inputs" / "2026-10-18"
+TABLE_DIR: Path = Path(__file__).resolve().parents[1] / "data" / "map_inputs" / "2026-12-29-iea"
 TABLE_NAME = "map_inputs.json"
 MANIFEST_NAME = "manifest.json"
 TABLE_SCHEMA = "map-inputs/v1"
 
-# The sha256 of data/map_inputs/2026-10-18/manifest.json, pinned in code. The manifest
+# The sha256 of data/map_inputs/2026-12-29-iea/manifest.json, pinned in code. The manifest
 # records the table's hash, so editing table and manifest together passes the table
 # check on its own; only this constant refuses that. Changing it is the commit that
 # pins a new snapshot, and nothing else should. Regenerate with `shasum -a 256`.
-PINNED_MANIFEST_SHA256 = "5d133d3bf441092b9a1739a6ca2b1501327b493efd60609a52af2f10db027acf"
+PINNED_MANIFEST_SHA256 = "e0f7bf9e74d8b987973e758981c6b5bde518a09570542ae9cde627f98b584769"
 
 # The date a value ages out is reported as this many days ahead of the date of use.
 EXPIRY_NOTICE_DAYS = 60
@@ -64,14 +64,11 @@ INPUT_KEYS: Tuple[str, ...] = (
 # It was chosen from the age distribution of the 2026-10-18 snapshot (ages 2 to 8
 # years, one country with no figure), so that no country with a Gini on record is
 # dropped. Nothing in the data shows a 10-year-old Gini is still the current measure.
-# Revisit it when a second snapshot exists.
+# The December snapshot still has a 2018 survey for ARE. Keep the age visible.
 #
-# EXPIRY OF THE SHIPPED TABLE. The 2026-10-18 table scores all 32 countries through
-# 31 December 2026. On 1 January 2027 its renewables figures (2021, age 6 against a
-# limit of 5) and its HDI figures (2023, age 4 against a limit of 3) are too old for
-# every country, and the map is incomplete for all 33 until a newer snapshot is pinned
-# under data/map_inputs. This is the policy working, not a fault: a stale score is
-# refused rather than shown. Pinning the next table is the fix, not relaxing a limit.
+# The 2026-12-29 table includes 2023 TFEC and 2025 HDI and WGI. All three
+# reach the age limit together at the start of 2029. Earlier snapshots retain
+# their original cutoffs. The API computes these dates from the inputs below.
 MAX_AGE_YEARS: Dict[str, int] = {
     "renewable_share": 5,
     "co2_per_capita": 5,
@@ -303,6 +300,7 @@ def resolve(table: PinnedTable, iso3: str, key: str, as_of: date) -> Tuple[Optio
         "source": source,
         "release": release,
         "fetched_at": entry.get("fetched_at"),
+        **({"attribution": dict(entry["attribution"])} if "attribution" in entry else {}),
     }, None
 
 
