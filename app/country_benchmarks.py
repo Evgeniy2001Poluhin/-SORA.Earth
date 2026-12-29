@@ -27,14 +27,19 @@ SOURCES = {
         "note": "Human Development Index; 2022 is the latest year present for all 31 countries in the UNDP HDR time series downloaded on 2026-09-29",
     },
     "renewable_share": {
-        "source": "World Bank",
+        "source": None,
+        "country_sources": {"Finland": "World Bank"},
         "series": "EG.ELC.RNEW.ZS",
         "year": None,
         "years": "2011-2021",
         # The catalogue refresh date does not date the carried-over observations.
         "retrieved_at": None,
         "country_years": {"Finland": 2021},
-        "note": "Renewable share of electricity output; values carried over unchanged from prior dataset. They match this series for years that vary by country (2011-2021, several only approximately), and the series has no year common to all 31 countries after 2011, so it was not refreshed. Finland's value is the 2021 value of this series (added 2026-09-30).",
+        "note": (
+            "Renewable share of electricity output. Only Finland has a documented source and year "
+            "(World Bank 2021, added 2026-09-30). For the values carried over from the prior dataset, "
+            "the series and years are comparison references only. The original source is unverified."
+        ),
     },
     "esg_rank": {
         "source": None,

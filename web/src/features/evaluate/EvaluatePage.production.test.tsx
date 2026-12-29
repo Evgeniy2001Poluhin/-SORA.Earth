@@ -232,11 +232,13 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     const panel = await screen.findByRole("region", { name: "Calculation provenance" });
     expect(within(panel).getByText("Renewable electricity")).toBeVisible();
     expect(panel).toHaveTextContent("country year unspecified");
+    expect(panel).toHaveTextContent("comparison window only");
+    expect(panel).toHaveTextContent("original source of this value is unverified");
     await userEvent.click(screen.getByRole("button", { name: "Print summary" }));
     const html = preview.document.write.mock.calls[0][0];
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect(doc.querySelector("img")).toBeNull();
-    for (const token of ["46.3 % electricity output", "2011-2021", "country year unspecified",
+    for (const token of ["46.3 % electricity output", "2011-2021", "country year unspecified", "comparison window only",
       "EG.ELC.RNEW.ZS", "2026-09-29", "0 index 0-1", "A & B", "<img src=x>", "final energy consumption"]) {
       expect(doc.body.textContent).toContain(token);
     }

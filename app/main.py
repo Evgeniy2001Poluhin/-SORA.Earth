@@ -747,16 +747,17 @@ def _project_scores(project, region_name: str, calculation_context_out=None):
         has_country = country_key in BENCHMARKS
         for indicator in ("co2_per_capita", "renewable_share", "hdi", "gdp_per_capita"):
             source = SOURCES.get(indicator, {}) if has_country else {}
+            origin = source.get("country_sources", {}).get(country_key, source.get("source"))
             period = source.get("country_years", {}).get(country_key) or source.get("year") or source.get("years")
             values.append({
                 "name": indicator,
                 "value": cb.get(indicator),
                 "unit": units[indicator],
-                "source": source.get("source"),
+                "source": origin,
                 "series": source.get("series"),
                 "period": period,
                 "retrieved_at": source.get("retrieved_at", RETRIEVED) if source else None,
-                "status": "known" if source.get("source") else "unknown",
+                "status": "known" if origin else "unknown",
             })
         values.append({
             "name": "regional_factors",

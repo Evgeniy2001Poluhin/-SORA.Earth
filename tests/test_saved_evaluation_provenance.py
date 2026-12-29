@@ -584,11 +584,15 @@ def test_electricity_has_its_own_period_and_no_guessed_retrieval_date(client, mo
     fields = {v["name"]: v for v in answer["calculation_provenance"]["calculation_values"]}
     renewable = fields["renewable_share"]
     assert renewable["period"] == expected
+    assert renewable["source"] == ("World Bank" if country == "Finland" else None)
+    assert renewable["status"] == ("known" if country == "Finland" else "unknown")
     assert renewable["retrieved_at"] is None
     assert fields["hdi"]["retrieved_at"] == "2026-09-29"
     assert fields["co2_per_capita"]["period"] == 2024
     report = " ".join(_pdf_text(client.post("/api/v1/report/pdf", json=payload)).split())
     assert str(expected) in report
     assert ("country year unspecified" in report) == (country == "Germany")
+    assert ("comparison window only" in report) == (country == "Germany")
+    assert ("Source unknown" in report) == (country == "Germany")
     if country == "Finland":
         assert "52.9 % electricity output" in report and "2011-2021" not in report

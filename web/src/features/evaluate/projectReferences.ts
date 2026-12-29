@@ -43,7 +43,7 @@ export function projectReferences(snapshot?: CalculationProvenance | null) {
     }
   }
   if (electricity) notes.push("This score uses electricity output. The country map uses total final energy consumption.");
-  if (range) notes.push("2011-2021 covers several countries (individual country year unspecified). Some values are approximate.");
+  if (range) notes.push("2011-2021 is a comparison window only (country year unspecified). The original source of this value is unverified.");
   return { rows, notes };
 }
 

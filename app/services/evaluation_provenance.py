@@ -175,4 +175,4 @@ def project_reference_notes(country, values):
         yield "This score uses electricity output. The country map uses total final energy consumption."
         if any(item.get("period") == "2011-2021" and item.get("series") == "EG.ELC.RNEW.ZS"
                for item in electricity):
-            yield "2011-2021 covers several countries (individual country year unspecified). Some values are approximate."
+            yield "2011-2021 is a comparison window only (country year unspecified). The original source of this value is unverified."

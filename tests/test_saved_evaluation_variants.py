@@ -398,6 +398,11 @@ def test_comparison_pdf_explains_differing_methods_and_defaulted_input(client, m
     assert "The recorded calculation types differ." in text
     assert "CO₂ per capita 7.5" in text
     assert "Formula-based estimate" in text
+    assert "See the saved comparison for all checks." in text
+    pair = client.get(f"/api/v1/history/{child}/comparison", headers=bearer(owner.username))
+    assert pair.status_code == 200
+    points = pair.json()["evidence"]["review_points"]
+    assert any("Original: check missing values or sources for Renewable share" in point for point in points)
 
 
 DIFFERENT_MODELS = "The probabilities came from different recorded models."
