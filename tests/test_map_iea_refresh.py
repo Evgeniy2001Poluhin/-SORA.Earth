@@ -170,3 +170,38 @@ def test_iea_switch_and_rollback(day, monkeypatch):
     assert candidate["scored_countries"] == 32
     assert sum(len(c["inputs"]) for c in candidate["countries"]) == 164
     assert restarted(root / "2026-10-18", old_pin) == before
+
+
+def test_published_comparison_separates_revision_from_time_change():
+    import csv
+    import hashlib
+    from decimal import Decimal
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    inputs = root / "data/map_inputs"
+    archive = json.loads((inputs / "2026-10-18/map_inputs.json").read_bytes())
+    wdi = {c["iso3"]: c["inputs"]["renewable_share"] for c in archive["countries"]}
+    with (root / "docs/map-scores-2026-12-29.csv").open(encoding="utf-8-sig", newline="") as src:
+        scores = list(csv.DictReader(src))
+    by_code = {row["ISO3"]: row for row in scores}
+    assert len(scores) == len(by_code) == 33 and set(by_code) == set(wdi)
+    # Digest of the 33 ISO3,2021,2022,2023 rows extracted from the same
+    # IEA charts, in the order of the pinned 2023 observations.
+    history = []
+    with (inputs / "sources/iea-sdg72-2023.csv").open(encoding="ascii") as src:
+        for code, selector, observed in csv.reader(src):
+            row = by_code[code]
+            old = Decimal(row["ВИЭ Всемирный банк 2021 %"])
+            assert wdi[code]["year"] == "2021" and "World Bank" in wdi[code]["source"]
+            assert old == Decimal(str(wdi[code]["value"]))
+            series = [row[f"ВИЭ IEA {year} %"] for year in (2021, 2022, 2023)]
+            history.append(",".join([code, *series]) + "\n")
+            first, _, last = map(Decimal, series)
+            assert last == Decimal(observed)
+            assert f"?country={selector}&" in row["Ряд IEA SDG 7.2.1"]
+            assert Decimal(row["ВИЭ смена источника в 2021 п.п."]) == first - old
+            assert Decimal(row["ВИЭ изменение в ряду IEA 2021–2023 п.п."]) == last - first
+    assert hashlib.sha256("".join(history).encode("ascii")).hexdigest() == (
+        "57ae6d04030d12afce6b06c8443ec9e43ab8f18c0f06bff2f18b1836c502e6b8"
+    )
