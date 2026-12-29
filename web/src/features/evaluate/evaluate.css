@@ -333,3 +333,17 @@
 .ev-retry.ev-cancel { width:100%; margin-top:8px; }
 .ev-retry:hover { border-color: currentColor; }
 .ev-retry:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+.ev-reference-heading {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:4px 16px;
+  margin-bottom:4px;
+}
+.ev-reference-heading b { font-variant-numeric:tabular-nums; font-weight:550; }
+.ev-reference details { margin-top:4px; color:var(--muted); font-size:13px; }
+.ev-reference summary { cursor:pointer; padding-block:4px; }
+.ev-reference summary:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+.ev-provenance .ev-reference-note { border-inline-start:2px solid var(--line-2); padding-inline-start:12px; }

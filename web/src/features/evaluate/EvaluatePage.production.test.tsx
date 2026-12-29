@@ -210,6 +210,38 @@ describe("PDF download escaping (GHSA-jmpv-7wjf-87q9)", () => {
     vi.restoreAllMocks();
   });
 
+  it("prints the recorded project sources, including legacy ranges and escaped series", async () => {
+    const preview = { document: { write: vi.fn(), close: vi.fn() }, print: vi.fn(), opener: null };
+    vi.spyOn(window, "open").mockReturnValue(preview as unknown as Window);
+    stubJson({
+      total_score: 61.5, saved: false, recommendations: [],
+      calculation_provenance: {
+        schema_version: 1,
+        methodology: { id: "sora-esg-project-v1", calculation_kind: "project_formula_with_experimental_model", weights: {} },
+        location: { benchmark_country: "Germany" }, inputs: [],
+        calculation_values: [
+          { name: "renewable_share", value: 46.3, unit: "% electricity output", period: "2011-2021",
+            source: "World Bank", series: "EG.ELC.RNEW.ZS", retrieved_at: "2026-09-29", status: "known" },
+          { name: "hdi", value: 0, unit: "index 0-1", source: "A & B", series: "<img src=x>" },
+        ],
+        model: { status: "unknown" },
+      },
+    });
+    renderPage();
+    await runEvaluation();
+    const panel = await screen.findByRole("region", { name: "Calculation provenance" });
+    expect(within(panel).getByText("Renewable electricity")).toBeVisible();
+    expect(panel).toHaveTextContent("country year unspecified");
+    await userEvent.click(screen.getByRole("button", { name: "Print summary" }));
+    const html = preview.document.write.mock.calls[0][0];
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    expect(doc.querySelector("img")).toBeNull();
+    for (const token of ["46.3 % electricity output", "2011-2021", "country year unspecified",
+      "EG.ELC.RNEW.ZS", "2026-09-29", "0 index 0-1", "A & B", "<img src=x>", "final energy consumption"]) {
+      expect(doc.body.textContent).toContain(token);
+    }
+  });
+
   it("explains a blocked print preview and retries the same completed assessment", async () => {
     const preview = { document: { write: vi.fn(), close: vi.fn() }, print: vi.fn(), opener: null };
     const open = vi.spyOn(window, "open").mockReturnValueOnce(null)

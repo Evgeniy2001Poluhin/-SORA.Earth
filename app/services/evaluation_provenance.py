@@ -156,3 +156,23 @@ def points_caption(points):
     return (f"Approximate points after duration adjustment — Environment {env}, "
             f"Social {social}, Economic {economic}. Rounding can affect the sum. "
             "The economic component measures budget scale. Check cost effectiveness separately.")
+
+PROJECT_REFERENCES = {
+    "co2_per_capita": "CO2 per person",
+    "renewable_share": "Renewable electricity",
+    "hdi": "Human Development Index",
+    "gdp_per_capita": "GDP per person",
+}
+
+
+def project_reference_notes(country, values):
+    """Explain only the benchmark metadata recorded for this calculation."""
+    if country == "Global Average":
+        yield "Global Average fallback. Country source labels cannot verify these global values."
+    electricity = [item for item in values if item.get("name") == "renewable_share"
+                   and item.get("unit") == "% electricity output"]
+    if electricity:
+        yield "This score uses electricity output. The country map uses total final energy consumption."
+        if any(item.get("period") == "2011-2021" and item.get("series") == "EG.ELC.RNEW.ZS"
+               for item in electricity):
+            yield "2011-2021 covers several countries (individual country year unspecified). Some values are approximate."

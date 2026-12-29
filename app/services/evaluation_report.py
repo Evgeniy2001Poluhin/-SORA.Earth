@@ -7,7 +7,9 @@ from fpdf import FPDF
 from matplotlib import get_data_path
 
 from app.services.evaluation_comparison import _input_text, comparison_evidence, repeated_names, score_text
-from app.services.evaluation_provenance import display_input_value, is_project_v1, points_caption, project_points
+from app.services.evaluation_provenance import (
+    PROJECT_REFERENCES, display_input_value, is_project_v1, points_caption, project_points, project_reference_notes,
+)
 
 
 def _recorded_value(item, *, submitted_to=None):
@@ -248,6 +250,11 @@ def render_saved_evaluation(row):
             block.multi_cell(0, 7, "Values used in the calculation")
             block.set_font("DejaVu", "", 10)
             values = _named_items(provenance.get("calculation_values"))
+            project_v1 = is_project_v1(provenance)
+            if project_v1:
+                for note in project_reference_notes(location.get("benchmark_country"), values):
+                    block.set_x(block.l_margin)
+                    block.multi_cell(0, 6, note, align="L")
             repeated_values = repeated_names(values)
             if repeated_values:
                 block.set_x(block.l_margin)
@@ -258,6 +265,11 @@ def render_saved_evaluation(row):
                 block.multi_cell(0, 6, "Not recorded")
             for item in values:
                 name = item.get("name")
+                if project_v1 and name.strip() in PROJECT_REFERENCES:
+                    block.set_x(block.l_margin)
+                    block.set_font("DejaVu", "B", 10)
+                    block.multi_cell(0, 6, PROJECT_REFERENCES[name.strip()], align="L")
+                    block.set_font("DejaVu", "", 10)
                 source = item.get("source")
                 if not isinstance(source, str) or not source.strip():
                     source = "source unknown"
@@ -269,6 +281,8 @@ def render_saved_evaluation(row):
                     reference.append(f"Series {series.strip()}")
                 if item.get("retrieved_at"):
                     reference.append(f"Retrieved {item['retrieved_at']}")
+                elif project_v1 and name.strip() in PROJECT_REFERENCES:
+                    reference.append("Retrieval date unknown")
                 if source == "SORA.Earth methodology default":
                     submitted = submitted_inputs.get(name.strip())
                     if name.strip() in repeated_inputs:

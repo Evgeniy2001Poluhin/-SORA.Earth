@@ -41,9 +41,9 @@ def _styles():
     }
 
 
-def _footer(canvas, doc):
+def _footer(canvas, doc, font="Helvetica"):
     canvas.saveState()
-    canvas.setFont("Helvetica", 8)
+    canvas.setFont(font, 8)
     canvas.setFillColor(SORA_MUTED)
     txt = f"SORA.earth, auto-generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}, page {canvas.getPageNumber()}"
     canvas.drawCentredString(A4[0] / 2, 12 * mm, txt)
@@ -58,7 +58,9 @@ def render_project_preview(project, esg, context, model_version, average) -> byt
     """Render the caller's fresh calculation, without writing a project file to disk."""
     from html import escape
     from pathlib import Path
-    from app.services.evaluation_provenance import format_project_number, points_caption, project_points
+    from app.services.evaluation_provenance import (
+        PROJECT_REFERENCES, format_project_number, points_caption, project_points, project_reference_notes,
+    )
     from matplotlib import get_data_path
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
@@ -140,21 +142,44 @@ def render_project_preview(project, esg, context, model_version, average) -> byt
     ])
     for index, recommendation in enumerate(esg["recommendations"], 1):
         story.append(paragraph(f"{index}. {recommendation}", 9))
-    sources = []
-    for key, label in (("co2_per_capita", "CO2 per capita"), ("gdp_per_capita", "GDP per capita"),
-                       ("hdi", "HDI"), ("renewable_share", "Renewable share of electricity")):
+    # Use the same frozen inputs as the calculation, even if a catalogue reloads during rendering.
+    source_rows = []
+    for key, label in PROJECT_REFERENCES.items():
         field = data[key]
-        period = field["period"] or "year unknown"
-        if key == "renewable_share":
-            period = f"{period}, year varies by country"
-        sources.append(f"{label} - {field['source'] or 'unknown source'}, {period}")
-    story.append(KeepTogether([heading("Benchmark sources"), paragraph("Country data: " + ". ".join(sources), 9)]))
+        source = field.get("source") or "Source unknown"
+        series = field.get("series")
+        period = field.get("period") or "Period unknown"
+        date = field.get("retrieved_at")
+        date_label = f"Retrieved {date}" if date else "Retrieval date unknown"
+        value = field.get("value")
+        reading = f"{value} {field.get('unit') or ''}".strip() if value is not None else "Not recorded"
+        source_rows.append([
+            [paragraph(label, 8.5, strong=True), paragraph(reading, 8.5)],
+            [paragraph(f"{source} · {series}" if series else source, 8.5),
+             paragraph(f"{period}   /   {date_label}", 8.5)],
+        ])
+    sources = Table(source_rows, colWidths=[175, A4[0] - 36 * mm - 12 - 175])
+    sources.setStyle(TableStyle([
+        ("ROWBACKGROUNDS", (0, 0), (-1, -1), [SORA_BG, colors.white]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 2),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+    ]))
+    notes = project_reference_notes(context["benchmark_country"], context["calculation_values"])
+    story.append(KeepTogether([
+        heading("Country data: benchmark sources"), sources,
+        *(paragraph(note, 8.5, before=2) for note in notes),
+    ]))
 
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=18*mm, rightMargin=18*mm,
                             topMargin=15*mm, bottomMargin=18*mm,
                             title="Project assessment preview", author="SORA.Earth")
-    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
+
+    def preview_footer(canvas, document):
+        _footer(canvas, document, regular)
+
+    doc.build(story, onFirstPage=preview_footer, onLaterPages=preview_footer)
     return buffer.getvalue()
 
 

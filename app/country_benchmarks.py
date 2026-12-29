@@ -31,6 +31,9 @@ SOURCES = {
         "series": "EG.ELC.RNEW.ZS",
         "year": None,
         "years": "2011-2021",
+        # The catalogue refresh date does not date the carried-over observations.
+        "retrieved_at": None,
+        "country_years": {"Finland": 2021},
         "note": "Renewable share of electricity output; values carried over unchanged from prior dataset. They match this series for years that vary by country (2011-2021, several only approximately), and the series has no year common to all 31 countries after 2011, so it was not refreshed. Finland's value is the 2021 value of this series (added 2026-09-30).",
     },
     "esg_rank": {
@@ -97,9 +100,7 @@ BENCHMARKS = {
 #
 # Aliases rather than renames: "USA" and "UK" are the spellings this table has
 # always used and an API caller may send either. They are the same object, so the
-# two spellings cannot drift apart. Finland is a different case -- there is no
-# Finland row under any spelling -- and is recorded as a gap in
-# tests/test_every_selectable_country_has_a_benchmark.py rather than invented.
+# two spellings cannot drift apart. Finland now has its own row.
 BENCHMARKS["United States"] = BENCHMARKS["USA"]
 BENCHMARKS["United Kingdom"] = BENCHMARKS["UK"]
 

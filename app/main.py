@@ -743,16 +743,19 @@ def _project_scores(project, region_name: str, calculation_context_out=None):
             "gdp_per_capita": "current USD/person",
         }
         values = []
+        # The global constants have no per-indicator attribution in this catalogue.
+        has_country = country_key in BENCHMARKS
         for indicator in ("co2_per_capita", "renewable_share", "hdi", "gdp_per_capita"):
-            source = SOURCES.get(indicator, {})
+            source = SOURCES.get(indicator, {}) if has_country else {}
+            period = source.get("country_years", {}).get(country_key) or source.get("year") or source.get("years")
             values.append({
                 "name": indicator,
                 "value": cb.get(indicator),
                 "unit": units[indicator],
                 "source": source.get("source"),
                 "series": source.get("series"),
-                "period": source.get("year") or source.get("years"),
-                "retrieved_at": RETRIEVED,
+                "period": period,
+                "retrieved_at": source.get("retrieved_at", RETRIEVED) if source else None,
                 "status": "known" if source.get("source") else "unknown",
             })
         values.append({
@@ -778,7 +781,7 @@ def _project_scores(project, region_name: str, calculation_context_out=None):
             "calculation_kind": "project_formula_with_experimental_model",
             "weights": {"environment": 0.4, "social": 0.3, "economic": 0.3},
             "calculation_values": values,
-            "benchmark_country": country_key if country_key in BENCHMARKS else "Global Average",
+            "benchmark_country": country_key if has_country else "Global Average",
         })
 
     score_env, score_soc, score_eco = _esg_components(
