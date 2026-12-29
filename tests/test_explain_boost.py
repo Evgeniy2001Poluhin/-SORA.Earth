@@ -333,3 +333,30 @@ def test_compact_shap_retains_snapshot_during_reload(monkeypatch):
     assert after.status_code == 200 and after.json() == before.json()
     assert seen == [snapshot.scaler]
     assert client.post(LEGACY_SHAP, json=PROJECT).status_code == 503
+
+
+def test_opt_in_waterfall_data_are_the_verified_model_inputs_and_effects(monkeypatch, tmp_path):
+    from app.api import explain
+
+    monkeypatch.setenv("SORA_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(explain.shap.plots, "waterfall", lambda *a, **k: pytest.fail("unexpected PNG render"))
+    expected = client.post(EXPLAIN, json=PROJECT).json()
+    response = client.post(WATERFALL, json=PROJECT, headers={"accept": "application/vnd.sora.waterfall+json"})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/vnd.sora.waterfall+json"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "accept" in response.headers["vary"].lower()
+    assert not (tmp_path / "explanations").exists()
+    data = response.json()
+    assert data["model_identity"] == expected["model_identity"]
+    assert round(data["probability"] * 100, 2) == expected["probability"]
+    assert round(data["base_value"], 6) == expected["base_value"]
+    rows = {r["name"]: r for r in data["features"]}
+    assert len(rows) == len(data["features"]) == 9
+    for feature in expected["all_features"]:
+        row = rows[feature["name"]]
+        assert round(row["shap_value"], 6) == feature["shap_value"]
+        assert round(row["value"], 4) == feature["value"]
+    assert data["base_value"] + sum(r["shap_value"] for r in rows.values()) == pytest.approx(
+        data["probability"], abs=1e-7, rel=0,
+    )

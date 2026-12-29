@@ -5,12 +5,39 @@
 .cmp-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:24px;}
 .cmp-col{padding:20px;border-radius:var(--r-lg);position:relative;}
 .cmp-col.col-winner{border-color:var(--planet)!important;box-shadow:0 0 0 1px var(--planet),0 8px 32px -8px rgba(123,94,42,.30)!important;}
-.cmp-col-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;}
-.cmp-name{background:transparent;border:0;border-bottom:1px solid var(--line-2);font-size:18px;font-weight:600;color:var(--text);padding:4px 0;flex:1;outline:none;}
-.cmp-name:focus{border-bottom-color:var(--planet);}
-.cmp-presets{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;}
-.cmp-chip{padding:6px 14px;border-radius:999px;background:var(--bg-1);border:1px solid var(--line-2);color:var(--text);font-size:12px;cursor:pointer;}
-.cmp-chip.active{background:rgba(123,94,42,.18);border-color:rgba(123,94,42,.40);color:var(--planet-2);font-weight:600;}
+.cmp-col-head{margin-bottom:16px}
+.cmp-identity{
+  display:grid;grid-template-columns:minmax(0,1fr) 40px;column-gap:12px;row-gap:2px;
+  align-items:center;cursor:text;border-radius:12px;transition:background .16s,box-shadow .16s;
+}
+.cmp-identity .eyebrow{display:flex;align-items:center;gap:7px;letter-spacing:.13em}
+.cmp-identity .eyebrow::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--planet)}
+.cmp-col:nth-child(2) .cmp-identity .eyebrow::before{background:var(--ocean)}
+.cmp-identity .cmp-name{
+  grid-column:1;min-width:0;width:100%;padding:0;box-sizing:border-box;
+  font:600 clamp(22px,2.2vw,28px)/1.35 var(--f-sans);letter-spacing:-.035em;
+  color:var(--text);text-overflow:ellipsis;caret-color:var(--planet);
+}
+/* Keep the editing surface on the entire header, including in the cream theme. */
+:root .cmp-page .cmp-identity input.cmp-name{
+  background:transparent!important;border:0!important;box-shadow:none!important;
+  outline:none!important;border-radius:0;appearance:none;
+}
+.cmp-identity .cmp-name:focus{text-overflow:clip}
+.cmp-identity .cmp-name::placeholder{font-weight:400;font-size:18px;letter-spacing:normal}
+.cmp-pencil{
+  display:grid;place-items:center;grid-column:2;grid-row:1/3;height:40px;
+  border-radius:50%;background:var(--line);color:var(--muted);cursor:pointer;
+}
+.cmp-identity:is(:hover,:focus-within) .cmp-pencil{background:var(--line-2);color:var(--text)}
+.cmp-identity:focus-within{outline:2px solid var(--planet);outline-offset:6px}
+.cmp-presets{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:18px}
+:root .cmp-page button.cmp-chip{
+  border-radius:999px;padding:7px 13px;font:500 12px/1.35 var(--f-sans);
+  border:1px solid var(--line-2)!important;background:transparent!important;color:var(--text)!important;
+}
+:root .cmp-page button.cmp-chip:hover{background:var(--line)!important}
+:root .cmp-page button.cmp-chip.active{background:var(--text)!important;color:var(--bg-2)!important;border-color:var(--text)!important}
 .cmp-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;}
 .cmp-field{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;}
 .cmp-field input{background:var(--input-bg);border:1px solid var(--input-border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:14px;}
@@ -21,7 +48,7 @@
 .cmp-result.empty,.cmp-result.loading{color:var(--muted);text-align:center;padding:32px 16px;}
 .cmp-winner-badge{display:inline-block;margin-bottom:12px;background:var(--bg-1);color:var(--planet);font-size:12px;line-height:1.45;font-weight:600;padding:5px 10px;border:1px solid var(--planet);border-radius:8px;}
 .cmp-page .eyebrow{color:var(--muted);letter-spacing:.14em;font-size:11px;line-height:1.4;}
-.cmp-page :is(.cmp-chip,.cmp-name,.btn-primary):focus-visible{outline:2px solid var(--planet);outline-offset:3px;}
+.cmp-page :is(.cmp-chip,.btn-primary):focus-visible{outline:2px solid var(--planet);outline-offset:3px;}
 .cmp-score-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;margin-bottom:2px;}
 .cmp-score{font-size:42px;font-weight:700;letter-spacing:-.02em;color:var(--text);font-family:var(--f-display);}
 .cmp-risk{font-size:11px;font-weight:700;letter-spacing:.08em;padding:3px 8px;border-radius:6px;text-transform:uppercase;}
@@ -72,9 +99,12 @@
 .cmp-name, .cmp-field { min-width:0; }
 .cmp-field input { min-width:0; max-width:100%; box-sizing:border-box; }
 .cmp-hero .btn-primary:disabled { opacity:.6; cursor:wait; }
-@media (max-width:600px) { .cmp-page { padding:20px 16px 48px; } .cmp-hero h1 { font-size:32px; } .cmp-col-head { flex-wrap:wrap; } .cmp-name { width:100%; flex-basis:100%; } .cmp-diff-head { flex-wrap:wrap; gap:8px; overflow-wrap:anywhere; } .cmp-diff-axes { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:600px) { .cmp-page { padding:20px 16px 48px; } .cmp-hero h1 { font-size:32px; } .cmp-page button.cmp-chip { flex:1 0 auto; padding-inline:9px; } .cmp-diff-head { flex-wrap:wrap; gap:8px; overflow-wrap:anywhere; } .cmp-diff-axes { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:600px) { .cmp-field input{font-size:16px;} .cmp-chip{min-height:40px;} }
-@media (max-width:380px) { .cmp-diff-axes { grid-template-columns:1fr; } }
+@media (max-width:380px) {
+  .cmp-presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cmp-diff-axes{grid-template-columns:1fr}
+}
 
 .cmp-saved-card h2,.cmp-saved-table h2{margin:0 0 12px;font-size:20px;}
 .cmp-saved-card>a{overflow-wrap:anywhere;}

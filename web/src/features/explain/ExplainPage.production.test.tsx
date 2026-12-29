@@ -4,7 +4,7 @@
  * The mock-mode file asserts that the canned SHAP payload carries the field
  * names the page reads and echoes the caller's inputs. Neither can see the
  * branch that runs on the deployed site, where `explainApi.local` and the
- * waterfall image are two separate requests that can fail independently.
+ * forest waterfall are two separate requests that can fail independently.
  *
  * What matters most here: an explanation that failed must not leave feature
  * attributions on the page. A SHAP row reading `co2_reduction +8.4` when the
@@ -46,7 +46,7 @@ const PNG = Uint8Array.from(atob(
 ), c => c.charCodeAt(0));
 
 /** The page fires two requests at once. Answering them by URL keeps the
- *  waterfall an image and the explanation JSON, as in production. */
+ *  legacy PNG path covered alongside the new data representation. */
 function stubExplainEndpoints(payload: unknown = SERVER_EXPLANATION) {
   const stub = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -322,7 +322,9 @@ describe("ExplainPage: what the numbers and labels claim", () => {
     const { container } = renderWithQuery(<ExplainPage />);
     await userEvent.click(screen.getByRole("button", { name: "MED" }));
     await screen.findByText("tiny_gain");
-    expect([...container.querySelectorAll(".kpi-val")].map(el => el.textContent)).toEqual(expected);
+    const values = ["Ensemble v2 probability (0–1)", "Ensemble v2 baseline", "Change from baseline"]
+      .map(label => screen.getByText(label).closest(".kpi")?.querySelector(".kpi-val")?.textContent);
+    expect(values).toEqual(expected);
     expect(valueFor("tiny_gain")).toBe("+0.0001");
     expect(valueFor("tiny_loss")).toBe("-0.0002");
     expect(valueFor("no_effect")).toBe("0.000");
@@ -583,4 +585,60 @@ describe("bounded explanation pair", () => {
       if (reason === "preset") expect(screen.getByText("server_side_feature_a")).toBeInTheDocument();
     },
   );
+});
+
+describe("full-precision random forest waterfall", () => {
+  const format = "application/vnd.sora.waterfall+json";
+  const features = [
+    "budget", "co2_reduction", "social_impact", "duration_months", "budget_per_month",
+    "co2_per_dollar", "efficiency_score", "year", "quarter",
+  ].map((name, i) => ({ name, value: i, shap_value: [0.04, -0.2, 0.00001, -0.00001][i] ?? 0 }));
+  const answer = { model_identity: "test:forest", base_value: 0.6, probability: 0.44, features };
+
+  function serveForest(data: unknown, status = 200, range = false) {
+    const headers = new Headers({ "content-type": format + "; charset=utf-8" });
+    if (range) headers.set("Content-Range", "bytes 0-5/100");
+    const http = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("waterfall")) {
+        expect(new Headers(init?.headers).get("accept")).toBe(format);
+        return new Response(JSON.stringify(data), { status, headers });
+      }
+      return new Response(JSON.stringify(SERVER_EXPLANATION), { headers: { "content-type": "application/json" } });
+    });
+    globalThis.fetch = http as unknown as typeof fetch;
+    return http;
+  }
+
+  it("uses only the forest's own baseline and effects and keeps small signed values distinct from zero", async () => {
+    const http = serveForest(answer);
+    renderWithQuery(<ExplainPage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "MED" }));
+    const list = await screen.findByRole("list", { name: /Random forest contributions/ });
+    expect(http).toHaveBeenCalledTimes(2);
+    expect(list.closest(".wf-body")).toHaveTextContent("0.600");
+    expect(list.closest(".wf-body")).toHaveTextContent("0.440");
+    expect(screen.getByText("0.611").closest(".explain-ensemble")).toBeInTheDocument();
+    expect(Array.from(list.querySelectorAll("data"), el => el.textContent)).toEqual([
+      "−0.200", "+0.040", "+0.00001", "−0.00001", ...Array(5).fill("0.000"),
+    ]);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "70000" } });
+    expect(list).not.toBeInTheDocument();
+    expect(screen.queryByText("0.611")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { problem: "inconsistent sum", data: { ...answer, probability: 0.43 } },
+    { problem: "missing attribution", data: { ...answer, features: features.slice(0, -1) } },
+    { problem: "duplicated attribution", data: { ...answer, features: [...features.slice(0, -1), features[0]] } },
+    { problem: "unknown feature", data: { ...answer, features: [{ ...features[0], name: "gdp" }, ...features.slice(1)] } },
+    { problem: "coerced weight", data: { ...answer, features: [{ ...features[0], shap_value: "0.04" }, ...features.slice(1)] } },
+    { problem: "missing identity", data: { ...answer, model_identity: " " } },
+    { problem: "partial response", data: answer, status: 206 },
+    { problem: "range in a 200 response", data: answer, range: true },
+  ])("rejects $problem before rendering", async ({ data, status, range }) => {
+    serveForest(data, status, range);
+    await expect(explainApi.waterfall(REQUEST)).rejects.toThrow();
+  });
 });
