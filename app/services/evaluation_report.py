@@ -7,7 +7,9 @@ from fpdf import FPDF
 from matplotlib import get_data_path
 
 from app.services.evaluation_comparison import _input_text, comparison_evidence, repeated_names, score_text
-from app.services.evaluation_provenance import display_input_value, is_project_v1
+from app.services.evaluation_provenance import (
+    PROJECT_REFERENCES, display_input_value, is_project_v1, points_caption, project_points, project_reference_notes,
+)
 
 
 def _recorded_value(item, *, submitted_to=None):
@@ -102,6 +104,39 @@ def _probability_text(value, *, include_unit=False):
     return _input_text((value, "%")) if include_unit else str(value)
 
 
+def _saved_breakdown(row):
+    snapshot = _mapping(getattr(row, "calculation_provenance", None))
+    if not is_project_v1(snapshot):
+        return None
+    entries = [item for item in _named_items(snapshot.get("calculation_values"))
+               if item["name"].strip() == "duration_factor"]
+    if len(entries) != 1:
+        return None
+    entry = entries[0]
+    if (entry.get("status") != "known" or entry.get("unit") != "multiplier"
+            or entry.get("source") != "SORA.Earth methodology"):
+        return None
+    # Current snapshots also store the submitted duration. An archived row
+    # may have only the duration column. Never choose between conflicting values.
+    months = getattr(row, "duration_months", None)
+    inputs = snapshot.get("inputs")
+    if inputs is not None and not isinstance(inputs, list):
+        return None
+    durations = [item for item in _named_items(inputs) if item["name"].strip() == "duration_months"]
+    if len(durations) > 1:
+        return None
+    if durations:
+        recorded = durations[0].get("value")
+        if (durations[0].get("unit") != "months" or type(recorded) not in (int, float)
+                or (months is not None and (type(months) not in (int, float) or months != recorded))):
+            return None
+        months = recorded
+    factor = entry.get("value")
+    points = project_points(snapshot["methodology"].get("weights"), factor,
+                            [row.environment_score, row.social_score, row.economic_score], row.total_score, months=months)
+    return (factor, points) if points else None
+
+
 def render_saved_evaluation(row):
     pdf = _new_pdf()
     pdf.set_font("DejaVu", "B", 18)
@@ -127,6 +162,10 @@ def render_saved_evaluation(row):
         ("Economic score", score_text(row.economic_score)), ("Risk", row.risk_level),
         (probability_label, _probability_text(row.success_probability)),
     ]
+    breakdown = _saved_breakdown(row)
+    if breakdown:
+        factor, points = breakdown
+        fields.append((f"Duration factor ×{factor:g}", points_caption(points)))
     if getattr(row, "risk_advice_conflict", False) is True:
         fields.append(("Warning", "Stored risk and recommendation disagree. Review this assessment before using it."))
     fields.append(("Recommendations", row.recommendation))
@@ -181,12 +220,15 @@ def render_saved_evaluation(row):
             0, 6, "Read this snapshot independently of the current model registry. "
             "A model identity does not validate predictive accuracy.", align="L",
         )
+        raw_inputs = provenance.get("inputs")
+        inputs = _named_items(raw_inputs)
+        # Keep a short input list with its heading. Long lists may still span pages.
+        if pdf.will_page_break(7 + min(6, max(1, len(inputs))) * 6):
+            pdf.add_page()
         pdf.set_font("DejaVu", "B", 11)
         pdf.set_x(pdf.l_margin)
         pdf.multi_cell(0, 7, "Stored inputs")
         pdf.set_font("DejaVu", "", 10)
-        raw_inputs = provenance.get("inputs")
-        inputs = _named_items(raw_inputs)
         inputs_recorded = isinstance(raw_inputs, list) and len(raw_inputs) == len(inputs)
         repeated_inputs = repeated_names(inputs)
         submitted_inputs = {item["name"].strip(): item for item in inputs
@@ -208,6 +250,11 @@ def render_saved_evaluation(row):
             block.multi_cell(0, 7, "Values used in the calculation")
             block.set_font("DejaVu", "", 10)
             values = _named_items(provenance.get("calculation_values"))
+            project_v1 = is_project_v1(provenance)
+            if project_v1:
+                for note in project_reference_notes(location.get("benchmark_country"), values):
+                    block.set_x(block.l_margin)
+                    block.multi_cell(0, 6, note, align="L")
             repeated_values = repeated_names(values)
             if repeated_values:
                 block.set_x(block.l_margin)
@@ -218,6 +265,11 @@ def render_saved_evaluation(row):
                 block.multi_cell(0, 6, "Not recorded")
             for item in values:
                 name = item.get("name")
+                if project_v1 and name.strip() in PROJECT_REFERENCES:
+                    block.set_x(block.l_margin)
+                    block.set_font("DejaVu", "B", 10)
+                    block.multi_cell(0, 6, PROJECT_REFERENCES[name.strip()], align="L")
+                    block.set_font("DejaVu", "", 10)
                 source = item.get("source")
                 if not isinstance(source, str) or not source.strip():
                     source = "source unknown"
@@ -229,6 +281,8 @@ def render_saved_evaluation(row):
                     reference.append(f"Series {series.strip()}")
                 if item.get("retrieved_at"):
                     reference.append(f"Retrieved {item['retrieved_at']}")
+                elif project_v1 and name.strip() in PROJECT_REFERENCES:
+                    reference.append("Retrieval date unknown")
                 if source == "SORA.Earth methodology default":
                     submitted = submitted_inputs.get(name.strip())
                     if name.strip() in repeated_inputs:
@@ -442,6 +496,16 @@ def render_saved_comparison(original, variant, note=None):
     _brief_row(pdf, ("Score", "Original", "Variant", "Change"), score_widths, header=True)
     for row in evidence.scores:
         _brief_row(pdf, (row.label, row.original, row.variant, row.change or "—"), score_widths)
+    left, right = _saved_breakdown(original), _saved_breakdown(variant)
+    if left and right and evidence.method_status == "matching":
+        def compact(label, points):
+            return f"{label} · Env {points[0]} Social {points[1]} Econ {points[2]}"
+        _brief_row(pdf, ("Approx. pts", compact("Original", left[1]), compact("Variant", right[1])),
+                   (28, 81, 81), header=True)
+        pdf.set_font("DejaVu", "", 9)
+        pdf.cell(0, 5, f"Duration factors ×{left[0]:g} and ×{right[0]:g}. "
+                 "Rounding can affect the sum. Check cost effectiveness separately.")
+        pdf.ln(5)
 
     _brief_section(pdf, "Changed inputs — Repeated inputs excluded" if evidence.excluded_inputs else "Changed inputs")
     _brief_row(pdf, ("Input", "Original", "Variant"), pair_widths, header=True)

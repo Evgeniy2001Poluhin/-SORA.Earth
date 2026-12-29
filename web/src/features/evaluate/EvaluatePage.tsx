@@ -1,4 +1,7 @@
 import { usableExplanation } from "@/api/forestExplanation";
+import { ProjectPoints } from "./ProjectPoints";
+import { projectReferences, recordedMultiplier } from "./projectReferences";
+import { economicLimit, projectPoints } from "./scoreContributions";
 import {
   calculationModelText, compareModelPrediction, probabilitySource, type ProbabilitySource,
   CALCULATION_MODEL_NOTE,
@@ -365,6 +368,14 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
     if (!w) return;
     w.opener = null;
     const provenance = result.calculation_provenance;
+    const breakdown = projectPoints(result);
+    const references = projectReferences(provenance);
+    const sourceSummary = references && (references.rows.size || references.notes.length)
+      ? `<section style="break-inside:avoid"><h3>Benchmark sources</h3>
+         <table>${Array.from(references.rows.values(), row =>
+           `<tr><td class="k">${escapeHtml(row.label)}<br>${escapeHtml(row.reading)}</td>
+            <td>${escapeHtml(row.origin)}<br>${escapeHtml(row.reference)}</td></tr>`).join("")}</table>
+         ${references.notes.map(note => `<p>${escapeHtml(note)}</p>`).join("")}</section>` : "";
     const macroRows = provenance && isMacroV1(provenance)
       ? ["Submitted macro inputs", "Applied macro values"].map((label, index) => {
         const entries = printedMacroEntries(provenance, index === 1).map(escapeHtml).join("<br>");
@@ -407,7 +418,10 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
         <tr><td class="k">Social</td><td>${escapeHtml(recordedScore(result.social_score))}</td></tr>
         <tr><td class="k">Economic</td><td>${escapeHtml(recordedScore(result.economic_score))}</td></tr>
       </table>
+      ${breakdown ? `<h3>Approximate points after duration adjustment ×${breakdown.factor}</h3>
+        <p>${breakdown.items.map(i => i.name + " " + i.points).join(" · ")}. ${economicLimit}</p>` : ""}
       <h3>Recommendations</h3><ul>${rows}</ul>
+      ${sourceSummary}
       <footer style="margin-top:26px;font-size:12px;color:#444;break-inside:avoid">
         <div>Generated ${escapeHtml(new Date().toISOString())} · Formula score + ${estimateText} · Model used for probability: ${escapeHtml(modelText)}.</div>
         <p>${escapeHtml(probabilityNote)}</p>
@@ -622,6 +636,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
                 </div>
                 {result.calculation_provenance?.methodology?.id === "sora-esg-project-v1" &&
                   <p className="ev-method">The project index uses economic factors as its third component. The total includes a duration adjustment and uses unrounded components. A larger budget can raise the economic score without increasing CO₂ savings.</p>}
+                <ProjectPoints row={result} />
                 {result.calculation_provenance && (
                   <CalculationProvenancePanel provenance={result.calculation_provenance} source={source} stored={run.save.kind === "saved"} />
                 )}
@@ -753,6 +768,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
         <Row k="Duration (months)" v={it.duration_months ?? "—"}/>
         <Row k="Saved" v={formatSavedAt(it)}/>
       </div>
+      <ProjectPoints row={it} />
       {it.risk_advice_conflict === true && (
         <p role="alert" className="ev-snapshot-error">
           Stored risk and recommendation disagree. Review this assessment before using it.
@@ -879,8 +895,7 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
   );
   const { formula, identity } = source;
   const model = calculationModelText(identity, formula ? "not_applicable" : undefined);
-  const projectV1 = provenance.schema_version === 1 && provenance.methodology?.id === "sora-esg-project-v1"
-    && provenance.methodology.calculation_kind === "project_formula_with_experimental_model";
+  const references = projectReferences(provenance);
   const inputs = recordedItems(provenance.inputs);
   const values = recordedItems(provenance.calculation_values);
   const inputsRecorded = Array.isArray(provenance.inputs) && inputs.length === provenance.inputs.length;
@@ -911,13 +926,15 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
         </li>)}
       </ul>
       <h5>Values used in the calculation</h5>
+      {references?.notes.map(note => <p key={note} className="ev-reference-note">{note}</p>)}
       {repeatedValues.size > 0 && <p role="alert">Repeated calculation names. Check all entries for {[...repeatedValues].sort().join(", ")}.</p>}
       {values.length === 0 && <p>Not recorded</p>}
       <ul>
         {values.map((item, index) => {
           const submitted = submittedInputs.get(item.name.trim());
           const series = typeof item.series === "string" ? item.series.trim() : "";
-          const archivedBonus = projectV1 && item.name.trim() === "regional_factors"
+          const reference = references?.rows.get(item);
+          const archivedBonus = references && item.name.trim() === "regional_factors"
             && item.source === "SORA.Earth methodology" && item.value != null
             && typeof item.value === "object" && Object.hasOwn(item.value, "renewable_bonus");
           let defaultReason;
@@ -934,13 +951,27 @@ function CalculationProvenancePanel({ provenance, source = probabilitySource(pro
               defaultReason = `submitted: ${submittedValue(submitted, provenance)}${submitted.unit ? ` ${submitted.unit}` : ""}`;
             }
           }
-          return <li key={`${item.name}:${index}`}>
+          const multiplier = references && !repeatedValues.has(item.name.trim()) && recordedMultiplier(item);
+          const raw = <>
             <strong>{item.name}</strong>: {provenanceValue(item.value)}{item.unit ? ` ${item.unit}` : ""}
             {`; ${item.source ?? "source unknown"}; ${item.period ?? "period unknown"}`}
-            {archivedBonus && <span> Archived renewable_bonus did not enter the project score.</span>}
+            {!multiplier && archivedBonus && <span> Archived renewable_bonus did not enter the project score.</span>}
             {series && `; Series ${series}`}
             {item.retrieved_at && `; Retrieved ${item.retrieved_at}`}
             {defaultReason && `; Default applied (${defaultReason})`}
+          </>;
+          if (multiplier) return <li className="ev-reference" key={item.name}>
+            <div className="ev-reference-heading"><strong>{multiplier.label}</strong><b>{multiplier.reading}</b></div>
+            {archivedBonus && <span>Archived renewable_bonus did not enter the project score.</span>}
+            <details><summary>Recorded formula values</summary>{raw}</details>
+          </li>;
+          if (!reference || defaultReason || repeatedValues.has(item.name.trim())) {
+            return <li key={`${item.name}:${index}`}>{raw}</li>;
+          }
+          return <li className="ev-reference" key={`${item.name}:${index}`}>
+            <div className="ev-reference-heading"><strong>{reference.label}</strong><b>{reference.reading}</b></div>
+            <div>{reference.origin}</div>
+            <details><summary>{reference.reference}</summary>{raw}</details>
           </li>;
         })}
       </ul>

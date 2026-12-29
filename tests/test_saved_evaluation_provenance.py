@@ -538,3 +538,61 @@ def test_equal_project_aliases_preserve_requested_zero_and_cents(client, make_ac
     assert inputs["co2_reduction"] == 0
     assert inputs["budget"] == 12345.25
     assert saved["name"] == payload["name"]
+
+def test_country_sources_in_preview_and_saved_report(client, make_account, monkeypatch):
+    from app.country_benchmarks import SOURCES
+    owner = make_account(prefix="prov-sources")
+    eid = _save(client, owner, monkeypatch)
+    preview = client.post("/api/v1/report/pdf", json=PROJECT)
+    monkeypatch.setitem(SOURCES, "renewable_share", {"source": "Later", "year": 2031})
+    saved = client.get(f"/api/v1/history/{eid}/report.pdf", headers=bearer(owner.username))
+    for report in (preview, saved):
+        text = " ".join(_pdf_text(report).split())
+        for component in ("46.3 % electricity output", "6.9 tCO2e/person/year", "0.95 index 0-1",
+                          "56104 current USD/person", "EG.ELC.RNEW.ZS", "EN.GHG.CO2.PC.CE.AR5",
+                          "NY.GDP.PCAP.CD", "2011-2021", "2024", "2022", "2026-09-29",
+                          "country year unspecified", "final energy consumption"):
+            assert component in text
+        assert "Later" not in text and "2031" not in text
+
+
+def test_fallback_does_not_inherit_country_attribution(client, make_account, monkeypatch):
+    from app.country_benchmarks import BENCHMARKS
+    owner = make_account(prefix="prov-fallback")
+    monkeypatch.delitem(BENCHMARKS, "Germany")
+    eid = _save(client, owner, monkeypatch)
+    preview = client.post("/api/v1/report/pdf", json=PROJECT)
+    snapshot = _detail(client, owner, eid)["calculation_provenance"]
+    assert snapshot["location"]["benchmark_country"] == "Global Average"
+    fields = snapshot["calculation_values"][:4]
+    assert len(fields) == 4
+    for field in fields:
+        assert field["status"] == "unknown"
+        assert all(field[name] is None for name in ("source", "period", "series", "retrieved_at"))
+    saved = client.get(f"/api/v1/history/{eid}/report.pdf", headers=bearer(owner.username))
+    for report in (preview, saved):
+        text = " ".join(_pdf_text(report).split())
+        assert "Global Average fallback" in text
+        assert "28.3 % electricity output" in text and "EG.ELC.RNEW.ZS" not in text
+        assert "2011-2021" not in text
+
+@pytest.mark.parametrize("country,expected", [("Finland", 2021), ("Germany", "2011-2021")])
+def test_electricity_has_its_own_period_and_no_guessed_retrieval_date(client, monkeypatch, country, expected):
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+    payload = {**PROJECT, "region": country}
+    answer = client.post("/api/v1/evaluate", json=payload).json()
+    fields = {v["name"]: v for v in answer["calculation_provenance"]["calculation_values"]}
+    renewable = fields["renewable_share"]
+    assert renewable["period"] == expected
+    assert renewable["source"] == ("World Bank" if country == "Finland" else None)
+    assert renewable["status"] == ("known" if country == "Finland" else "unknown")
+    assert renewable["retrieved_at"] is None
+    assert fields["hdi"]["retrieved_at"] == "2026-09-29"
+    assert fields["co2_per_capita"]["period"] == 2024
+    report = " ".join(_pdf_text(client.post("/api/v1/report/pdf", json=payload)).split())
+    assert str(expected) in report
+    assert ("country year unspecified" in report) == (country == "Germany")
+    assert ("comparison window only" in report) == (country == "Germany")
+    assert ("Source unknown" in report) == (country == "Germany")
+    if country == "Finland":
+        assert "52.9 % electricity output" in report and "2011-2021" not in report

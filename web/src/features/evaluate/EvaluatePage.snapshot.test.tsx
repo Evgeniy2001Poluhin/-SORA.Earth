@@ -412,9 +412,27 @@ describe("the record as stored", () => {
       renderAt("/evaluate?snapshot=7");
       const panel = await within(card()).findByRole("region", { name: "Calculation provenance" });
       expect(panel).toHaveTextContent(JSON.stringify(value));
+      const knownMethod = mode === "archive" || mode === "current";
+      expect(Boolean(within(panel).queryByText("Regional multipliers"))).toBe(knownMethod);
+      if (knownMethod) {
+        expect(panel).toHaveTextContent("Environment ×1.1 · Social ×1.05 · Economic ×1");
+        await userEvent.click(within(panel).getByText("Recorded formula values"));
+        expect(within(panel).getByText("regional_factors")).toBeVisible();
+      }
       expect(panel.textContent?.includes("Archived renewable_bonus did not enter the project score.")).toBe(mode === "archive");
     },
   );
+
+  it("labels the saved fallback independently of the selected country", async () => {
+    const snapshot = { ...PROVENANCE, location: { country: "Germany", benchmark_country: "Global Average" } };
+    routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: snapshot })]],
+      () => jsonResponse({}));
+    renderAt("/evaluate?snapshot=7");
+    const panel = await screen.findByRole("region", { name: "Calculation provenance" });
+    expect(panel).toHaveTextContent("Global Average fallback");
+    expect(panel).toHaveTextContent("EN.GHG.CO2.PC.CE.AR5");
+    expect(panel).not.toHaveTextContent("country year unspecified");
+  });
 
   it("shows the stored calculation provenance without recomputing it", async () => {
     routeFetch([["GET", "/api/v1/history/7", () => jsonResponse({ ...ROW, calculation_provenance: PROVENANCE })]], () => jsonResponse({}));

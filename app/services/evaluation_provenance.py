@@ -119,3 +119,60 @@ def build_snapshot(*, project, region_name, model_identity, calculation, respons
             "values": deepcopy(response_context),
         }
     return snapshot
+
+
+def project_duration_factor(months):
+    """Duration rule for sora-esg-project-v1."""
+    return 0.9 if months > 48 else (0.95 if months > 36 else 1.0)
+
+
+def project_points(weights, factor, components, total, *, months):
+    """Approximate index points from the rounded v1 components, never a new score."""
+    if weights != {"environment": 0.4, "social": 0.3, "economic": 0.3}:
+        return None
+    from app.schemas import PROJECT_DURATION_MAX
+    if (type(months) not in (int, float) or not 1 <= months <= PROJECT_DURATION_MAX
+            or int(months) != months or type(factor) not in (int, float)
+            or factor != project_duration_factor(months)):
+        return None
+    if type(total) not in (int, float) or not 0 <= total <= 100 or round(total, 2) != total:
+        return None
+    if len(components) != 3 or any(type(v) not in (int, float) or not 0 <= v <= 100
+                                   for v in components):
+        return None
+    if any(v != round(v, 1) for v in components):
+        return None
+    values = [round(v * 10) * round(weights[key] * 100) * round(factor * 100)
+              for v, key in zip(components, ("environment", "social", "economic"))]
+    # Rounding the components costs at most 0.05 before duration adjustment.
+    if abs(sum(values) / 100000 - total) > 0.05 * factor + 0.005000001:
+        return None
+    # Round half up in integer units, matching the browser.
+    return tuple(f"{((v + 500) // 1000) / 100:.2f}" for v in values)
+
+
+def points_caption(points):
+    env, social, economic = points
+    return (f"Approximate points after duration adjustment — Environment {env}, "
+            f"Social {social}, Economic {economic}. Rounding can affect the sum. "
+            "The economic component measures budget scale. Check cost effectiveness separately.")
+
+PROJECT_REFERENCES = {
+    "co2_per_capita": "CO2 per person",
+    "renewable_share": "Renewable electricity",
+    "hdi": "Human Development Index",
+    "gdp_per_capita": "GDP per person",
+}
+
+
+def project_reference_notes(country, values):
+    """Explain only the benchmark metadata recorded for this calculation."""
+    if country == "Global Average":
+        yield "Global Average fallback. Country source labels cannot verify these global values."
+    electricity = [item for item in values if item.get("name") == "renewable_share"
+                   and item.get("unit") == "% electricity output"]
+    if electricity:
+        yield "This score uses electricity output. The country map uses total final energy consumption."
+        if any(item.get("period") == "2011-2021" and item.get("series") == "EG.ELC.RNEW.ZS"
+               for item in electricity):
+            yield "2011-2021 is a comparison window only (country year unspecified). The original source of this value is unverified."

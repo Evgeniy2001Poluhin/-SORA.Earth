@@ -502,3 +502,40 @@ def test_brief_never_assigns_utc_to_a_naive_time_or_invents_a_missing_date():
     text = " ".join(PdfReader(BytesIO(render_saved_comparison(a, b))).pages[0].extract_text().split())
     assert "Saved 2026-01-01 10:00:00 (timezone unknown)" in text and " UTC" not in text
     assert "Save time not recorded" in text
+
+def test_missing_sources_do_not_hide_duration_in_comparison_pdf(client, make_account, monkeypatch):
+    monkeypatch.setattr(external_data, "get_country_context", lambda _: None)
+    owner = make_account(prefix="reference-duration")
+    project = dict(name="Solar A", region="Germany", budget=250000, co2_reduction=210,
+                   social_impact=8, duration_months=24, category="Solar Energy")
+    source = save(client, owner, payload=project).json()["evaluation_id"]
+    other = {**project, "name": "Solar B", "region": "France", "duration_months": 49}
+    child = save(client, owner, source=source, payload=other).json()["evaluation_id"]
+    path = f"/api/v1/history/{child}/comparison"
+    headers = bearer(owner.username)
+    points = client.get(path, headers=headers).json()["evidence"]["review_points"]
+    duration = "Duration multiplier changed from 1 to 0.9."
+    assert duration in points
+    pdf = client.get(path + ".pdf", headers=headers)
+    assert pdf.status_code == 200
+    pages = PdfReader(BytesIO(pdf.content)).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert duration in text, points
+    assert "Benchmark country Germany France" in text
+    assert "CO₂ per capita · Value" in text
+    warning = "Both assessments: check missing values or sources for Renewable share."
+    assert points.count(warning) == 1
+    assert warning in text
+
+
+def test_different_missing_fields_remain_attributed_to_each_assessment():
+    original, variant = _assessment(), _assessment()
+    original.calculation_provenance["calculation_values"][0].update(source=None, status="unknown")
+    variant.calculation_provenance["calculation_values"].append(
+        dict(name="renewable_share", value=57, status="unknown", source=None)
+    )
+    points = comparison_evidence(original, variant).review_points
+    assert "Original: check missing values or sources for CO₂ per capita." in points
+    assert "Variant: check missing values or sources for Renewable share." in points
+    assert not any("Both assessments:" in point for point in points)

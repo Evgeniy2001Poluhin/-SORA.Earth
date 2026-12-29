@@ -115,7 +115,9 @@ DURATION = 24
 PATTERNS = {
     "env_num": re.compile(r"^Increase CO2 reduction from ([\d.]+) to (\d+)\+ t/yr to reach a Strong environmental rating$"),
     "soc_num": re.compile(r"^Raise social impact from ([\d.]+) to (\d+)\+ to reach a Strong social rating"),
-    "eco_num": re.compile(r"^Increase budget from \$([\d,]+) to \$([\d,]+)\+ to reach a Strong economic rating$"),
+    "eco_num": re.compile(r"^Budget \$([\d,]+(?:\.\d+)?)\. On a \$1,000 grid, \$([\d,]+) "
+                          r"is the first budget scoring at least 70/100 on the economic component\. "
+                          r"This measures spending scale\. Assess cost per unit of benefit separately\.$"),
     "env_out": re.compile(r"^A Strong environmental rating \(70\) is out of reach in .*: at 500\+ t/yr the score is ([\d.]+);"),
     "soc_out": re.compile(r"^A Strong social rating \(70\) is out of reach in .*: at the maximum social impact of 10 the score is ([\d.]+),"),
     "eco_out": re.compile(r"^A Strong economic rating \(70\) is out of reach in .*: at any budget the score is capped at ([\d.]+),"),
@@ -125,13 +127,29 @@ PATTERNS = {
 @pytest.mark.parametrize("phrase", [
     "Increase CO2 reduction from 0.25 to ",
     "Raise social impact from 3.1234567 to ",
-    "Increase budget from $12,345.25 to ",
+    "Budget $12,345.25. On a $1,000 grid, ",
 ])
 def test_advice_keeps_the_submitted_starting_value(stub_model_for_grid, phrase):
     project = ProjectInput(region="France", budget=12345.25, co2_reduction=0.25,
                            social_impact=3.1234567, duration_months=36)
     advice = calculate_esg(project, "Europe")["recommendations"]
     assert any(line.startswith(phrase) for line in advice), advice
+
+
+@pytest.mark.parametrize("months,discount", [(36, None), (37, "5%"), (48, "5%"), (49, "10%")])
+@pytest.mark.parametrize("tonnes", [499, 500, 1000])
+def test_explain_thresholds_without_encouraging_gaming(stub_model_for_grid, months, discount, tonnes):
+    project = ProjectInput(region="Germany", budget=50000, co2_reduction=tonnes,
+                           social_impact=7, duration_months=months)
+    lines = calculate_esg(project, "Europe")["recommendations"]
+    assert any(PATTERNS["eco_num"].fullmatch(line) for line in lines)
+    assert not any("Increase budget" in line or "splitting into phases" in line for line in lines)
+    assert any("caps the CO2 input at 500 t/yr" in line for line in lines) == (tonnes >= 500)
+    duration = [line for line in lines if "reduces the weighted score" in line]
+    if discount:
+        assert len(duration) == 1 and f"by {discount}." in duration[0]
+    else:
+        assert duration == []
 
 
 @pytest.fixture(scope="module")
@@ -457,7 +475,7 @@ def test_http_smoke_evaluate_returns_new_advice(client, real_model):
     has_new_style = any(
         "to reach a Strong environmental rating" in r or
         "to reach a Strong social rating" in r or
-        "to reach a Strong economic rating" in r or
+        PATTERNS["eco_num"].fullmatch(r) or
         "out of reach" in r
         for r in data["recommendations"]
     )

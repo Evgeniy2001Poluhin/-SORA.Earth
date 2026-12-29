@@ -3,6 +3,86 @@
 **Status:** CURRENT — this is the only active plan in this repository
 **Adopted:** 2026-08-16 · **Base:** `ff59610` · **Decisions:** repository owner
 
+**План обновлён 29 декабря 2026 года** · [Карта №545](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/545) · [Сравнение и SHAP №546](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/546) · `7acdb8e7a`
+
+**Карта стран.** Проверенная версия в main с [ВИЭ IEA за 2023 год](MAP_REFRESH_2026_12_29.md) сохраняет 32 оценки на 1 января 2027 года. На сайте 29 декабря в 11:02 UTC оставался октябрьский набор. Без обновления он потеряет все 32 оценки в начале года.
+
+**Цель ближайшего выпуска** — специалист самостоятельно оценивает проект, находит источник показателя, объясняет ограничения модели, сравнивает два варианта и сверяет сохранённый вывод с PDF. Первую проверку удобства проводим на учебном примере. Для клиентских данных действуют отдельные условия доступа.
+
+## Now
+
+Сроки ниже — ориентиры для планирования. Дата истечения данных задана [правилами карты](../app/map_inputs.py). За техническую подготовку и тесты отвечает Codex. Решение о запуске пилота принимает владелец продукта.
+
+| Priority | Task | Result |
+|---|---|---|
+| P0 | **Карта стран** · Проверена локально | Сверены [165 показателей](map-inputs-2026-12-29.csv) и [33 карточки](map-scores-2026-12-29.csv). У Новой Зеландии отсутствует индекс Джини. |
+| P0 | **Выпуск карты** · CI пройден, публикация ожидается | Источник ВИЭ выбран. В карточках есть ссылки на графики IEA SDG 7.2.1, условия CC BY 4.0 и пояснение к производному индексу. Восстановить доступ, сверить резервную копию и версию стенда. После выпуска сверить хеши таблицы и манифеста, все 33 карточки и переходы к оценке. |
+| P0 | **30–31 декабря · Смена года** · Откат проверен локально | [Монитор на Mac](../infra/map-alerts/README.md) запущен с интервалом шесть часов. 29 декабря в 03:53 UTC macOS приняла первое предупреждение о риске потери 32 оценок. Видимость баннера пока не подтверждена. При первой возможности после 1 января зафиксировать фактическое покрытие и хеши на сайте. |
+| P0 | **Первая неделя января · Проверка формулы** · Подготовлено к ревью | [Контрольные пары](PROJECT_ESG_SENSITIVITY.md) проверяют бюджет, CO₂ и сроки. Вклад компонентов показан в сравнении и PDF. Осталось проверить с профильным специалистом экономическую интерпретацию и допустимость весов. |
+| P1 | **До первой сессии · Закрытый стенд** · Нужна проверка версии | Оператор сверяет фактическую версию стенда, доступы, резервную копию и восстановление в изоляции. Прогоняет сохранение, историю, сравнение, оба PDF и проверку изоляции двух учётных записей. |
+
+### Проверка перед публикацией
+
+29 декабря в 04:11 UTC [API карты](https://sora-earth.online/api/v1/map/countries) вернул 32 оценки из 33. Ответ совпал с локальной версией от 18 октября. В проверке на 1 января этот набор сохраняет 98 действующих показателей и теряет все оценки. Обновление ИЧР без ВИЭ оставляет 131 показатель и по-прежнему ни одной оценки. В версии с данными IEA сохраняются 164 показателя и 32 оценки. В Новой Зеландии отсутствует индекс Джини.
+
+Для выпуска сверить таблицу с [правилами проверки](../scripts/snapshot_map_sources.py), повторить [тесты смены года](../tests/test_map_iea_refresh.py) и проверить список и 33 карточки после обновления. В новом наборе ближайший срок истечения приходится на 1 января 2029 года в 00:00 UTC. Результаты моделирования хранятся отдельно от фактического покрытия сайта.
+
+### Почему пересматриваем методику
+
+В [формуле проекта](../app/main.py) экологический, социальный и экономический компоненты имеют веса 40%, 30% и 30%. На [карте стран](../app/api/map_data.py) третий компонент отражает управление. Эти индексы нельзя напрямую сравнивать. На экране и в PDF нужно показывать название методики, версию, единицы и вклад каждого компонента.
+
+Контрольный пример для Германии, социальный эффект 7 из 10, срок 24 месяца. В каждой паре меняется только один ввод.
+
+| Изменение | Остальные условия | Балл до → после | Что проверить |
+|---|---|---|---|
+| Бюджет от 50 000 до 150 000 долларов | 150 т CO₂ в год | 42,08 → 63,26 | Объяснить прирост на 21,18 балла при прежнем эффекте. Отделить порог балла от решения о расходах. |
+| Сокращение CO₂ от 500 до 1 000 т в год | Бюджет 150 000 долларов | 80,20 → 80,20 | Показать порог насыщения и фактическую разницу в тоннах. |
+
+Примеры закреплены в [тестах](../tests/test_project_esg_sensitivity.py). В новых расчётах порог бюджета объясняется как свойство формулы. Сохранённые оценки продолжают открываться со своей исходной методикой. Для следующей версии сравнить альтернативы на одинаковых проектах и согласовать веса и источники с профильным специалистом.
+
+## Next
+
+| Период и статус | Ответственный | Задача и критерий готовности |
+|---|---|---|
+| Декабрь · Проверено локально | Codex | [Источники расчёта проекта](PROJECT_ESG_SENSITIVITY.md). Для 27 стран в форме сверены 108 значений с предварительными PDF. Для 26 стран источник и год доли ВИЭ не подтверждены. Для Финляндии зафиксирован 2021 год. |
+| Декабрь · Проверено локально | Codex | [ВИЭ в выработке электричества](PROJECT_ELECTRICITY_AUDIT_2026_12_29.md). Сверены 27 стран. При пробной замене на IRENA 2024 в 4 из 189 пар меняется категория риска. |
+| Январь · Запланировано | Codex | Сверить расхождения по ЮАР, Афганистану, Аргентине и Албании до выпуска новой версии справочника. Сохранить историю и видимость смены источника при сравнении. Согласовать подписи в русской и английской версиях, вынести технический мониторинг из основного маршрута. |
+| Январь · Нужна экспертная проверка | Владелец и ESG-специалист | Описать управление (Governance) отдельно от экономики. Для каждого критерия определить подтверждающий документ, правило оценки и обработку пропусков. Проверить, как изменение весов влияет на выбор варианта. |
+| После проверки стенда · Ожидает участников | Владелец, оператор и наблюдатель | Провести [семь шагов пилота](pilot/README.md) с 3–5 специалистами. Зафиксировать время, подсказки, ошибки и решение о повторе, расширении или остановке. |
+| До работы с частными проектами · Требует решения | Владелец данных и оператор | Утвердить разрешённые данные, доступ, хранение и [удаление](pilot/PILOT_DATA_EXIT.md). Подтвердить восстановление, отзыв доступа и совпадение сохранённых данных с отчётом. |
+| После выбора целевого исхода · Исследование | Владелец, профильный эксперт и Codex | Первая гипотеза — ввод энергетического объекта к запланированной дате. Проверить EIA-860M, доступность признаков на дату плана и фактические исходы. Разделить проекты по идентификаторам и времени. Сравнить с простым прогнозом на отложенных данных по [протоколу проверки](pilot/RESULTS_AND_VALIDATION.md). |
+
+**Приёмка пилота.** Минимум 80% начавших проходят расчёт, сохранение, историю и PDF без подсказок. Каждый объясняет границы модельной вероятности. Отдельно проверяем сравнение и сохранённое заключение. Потеря записи или доступ к чужому проекту немедленно останавливают раунд. Открытые блокирующие ошибки исключают расширение.
+
+**Граница прогноза.** В выпуске №544 три общие оценки относятся к одному дню. Для временного ряда нужны ещё два разных дня наблюдений. Даже после достижения этого минимума точность прогноза успеха проекта требует отдельной проверки. Личные проекты и искусственные даты не пополняют общую историю.
+
+## Later
+
+После разбора пилота выбрать следующую задачу по измеренному затруднению специалиста.
+
+| Приоритет | Когда брать | Проверяемый результат |
+|---|---|---|
+| P2 · Документы и локальный ИИ | Если много времени уходит на перенос данных | На разрешённых PDF и Excel проверить извлечение показателей через Ollama. Каждый ввод связан со страницей или ячейкой и требует подтверждения. Измерить ошибки и время ручной проверки. |
+| P2 · Портфель и сценарии | Если нужно выбирать между несколькими проектами | Сравнивать эффект, бюджет, стоимость сокращения тонны CO₂ и риски при явно заданном горизонте. Сводный отчёт воспроизводит исходные варианты. |
+| P2 · Карта и презентация | После восстановления источников | Проверить 2D и 3D на одной задаче. Оставить 2D доступным на слабых устройствах. Значения и статусы пропусков совпадают в обоих режимах. |
+| P3 · Организации и интеграции | После подтверждения спроса и правил работы с данными | Определить роли, согласование, экспорт и одну требуемую интеграцию. Перед коммерческим запуском проверить разграничение организаций и стоимость сопровождения. |
+
+## Immediate sequence
+
+```
+проверить свежесть и покрытие источников карты
+→ подтвердить корректное поведение при смене года
+→ проверить формулу и объяснения в интерфейсе и PDF
+→ проверить закрытый стенд и провести согласованные сессии по docs/pilot/README.md
+→ по результатам решить, что исправить, повторить или расширить
+```
+
+**Как ведём работу.** Для каждой задачи записать исходное состояние, изменение, результат теста, подтверждение и оставшийся риск. После проверки выбирать следующую задачу по влиянию на специалиста. При блокировке внешнего источника продолжать независимую работу по методике и интерфейсу.
+
+**Что изменилось.** [№543](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/543) и [№544](https://github.com/Evgeniy2001Poluhin/-SORA.Earth/pull/544) прошли проверки и опубликованы на основном сайте. Прежняя ошибка загрузки образов снята с первого места. В приоритете срок действия данных и качество расчётов. Установку этих выпусков на закрытом стенде и результаты сессий со специалистами ещё предстоит подтвердить. Исследовательский цикл M3 остаётся на паузе.
+
+---
+
 ## Why this document is singular
 
 Five other roadmaps sit in this repository, and one of them — `ROADMAP.md` —
@@ -98,6 +178,11 @@ It must be revised, not quietly followed, if any of these becomes true:
 
 ## ESG project assessment and closed pilot — 17 December 2026
 
+> Historical installation record. All statements about the pilot image, backups
+> and release blockers in this section refer to the December 17 review.
+> See [Now](#now) for the current work and [Immediate sequence](#immediate-sequence)
+> for the distinction between the public release and the isolated pilot.
+
 SORA.Earth supports decisions about real projects. Specialists need to trace
 inputs to their sources, understand assumptions, compare alternatives and
 reopen the decision with its original evidence. The closed pilot tests that
@@ -141,6 +226,9 @@ to restart the closed M3 work or treat historical observations as fresh validati
 
 ## Phases
 
+The original engineering milestones and time estimates below are retained for
+traceability. The active delivery sequence is at the top of this document.
+
 | # | Phase | Horizon | Work | Exit criterion | Depends on |
 |---|---|---|---|---|---|
 | 0 | Lock governance | now | Adopt one roadmap; mark old plans historical; record base SHA, decision owner, expiry conditions | One current roadmap, guarded by tests against drift from code | — |
@@ -159,30 +247,15 @@ to restart the closed M3 work or treat historical observations as fresh validati
 | 13 | Evidence pack | before the pilot | Model cards, dataset cards, evaluation reports, security/DR, restore drill, limitations, UAT sign-off | Pack tied to a release tag, Git SHA, snapshots and models | Earlier phases |
 | 14 | Limited pilot | final | Human-in-the-loop pilot with KPIs declared in advance and rollback | Pilot report and a go/no-go decision made on measurements | Evidence pack |
 
-Phases 1–2 complete between roughly 2026-09-06 and 2026-10-11, which is well
-before the first M3 evidence date. That ordering is the point: the observations
-accumulating between now and February are what M3 will be argued from, and they
-must be recorded under a canonical run to be aggregatable at all.
-
-## Now
-
-The [pilot guide](pilot/README.md) distinguishes operator rehearsals, specialist
-observations and the origin of the case data. No specialist sessions have been
-recorded.
-
-| Priority | Task | Result |
-|---|---|---|
-| P0 | Clear the container registry obstacle and verify the candidate | All required jobs pass for the correct source. The isolated pilot preserves existing records and reproduces the saved conclusion in the comparison PDF |
-| P1 | Prepare a real project for review in an approved environment | Identify permitted data, dated sources, units, assumptions, retention, access and deletion responsibilities before any private inputs |
-| P1 | Agree the specialist round and assign responsibility | The owner records the participants, observer, access operator and person who decides whether to continue |
+The original schedule placed phases 1–2 before the first M3 evidence date.
+Observations need a canonical run before they can be aggregated. The dates
+alone do not establish that observations were collected.
 
 ## Research engineering queue — paused
 
-The active execution order is the closed ESG pilot track above. This older
-research queue is retained for context; it is not the current P0 backlog.
-Supervisor review, specialist interviews and scientific/data work remain
-deferred by the owner. Its dates and gate constants below are historical
-planning context, not a fresh validation or permission to resume collection.
+The research queue below preserves the historical plan and gate constants.
+The current map refresh, scoring review and pilot preparation are independent
+of M3. Collection stays paused. Specialist sessions await an agreed round.
 
 | Earlier priority | Task | Result |
 |---|---|---|
@@ -273,24 +346,6 @@ seven call sites turned out to exist where one was assumed.
 | Product | A specialist can verify the origin of any value |
 | Governance | High/Critical decisions are confirmed by a human |
 | Release | Evidence pack tied to tag, Git SHA, models and data |
-
-## Immediate sequence
-
-```
-verify the comparison release and agree the scope of the first specialist round
-→ observe 3–5 specialist sessions and resolve blocking findings
-→ record the decision to expand, repeat or stop the pilot
-```
-
-Specialist sessions start once the owner approves the round. The first decision
-is about whether the ESG workflow is usable by specialists. For regular use
-with private projects, the operator also needs approved data handling and
-acceptance of access, recovery and release procedures in the intended
-environment. The broader platform readiness criteria above require their own
-evidence. The scientific track needs an agreed outcome definition, independent
-data, and a comparison with a baseline on a held-out test before a predictive
-quality claim. Scientific challengers, M3 evidence and crisis benchmarks remain
-in the paused research track.
 
 ## Already true — do not re-plan
 
