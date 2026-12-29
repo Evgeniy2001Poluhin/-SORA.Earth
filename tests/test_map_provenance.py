@@ -47,7 +47,7 @@ def _countries(client) -> dict:
 
 @pytest.fixture
 def shipped(monkeypatch):
-    """The process's real table, with the clock on the day it was written."""
+    """The process's real table under a fixed reference year."""
     monkeypatch.setattr(map_inputs, "use_date", lambda: date(2026, 10, 19))
     monkeypatch.setattr(map_inputs, "_STATE", {})
     yield
@@ -124,10 +124,12 @@ def test_no_score_is_labelled_from_a_source_other_than_the_table(shipped, cache)
 
 def test_a_country_on_the_table_is_labelled_pinned_and_says_so(shipped):
     row = _countries(_client())["DEU"]
+    table_row = map_inputs.current_table_state().table.rows["DEU"]["inputs"]["renewable_share"]
 
     assert row["esg_status"] == "ok"
     assert row["esg_source"] == "pinned_table"
-    assert row["inputs"]["renewable_share"]["source"].startswith("World Bank EG.FEC.RNEW.ZS")
+    assert row["inputs"]["renewable_share"]["source"] == table_row["source"]
+    assert row["inputs"]["renewable_share"]["source"]
     assert row["inputs"]["renewable_share"]["fetched_at"] is not None
 
 

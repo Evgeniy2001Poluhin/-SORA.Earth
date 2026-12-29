@@ -1,10 +1,11 @@
 """The map says when its pinned data stops being usable, and why a country is incomplete. Offline.
 
 Council decision C8, part 3. Every number here is read through the API or the scoring
-function with the clock frozen. The shipped table is 2026-10-18; renewables and HDI
+function with the clock frozen. For the archived 2026-10-18 table, renewables and HDI
 expire on 1 January 2027, the earliest date any value in the table is too old.
 """
 from datetime import date
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -13,12 +14,19 @@ from fastapi.testclient import TestClient
 from app import map_inputs
 from app.api import map_data
 
+HISTORICAL_DIR = Path(__file__).resolve().parents[1] / "data" / "map_inputs" / "2026-10-18"
+HISTORICAL_MANIFEST_SHA256 = "5d133d3bf441092b9a1739a6ca2b1501327b493efd60609a52af2f10db027acf"
+
 
 @pytest.fixture
 def clock(monkeypatch):
     box = {"today": date(2026, 10, 19)}
     monkeypatch.setattr(map_inputs, "use_date", lambda: box["today"])
     monkeypatch.setattr(map_inputs, "_STATE", {})
+    # These assertions describe the archived 2026-10-18 inputs, including their
+    # 2027 expiry. Keep them independent of which table the application serves.
+    monkeypatch.setattr(map_inputs, "TABLE_DIR", HISTORICAL_DIR)
+    monkeypatch.setattr(map_inputs, "PINNED_MANIFEST_SHA256", HISTORICAL_MANIFEST_SHA256)
     return box
 
 
@@ -56,7 +64,7 @@ def test_the_last_usable_day_is_31_december_and_the_first_unusable_is_1_january(
     assert first["input_reasons"]["renewable_share"]["code"] == "too_old"
 
 
-def test_the_earliest_expiry_of_the_shipped_table_is_2027_01_01(clock):
+def test_the_earliest_expiry_of_the_october_table_is_2027_01_01(clock):
     assert map_inputs.earliest_expiry(map_inputs.current_table_state().table) == date(2027, 1, 1)
 
 

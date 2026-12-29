@@ -36,6 +36,7 @@ export interface InputProvenance {
   source: string;
   release: string | null;
   fetched_at: string | null;
+  attribution?: { url: string; licence_url: string; notice: string };
 }
 
 /** Why a required input is missing. `code` is what the rules branch on; `text` is the sentence. */

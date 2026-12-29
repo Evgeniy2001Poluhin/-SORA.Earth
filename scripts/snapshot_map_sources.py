@@ -11,7 +11,9 @@ how old it is.
 
 It does not choose a value, drop a country, or score anything. Turning a
 snapshot into per-country inputs is scripts/build_map_inputs.py, which runs
-offline against a snapshot this script wrote.
+offline against a snapshot this script wrote. The 2026-12-29-iea release
+also requires the separately pinned IEA SDG72 chart extract. See
+docs/MAP_REFRESH_2026_12_29.md for the exact build command.
 
 Sources (the codes are pinned here, and tests check them against the app):
 
@@ -87,10 +89,13 @@ series, and the UNDP link list. It writes nothing.
 
 Monthly publication check (manual; nothing refreshes the data automatically)
 
-The map's inputs expire. data/map_inputs/<date>/ is the only table the map reads,
+The map reads only the directory named by app.map_inputs.TABLE_DIR,
 and each value is refused once it is older than its limit (app/map_inputs.py,
 MAX_AGE_YEARS). The owner runs this check once a month, and again whenever the
-World Bank or UNDP announces a release:
+World Bank, IEA or UNDP announces a release. The WDI-only build is a
+comparison baseline. Before proposing a replacement for the IEA release,
+check TFEC coverage, licence and observation years for all 33 countries.
+Do not replace newer observations with older ones from a later download.
 
   1. Re-snapshot into a NEW dated directory with this script, and build it with
      scripts/build_map_inputs.py into a fresh directory. Neither step opens the

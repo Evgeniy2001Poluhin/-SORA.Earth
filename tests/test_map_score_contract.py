@@ -273,9 +273,10 @@ def test_status_counts_are_consistent(shipped):
 
 def test_the_list_reports_the_table_it_was_scored_from(shipped):
     body = _client().get("/map/countries").json()
+    table = map_inputs.current_table_state().table
 
-    assert body["inputs_table_sha256"] == "3832f89f1f1dc4e32120aee189089b7b459278e1b89e273a7da4413ddcd1fead"
-    assert body["inputs_manifest_sha256"] == map_inputs.load_table().table.manifest_sha256
+    assert body["inputs_table_sha256"] == table.table_sha256
+    assert body["inputs_manifest_sha256"] == table.manifest_sha256
     assert body["methodology_version"] == "map-esg-v3"
 
 

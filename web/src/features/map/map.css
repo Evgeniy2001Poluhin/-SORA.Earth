@@ -411,7 +411,13 @@
 .tip-input-heading time{border:1px solid var(--line-2);border-radius:5px;padding:1px 6px;font-size:12px;font-variant-numeric:tabular-nums;flex:none}
 .tip-measure{margin:5px 0;color:var(--text)}
 .tip-measure data{color:var(--planet);font-size:16px;font-weight:620;font-variant-numeric:tabular-nums}
-.tip-citation,.tip-deadline{font-size:12px;line-height:1.5}
+.tip-citation,.tip-release,.tip-deadline{font-size:12px;line-height:1.5}
+.tip-release{display:block;overflow-wrap:anywhere}
+.tip-credit{display:flex;flex-wrap:wrap;column-gap:14px;font-size:12px;line-height:1.55}
+.tip-credit a{color:var(--planet);text-decoration:underline;text-underline-offset:3px;padding:5px 0}
+.tip-credit details{width:100%}
+.tip-credit summary{padding:4px 0;color:var(--text);font-weight:500}
+.tip-credit p{margin:4px 0 8px}
 .tip-deadline{display:block;margin-top:3px}
 .tip-deadline time{display:inline-block;font-variant-numeric:tabular-nums}
 .top-list li button::after{content:"";position:absolute;inset:0}
