@@ -248,7 +248,7 @@ def _reference_evidence(original, variant, *, same_method):
 
     left, right = (_recorded_items(row, "calculation_values") for row in (original, variant))
     warnings = []
-    missing_sources = []
+    missing_sources = {}
     excluded = set()
     for label, items in (("Original", left), ("Variant", right)):
         repeated = repeated_names(items)
@@ -273,10 +273,12 @@ def _reference_evidence(original, variant, *, same_method):
         if applied:
             points.append(f"{label}: verify defaults for " + ", ".join(applied) + ".")
         if missing:
-            missing_sources.append(f"{label}: check missing values or sources for " + ", ".join(missing) + ".")
-    # The brief has three lines. Keep applied defaults from either side ahead
-    # of missing attribution while retaining both in the full comparison.
-    points.extend(missing_sources)
+            missing_sources.setdefault(tuple(missing), []).append(label)
+    # The brief has three lines. Keep defaults first and avoid spending two
+    # lines on the same missing fields at the expense of a changed multiplier.
+    for fields, sides in missing_sources.items():
+        subject = "Both assessments" if len(sides) == 2 else sides[0]
+        points.append(f"{subject}: check missing values or sources for " + ", ".join(fields) + ".")
 
     # Exclude an ambiguous indicator on both sides. Otherwise the unique
     # counterpart would be misreported as a one-sided reference.
