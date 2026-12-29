@@ -15,6 +15,7 @@ import {
   SUCCESS_PROBABILITY_NOTE, UNRECORDED_PROBABILITY_LABEL, UNRECORDED_PROBABILITY_NOTE, recordedProbability,
 } from "../evaluate/successProbabilityNote";
 import "./compare.css";
+import { ProjectPoints } from "../evaluate/ProjectPoints";
 
 const NOT_RECORDED = "Not recorded";
 const UNAVAILABLE = "Saved comparison unavailable.";
@@ -34,6 +35,7 @@ function RecordCard({ label, row }: { label: string; row: HistoryItem }) {
         </dt><dd>{recordedProbability(row.success_probability, 2, NOT_RECORDED)}</dd></div>
         <div><dt>Model used</dt><dd>{calculationModelText(identity, formula ? "not_applicable" : undefined)}</dd></div>
       </dl>
+      <ProjectPoints row={row} />
     </section>
   );
 }

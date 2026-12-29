@@ -4,7 +4,7 @@ import { ReadTimeoutError } from "@/api/client";
 import { evaluateApi, UnexpectedSaveError } from "@/api/endpoints/evaluate";
 import type { EvaluateRequest, EvaluateResponse, EvaluateProjectRequest } from "@/api/types";
 import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
-import { isEsgScore } from "@/lib/format";
+import { formatProjectInput, isEsgScore } from "@/lib/format";
 import { calculationModelText, probabilitySource } from "../evaluate/calculationModel";
 import {
   isProbabilityPercent, FORMULA_PROBABILITY_LABEL, FORMULA_PROBABILITY_NOTE,
@@ -13,6 +13,8 @@ import {
 } from "../evaluate/successProbabilityNote";
 import { PROJECT_NUMBERS, validProjectNumbers, type ProjectNumber } from "@/lib/projectNumbers";
 import "./compare.css";
+import { ProjectPoints } from "../evaluate/ProjectPoints";
+import { projectPoints } from "../evaluate/scoreContributions";
 
 const PRESETS: { id: string; label: string; body: EvaluateRequest & { category: string } }[] = [
   { id: "solar",  label: "Solar",        body: { project_name: "Solar Farm", category: "Solar Energy",   country: "Sweden",  budget_usd: 150000, co2_reduction_tons_per_year: 120, social_impact_score: 9, project_duration_months: 18 } },
@@ -89,6 +91,7 @@ function ResultCard(props: { side: Side; result: EvaluateResponse | undefined; l
       <Bar label="Environment" v={r.environment_score} tone="env" />
       <Bar label="Social"      v={r.social_score}      tone="soc" />
       <Bar label="Economic"    v={r.economic_score}    tone="eco" />
+      <ProjectPoints row={r} />
       {/* Keep the index separate from the model estimate below it. */}
       {props.isWinner && <span className="cmp-winner-badge">Project {props.side} · Higher ESG index · Δ (B − A) {signed(props.delta ?? 0)}</span>}
       <div className="cmp-estimate">
@@ -111,6 +114,23 @@ function useSide(initial: EvaluateRequest, presetId: string) {
 }
 
 type PairInputs = Record<Side, EvaluateProjectRequest>;
+
+function PhysicalComparison({ A, B }: PairInputs) {
+  const a = A.co2_reduction_tons_per_year, b = B.co2_reduction_tons_per_year;
+  const capped = a !== b && Math.max(a, b) > 500;
+  const differentBudget = A.budget_usd !== B.budget_usd;
+  if (!capped && !differentBudget) return null;
+  return (
+    <div className="cmp-diff-note" aria-label="Submitted project inputs" role="group">
+      {differentBudget && <>Budget (A → B) ${formatProjectInput(A.budget_usd)} → ${formatProjectInput(B.budget_usd)}. </>}
+      CO₂ reduction (A → B) {formatProjectInput(a)} → {formatProjectInput(b)} t/yr.{" "}
+      {capped && <>The formula caps the CO₂ input at 500 t/yr.
+        {" "}Values used (A → B) {formatProjectInput(Math.min(a, 500))} → {formatProjectInput(Math.min(b, 500))} t/yr. </>}
+      {differentBudget && "A larger budget can raise the economic score even if the project saves no additional CO₂."}
+    </div>
+  );
+}
+
 type PairRun = { inputs: PairInputs; revisions: Record<Side, number> };
 type SideAnswer = { result: EvaluateResponse; error?: never } | { result?: never; error: string };
 
@@ -257,6 +277,7 @@ export function ComparePage() {
             <Difference label="Total" value={diff.total} />
           </div>
           <div className="cmp-diff-note">Δ = B − A in index points. Positive values are higher for B, negative values are higher for A. Zero means no difference at the displayed precision.</div>
+          {batch && ra && rb && projectPoints(ra) && projectPoints(rb) && <PhysicalComparison {...batch.inputs} />}
         </div>
       )}
     </div>

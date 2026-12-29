@@ -437,3 +437,95 @@ def test_regional_bonus_disclosure_is_specific_to_archived_project_v1(case):
     assert ("'renewable_bonus': 0" in text) == (case != "current")
     assert "'env_mult': 1.1" in text
     assert row.calculation_provenance == before
+
+
+def test_saved_points_use_the_captured_multiplier_and_leave_the_scores_intact():
+    a, b = _project_factors(36, 1), _project_factors(49, 0.9)
+    b.id, b.total_score = 2, 54
+    text = " ".join(" ".join(page.extract_text() for page in PdfReader(
+        BytesIO(render_saved_evaluation(b))).pages).split())
+    assert "Environment 21.60, Social 16.20, Economic 16.20" in text
+    assert "Total ESG score: 54" in text
+    pages = PdfReader(BytesIO(render_saved_comparison(a, b))).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert "Approx. pts Original · Env 24.00 Social 18.00 Econ 18.00" in text
+    assert "Variant · Env 21.60 Social 16.20 Econ 16.20" in text
+    assert "Duration factors ×1 and ×0.9." in text
+    assert "Check cost effectiveness separately." in text
+
+
+@pytest.mark.parametrize("case", ["missing", "ambiguous", "source", "weight", "score", "schema", "method"])
+def test_no_points_from_unsupported_or_conflicting_snapshots(case):
+    a = _project_factors(36, 1)
+    p = a.calculation_provenance
+    if case == "missing":
+        p["calculation_values"] = []
+    elif case == "ambiguous":
+        p["calculation_values"].append(dict(name=" duration_factor ", value=1))
+    elif case == "source":
+        p["calculation_values"][0]["source"] = "request"
+    elif case == "weight":
+        p["methodology"]["weights"]["economic"] = 0.33
+    elif case == "score":
+        a.total_score = 61
+    elif case == "schema":
+        p["schema_version"] = True
+    else:
+        p["methodology"]["id"] = "different"
+    text = " ".join(page.extract_text() for page in PdfReader(BytesIO(render_saved_evaluation(a))).pages)
+    assert "Approximate points" not in text
+
+@pytest.mark.parametrize("case", ["wrong_factor", "disagree", "unit", "duplicate", "boolean", "missing", "fraction"])
+def test_duration_conflicts_hide_only_the_explanation(case):
+    a, b = _project_factors(36, 1), _project_factors(49, 0.9)
+    b.id, b.total_score = 2, 54
+    months = {"name": "duration_months", "unit": "months", "value": 49}
+    snapshot = b.calculation_provenance
+    snapshot["inputs"] = [months]
+    if case == "wrong_factor":
+        months["value"] = b.duration_months = 36
+    elif case == "disagree":
+        months["value"] = 50
+    elif case == "unit":
+        months["unit"] = "years"
+    elif case == "duplicate":
+        snapshot["inputs"].append(dict(months, name=" duration_months "))
+    elif case == "boolean":
+        months["value"] = True
+    elif case == "missing":
+        b.duration_months, snapshot["inputs"] = None, []
+    else:
+        months["value"] = b.duration_months = 49.5
+
+    def text(data):
+        return " ".join(page.extract_text() for page in PdfReader(BytesIO(data)).pages)
+
+    saved = text(render_saved_evaluation(b))
+    assert "Total ESG score: 54" in saved
+    assert "Approximate points" not in saved
+    assert "Approx. pts" not in text(render_saved_comparison(a, b))
+
+@pytest.mark.parametrize("case", ["missing", "ambiguous", "conflict", "unit", "macro", "changed_method"])
+def test_no_physical_claims_for_unsupported_pairs(case):
+    a, b = _project_factors(36, 1), _project_factors(36, 1)
+    b.budget = 5000
+    item = dict(name="co2_reduction", value=10, unit="tCO2e/year")
+    p = b.calculation_provenance
+    p["inputs"] = [item]
+    if case == "missing":
+        a.co2_reduction = None
+    elif case == "ambiguous":
+        p["inputs"].append(dict(item, name=" co2_reduction "))
+    elif case == "conflict":
+        b.co2_reduction = 12
+    elif case == "unit":
+        item["unit"] = "kg"
+    elif case == "macro":
+        for row in (a, b):
+            row.calculation_provenance["methodology"].update(
+                id="sora-esg-macro-v1", calculation_kind="macro_formula")
+    else:
+        p["methodology"]["weights"]["economic"] = 0.2
+    checks = comparison_evidence(a, b).review_points
+    assert not any("Budget changed." in check for check in checks)

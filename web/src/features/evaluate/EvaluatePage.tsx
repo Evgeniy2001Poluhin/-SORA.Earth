@@ -1,4 +1,6 @@
 import { usableExplanation } from "@/api/forestExplanation";
+import { ProjectPoints } from "./ProjectPoints";
+import { economicLimit, projectPoints } from "./scoreContributions";
 import {
   calculationModelText, compareModelPrediction, probabilitySource, type ProbabilitySource,
   CALCULATION_MODEL_NOTE,
@@ -365,6 +367,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
     if (!w) return;
     w.opener = null;
     const provenance = result.calculation_provenance;
+    const breakdown = projectPoints(result);
     const macroRows = provenance && isMacroV1(provenance)
       ? ["Submitted macro inputs", "Applied macro values"].map((label, index) => {
         const entries = printedMacroEntries(provenance, index === 1).map(escapeHtml).join("<br>");
@@ -407,6 +410,8 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
         <tr><td class="k">Social</td><td>${escapeHtml(recordedScore(result.social_score))}</td></tr>
         <tr><td class="k">Economic</td><td>${escapeHtml(recordedScore(result.economic_score))}</td></tr>
       </table>
+      ${breakdown ? `<h3>Approximate points after duration adjustment ×${breakdown.factor}</h3>
+        <p>${breakdown.items.map(i => i.name + " " + i.points).join(" · ")}. ${economicLimit}</p>` : ""}
       <h3>Recommendations</h3><ul>${rows}</ul>
       <footer style="margin-top:26px;font-size:12px;color:#444;break-inside:avoid">
         <div>Generated ${escapeHtml(new Date().toISOString())} · Formula score + ${estimateText} · Model used for probability: ${escapeHtml(modelText)}.</div>
@@ -622,6 +627,7 @@ function EvaluationWorkspace({ requested }: { requested: string[] }) {
                 </div>
                 {result.calculation_provenance?.methodology?.id === "sora-esg-project-v1" &&
                   <p className="ev-method">The project index uses economic factors as its third component. The total includes a duration adjustment and uses unrounded components. A larger budget can raise the economic score without increasing CO₂ savings.</p>}
+                <ProjectPoints row={result} />
                 {result.calculation_provenance && (
                   <CalculationProvenancePanel provenance={result.calculation_provenance} source={source} stored={run.save.kind === "saved"} />
                 )}
@@ -753,6 +759,7 @@ function SnapshotCard({ query, invalid, onClose, onUseInputs, onCreateVariant }:
         <Row k="Duration (months)" v={it.duration_months ?? "—"}/>
         <Row k="Saved" v={formatSavedAt(it)}/>
       </div>
+      <ProjectPoints row={it} />
       {it.risk_advice_conflict === true && (
         <p role="alert" className="ev-snapshot-error">
           Stored risk and recommendation disagree. Review this assessment before using it.

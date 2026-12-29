@@ -654,3 +654,37 @@ def test_comparison_note_migration_preserves_existing_variant_and_snapshot():
                                       {"schema_version": 1, "variant_of": {"evaluation_id": 801}}, None)
         finally:
             engine.dispose()
+
+@pytest.mark.parametrize("a_budget,b_budget,a_co2,b_co2,expected,notice", [
+    (50_000, 150_000, 150, 150, ("42.08", "63.26", "+21.18"),
+     "Budget changed. Both projects report 150 tCO2e/year of CO2 reduction."),
+    (150_000, 150_000, 500, 1000, ("80.20", "80.20", "0.00"),
+     "The formula caps CO2 reduction at 500 tCO2e/year. Both inputs count as 500."),
+    (150_000, 150_000, 450, 1000, ("77.78", "80.20", "+2.42"),
+     "The formula caps CO2 reduction at 500 tCO2e/year. Original counts as 450, variant as 500."),
+    (150_000, 150_000, 1000, 450, ("80.20", "77.78", "-2.42"),
+     "The formula caps CO2 reduction at 500 tCO2e/year. Original counts as 500, variant as 450."),
+])
+def test_saved_project_limits_agree_in_history_and_pdf(
+    client, make_account, a_budget, b_budget, a_co2, b_co2, expected, notice,
+):
+    owner = make_account(prefix="formula-pair")
+    base = {**PROJECT, "social_impact": 7}
+    original = save(client, owner, payload={**base, "budget": a_budget, "co2_reduction": a_co2})
+    variant = save(client, owner, source=original.json()["evaluation_id"],
+                   payload={**base, "budget": b_budget, "co2_reduction": b_co2})
+    assert original.status_code == variant.status_code == 201
+    url = f"/api/v1/history/{variant.json()['evaluation_id']}/comparison"
+    headers = bearer(owner.username)
+    evidence = client.get(url, headers=headers).json()["evidence"]
+    score = evidence["scores"][0]
+    assert (score["original"], score["variant"], score["change"]) == expected
+    assert notice in evidence["review_points"]
+    brief = client.get(url + ".pdf", headers=headers)
+    assert brief.status_code == 200
+    pages = PdfReader(BytesIO(brief.content)).pages
+    assert len(pages) == 1
+    text = " ".join(pages[0].extract_text().split())
+    assert notice in text and "Approx. pts" in text
+    assert f"Change: {expected[2]} points" in text
+    assert "Probability estimates are unvalidated" in text

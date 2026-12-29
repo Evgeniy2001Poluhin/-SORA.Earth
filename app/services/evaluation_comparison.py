@@ -5,7 +5,7 @@ from math import isfinite
 
 from app.schemas import ComparisonEvidence, ComparisonInput, ComparisonScore
 from app.services.evaluation_provenance import (
-    MACRO_INPUT_UNITS, display_input_value, is_macro_v1, is_project_v1,
+    MACRO_INPUT_UNITS, display_input_value, format_project_number, is_macro_v1, is_project_v1,
 )
 
 _PROJECT_INPUTS = {
@@ -317,6 +317,35 @@ def _reference_evidence(original, variant, *, same_method):
     return changes, points, warnings
 
 
+def _project_input_notice(original, variant, left, right, excluded):
+    """Describe reported effects only if both records support the comparison."""
+    def value(row, inputs, key):
+        raw, unit = inputs.get(key, (None, None))
+        stored = getattr(row, key, None)
+        if (key in excluded or unit != _PROJECT_INPUTS[key][1] or not _number(raw)
+                or raw < 0 or not _number(stored) or raw != stored):
+            return None
+        return raw
+
+    a = value(original, left, "co2_reduction")
+    b = value(variant, right, "co2_reduction")
+    if a is None or b is None:
+        return None
+    if a != b and max(a, b) > 500:
+        limit = "The formula caps CO2 reduction at 500 tCO2e/year. "
+        if min(a, b) >= 500:
+            return limit + "Both inputs count as 500."
+        original_used = format_project_number(min(a, 500))
+        variant_used = format_project_number(min(b, 500))
+        return limit + f"Original counts as {original_used}, variant as {variant_used}."
+    first = value(original, left, "budget")
+    second = value(variant, right, "budget")
+    if a == b and first is not None and second is not None and first != second:
+        amount = _input_text(left["co2_reduction"])
+        return f"Budget changed. Both projects report {amount} of CO2 reduction."
+    return None
+
+
 def comparison_evidence(original, variant) -> ComparisonEvidence:
     a_method, b_method = _method_key(original), _method_key(variant)
     same_method = a_method is not None and a_method == b_method
@@ -344,6 +373,10 @@ def comparison_evidence(original, variant) -> ComparisonEvidence:
         original, variant,
         same_method=same_method,
     )
+    if same_method and is_project_v1(original.calculation_provenance):
+        notice = _project_input_notice(original, variant, left, right, excluded)
+        if notice:
+            review_points.append(notice)
     # The one-page brief shows only the first three checks. Name both affected
     # sides and any ambiguous evidence before method or reference differences.
     risk_checks = [

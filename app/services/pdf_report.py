@@ -58,7 +58,7 @@ def render_project_preview(project, esg, context, model_version, average) -> byt
     """Render the caller's fresh calculation, without writing a project file to disk."""
     from html import escape
     from pathlib import Path
-    from app.services.evaluation_provenance import format_project_number
+    from app.services.evaluation_provenance import format_project_number, points_caption, project_points
     from matplotlib import get_data_path
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
@@ -95,6 +95,12 @@ def render_project_preview(project, esg, context, model_version, average) -> byt
     data = {item["name"]: item for item in context["calculation_values"]}
     duration = data["duration_factor"]["value"]
     weights = context["weights"]
+    points = None
+    if (context["methodology_id"] == "sora-esg-project-v1"
+            and context.get("calculation_kind") == "project_formula_with_experimental_model"):
+        points = project_points(weights, duration, [
+            esg["environment_score"], esg["social_score"], esg["economic_score"]
+        ], esg["total_score"], months=project.duration_months)
     country = project.region if project.region and project.region != "Europe" else "Country unspecified"
     category = project.category if "category" in project.model_fields_set else None
     story = [
@@ -128,6 +134,7 @@ def render_project_preview(project, esg, context, model_version, average) -> byt
         )),
         paragraph(f"The weighted sum is multiplied by {duration} for duration. "
                   "Components are rounded for display. The estimate is separate from the score.", 9),
+        *([paragraph(points_caption(points), 9)] if points else []),
         paragraph(f"Method: {context['methodology_id']}    /    Benchmark: {context['benchmark_country']}", 9),
         heading("Points to review"),
     ])

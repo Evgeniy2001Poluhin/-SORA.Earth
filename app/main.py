@@ -731,7 +731,8 @@ def _project_scores(project, region_name: str, calculation_context_out=None):
         RETRIEVED = None
         SOURCES = {}
 
-    duration_factor = 0.9 if project.duration_months > 48 else (0.95 if project.duration_months > 36 else 1.0)
+    from app.services.evaluation_provenance import project_duration_factor
+    duration_factor = project_duration_factor(project.duration_months)
 
     if calculation_context_out is not None:
         from app.services.evaluation_provenance import CO2_PER_PERSON_YEAR_UNIT
@@ -810,7 +811,7 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
     the prediction -- not re-read afterwards, when a reload may have replaced it.
     Scenario comparisons can pass one model_snapshot for all their probabilities.
     """
-    from app.services.evaluation_provenance import format_project_number
+    from app.services.evaluation_provenance import format_project_number, project_duration_factor
 
     total, (score_env, score_soc, score_eco), cb, rf = _project_scores(
         project, region_name, calculation_context_out
@@ -866,7 +867,7 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
             country_name = getattr(project, "region", None) or "this country"
             recommendations.append(f"A Strong social rating (70) is out of reach in {country_name}: at the maximum social impact of 10 the score is {s_soc_max * 100:.1f}, limited by the country's HDI")
 
-    # Budget advice: find smallest multiple of $1,000 above current that reaches >= 0.7, up to 1e12
+    # Show the formula threshold without recommending extra spending.
     if score_eco < 0.7:
         target_budget = None
         # Start from current budget rounded up to next $1,000
@@ -889,7 +890,11 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
             # Verify the target
             _, _, s_eco_verify = _esg_components(target_budget, project.co2_reduction, project.social_impact, cb, rf)
             if s_eco_verify >= 0.7:
-                recommendations.append(f"Increase budget from ${format_project_number(project.budget)} to ${target_budget:,.0f}+ to reach a Strong economic rating")
+                recommendations.append(
+                    f"Budget ${format_project_number(project.budget)}. On a $1,000 grid, "
+                    f"${target_budget:,.0f} is the first budget scoring at least 70/100 on the economic component. "
+                    "This measures spending scale. Assess cost per unit of benefit separately."
+                )
             else:
                 # Should not happen, but fall back to unreachable
                 country_name = getattr(project, "region", None) or "this country"
@@ -901,8 +906,16 @@ def calculate_esg(project, region_name: str = "Europe", provenance_out=None,
 
     # Scores below 50 trigger extra advice. The High risk threshold is 40.
     risk_level = "Low" if total >= 75 and success_prob >= 70 else ("Medium" if total >= 40 else "High")
+    if project.co2_reduction >= 500:
+        recommendations.append(
+            "The formula caps the CO2 input at 500 t/yr. "
+            "Compare the actual tonnes saved separately."
+        )
     if project.duration_months > 36:
-        recommendations.append(f"Duration of {project.duration_months} months applies a penalty. Consider splitting into phases under 36 months")
+        recommendations.append(
+            f"At {project.duration_months} months the formula reduces the weighted score by "
+            f"{1 - project_duration_factor(project.duration_months):.0%}. Check the timeline against the project plan."
+        )
     elif project.duration_months < 6:
         recommendations.append("Very short timeline may limit impact. Consider extending to 6-12 months")
     if total < 50:

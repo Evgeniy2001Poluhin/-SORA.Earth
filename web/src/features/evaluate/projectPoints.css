@@ -1,0 +1,23 @@
+.project-points {
+  margin-block: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border, #636a7080);
+  border-radius: 12px;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.project-points summary { cursor: pointer; font-weight: 600; }
+.project-points summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.project-points p { margin: 10px 0 0; }
+.project-points ul { list-style: none; padding: 0; margin: 10px 0; }
+.project-points li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding-block: 5px;
+  border-bottom: 1px solid var(--border, #636a7080);
+}
+.project-points li strong { font-variant-numeric: tabular-nums; white-space: nowrap; }

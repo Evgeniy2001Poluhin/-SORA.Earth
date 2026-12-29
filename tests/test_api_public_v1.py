@@ -171,7 +171,12 @@ def test_report_pdf_generation(client):
         assert "France" in text
         assert "unvalidated" in text.lower()
         assert "Category unspecified" in text
-        assert "Increase budget from $12,345.25 to" in text
+        advice = next(line for line in card["recommendations"] if line.startswith("Budget $12,345.25."))
+        assert advice in " ".join(text.split())
+        assert "cost per unit of benefit" in advice
+        assert "Increase budget" not in text
+        assert "Approximate points after duration adjustment" in text
+        assert "Check cost effectiveness separately." in " ".join(text.split())
         assert card["risk_level"] in text
         assert f"{card['total_score']}/100" in text
         assert f"{card['success_probability']:.2f}%" in text

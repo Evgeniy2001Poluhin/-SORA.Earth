@@ -359,3 +359,38 @@ describe("comparison run consistency",()=>{
   expect(requests[2].body.budget_usd).toBe(250000);expect(container.querySelector(".cmp-diff")).not.toBeNull();
  });
 });
+
+it.each([450, 500])("explains the cap when A saves %i tonnes and B exceeds it", async amount => {
+  const requests = pending();
+  renderWithQuery(<ComparePage/>);
+  await finish(requests);
+  await difference();
+  expect(screen.queryByText("How the score adds up")).toBeNull();
+  const inputs = screen.getAllByLabelText("CO2 (t/yr)");
+  fireEvent.change(inputs[0], { target: { value: String(amount) } });
+  fireEvent.change(inputs[1], { target: { value: "1000" } });
+  fireEvent.click(screen.getByRole("button", {name: "Run both"}));
+  await waitFor(() => expect(requests.length).toBe(4));
+  const result = {...answer(60), calculation_provenance:{
+    schema_version:1, methodology:{id:"sora-esg-project-v1",calculation_kind:"project_formula_with_experimental_model",
+      weights:{environment:.4,social:.3,economic:.3}},
+    calculation_values:[{name:"duration_factor",value:1,unit:"multiplier",source:"SORA.Earth methodology",status:"known"}],
+  }};
+  await act(async () => {
+    for (const r of requests.slice(2)) r.resolve(json({
+      ...result, calculation_provenance: {
+        ...result.calculation_provenance,
+        inputs: [{name: "duration_months", value: r.body.project_duration_months, unit: "months"}],
+      },
+    }));
+  });
+  const note = await screen.findByRole("group", {name:"Submitted project inputs"});
+  expect(note).toHaveTextContent(`${amount} → 1,000 t/yr`);
+  expect(note).toHaveTextContent("caps the CO₂ input");
+  expect(note).toHaveTextContent(`Values used (A → B) ${amount} → 500 t/yr`);
+  expect(note).toHaveTextContent("A larger budget");
+  expect(screen.getAllByText("How the score adds up")).toHaveLength(2);
+  fireEvent.change(inputs[0], { target: { value: "200" } });
+  expect(screen.queryByRole("group", {name:"Submitted project inputs"})).toBeNull();
+  expect(screen.getAllByText("How the score adds up")).toHaveLength(1);
+});
