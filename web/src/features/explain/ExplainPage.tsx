@@ -3,6 +3,8 @@ import { useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { immediateCalculationOptions, OfflineCalculationError } from "@/app/queryClient";
 import { ReadTimeoutError, withReadDeadline } from "@/api/client";
+import { probabilityText, effectText } from "./explanationNumbers";
+import { ForestWaterfall, OutputArrow } from "./ForestWaterfall";
 import { explainApi } from "@/api/endpoints/explain";
 import type { ExplainLocalContribution, ExplainLocalRequest } from "@/api/types";
 import { PROJECT_NUMBERS } from "@/lib/projectNumbers";
@@ -36,24 +38,6 @@ const PRESET_KEYS: PresetKey[] = ["WEAK", "MED", "BIG"];
 /** The SHAP value, or null when the server sent none: a missing value is unknown, never 0. */
 const shapOf = (c: ExplainLocalContribution): number | null =>
   typeof c.shap_value === "number" && Number.isFinite(c.shap_value) ? c.shap_value : null;
-
-// Retain the sign of a small effect, and reserve 0.000 for a genuine zero.
-const detailed = new Intl.NumberFormat("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 6, useGrouping: false });
-
-function probabilityText(value: number, other: number) {
-  if (value > 0 && value < 0.000001) return "<0.000001";
-  if (value < 1 && value > 0.999999) return ">0.999999";
-  const close = other !== value && other.toFixed(3) === value.toFixed(3);
-  return close || value < 0.001 || value > 0.999 ? detailed.format(value) : value.toFixed(3);
-}
-
-function effectText(value: number) {
-  if (value === 0) return "0.000";
-  const magnitude = Math.abs(value);
-  const number = magnitude < 0.000001 ? magnitude.toExponential(1)
-    : magnitude < 0.001 ? detailed.format(magnitude) : magnitude.toFixed(3);
-  return (value > 0 ? "+" : "-") + number;
-}
 
 function effectColor(value: number | null) {
   return value == null || value === 0 ? "var(--muted)" : value > 0 ? "var(--planet)" : "var(--coral)";
@@ -144,10 +128,10 @@ export function ExplainPage() {
       controller.signal.throwIfAborted();
       session.assertCurrent(epoch);
       const t0 = performance.now();
-      const [j, blob] = await withReadDeadline(controller.signal, "Explanation timed out.", signal =>
-        Promise.all([explainApi.local(inputs, signal), explainApi.waterfallBlob(inputs, signal)]));
+      const [j, forest] = await withReadDeadline(controller.signal, "Explanation timed out.", signal =>
+        Promise.all([explainApi.local(inputs, signal), explainApi.waterfall(inputs, signal)]));
       session.assertCurrent(epoch);
-      return { j, blob, ms: performance.now() - t0, epoch };
+      return { j, forest, ms: performance.now() - t0, epoch };
     },
     onSettled: (_, error, { controller }) => {
       // Promise.all rejects on the first failure. Stop its sibling too.
@@ -181,11 +165,11 @@ export function ExplainPage() {
   const maxAbs = Math.max(1e-9, ...contribs.map((c) => Math.abs(shapOf(c) ?? 0)));
 
   return (
-    <div className="card-body" style={{ padding: 32 }}>
+    <div className="card-body explain-page">
       <div className="eyebrow" style={{ marginBottom: 8 }}>Explainability / SHAP Lab</div>
       <h1 className="display" style={{ fontSize: 36, margin: "0 0 8px" }}>Why this prediction?</h1>
       <p style={{ color: "var(--muted)", fontSize: 14, marginBottom: 28 }}>
-        The waterfall explains the random forest. The numbers and contributions explain Ensemble v2
+        The waterfall explains the random forest. The summary and top contributions explain Ensemble v2
         with fixed defaults of Solar Energy and Europe. These models can disagree.
         Both estimates are unvalidated for real project outcomes.
       </p>
@@ -220,23 +204,32 @@ export function ExplainPage() {
           : "Explanation unavailable. Check your inputs and try again."}</p>
       )}
 
-      {json && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))", gap: 16, marginTop: 28, marginBottom: 24 }}>
-          <div className="kpi"><div className="kpi-lbl">Ensemble v2 probability (0–1)</div><div className="kpi-val tabular">{probabilityText(json.prediction, json.base_value)}</div></div>
-          <div className="kpi"><div className="kpi-lbl">Ensemble v2 baseline</div><div className="kpi-val tabular">{probabilityText(json.base_value, json.prediction)}</div></div>
-          <div className="kpi"><div className="kpi-lbl">Change from baseline</div><div className="kpi-val tabular" style={{ color: effectColor(change) }}>{change === null ? "—" : effectText(change)}</div></div>
-        </div>
-      )}
-
       <div className="explain-grid">
         <div className="explain-img-wrap">
           <div id="forest-heading" className="eyebrow" style={{ marginBottom: 8 }}>Random forest · SHAP waterfall</div>
-          {result ? <WaterfallImage blob={result.blob} /> : <div className="placeholder">Click a preset or fill the form</div>}
+          {!result ? <div className="placeholder">Click a preset or fill the form</div>
+            : result.forest instanceof Blob ? <WaterfallImage blob={result.forest} />
+            : <ForestWaterfall data={result.forest} />}
         </div>
-        <div>
+        <div className="explain-ensemble">
           <div className="eyebrow" style={{ marginBottom: 8 }}>Ensemble v2 · Top contributions</div>
-          {json && <p className="muted">The baseline uses simulated values from training statistics.
-            Each bar shows the size of one contribution relative to the largest shown. A dash means unknown. Zero means no contribution.</p>}
+          {json && (
+            <div className="ensemble-summary">
+              <div className="kpi">
+                <div className="kpi-lbl">Ensemble v2 baseline</div>
+                <div className="kpi-val tabular">{probabilityText(json.base_value, json.prediction)}</div>
+              </div>
+              <OutputArrow />
+              <div className="kpi">
+                <div className="kpi-lbl">Ensemble v2 probability (0–1)</div>
+                <div className="kpi-val tabular">{probabilityText(json.prediction, json.base_value)}</div>
+              </div>
+              <div className="kpi">
+                <div className="kpi-lbl">Change from baseline</div>
+                <div className="kpi-val tabular" style={{ color: effectColor(change) }}>{change === null ? "—" : effectText(change)}</div>
+              </div>
+            </div>
+          )}
           {contribs.length === 0 ? (
             <div className="placeholder small">No data yet</div>
           ) : (
@@ -262,6 +255,8 @@ export function ExplainPage() {
               })}
             </div>
           )}
+          {json && <p className="wf-note">The baseline uses simulated values from training statistics.
+            Each bar is scaled to the largest contribution shown. A dash means unknown. Zero means no contribution.</p>}
         </div>
       </div>
     </div>

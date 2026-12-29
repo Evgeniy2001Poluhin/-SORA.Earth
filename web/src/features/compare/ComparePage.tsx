@@ -187,8 +187,17 @@ export function ComparePage() {
   const renderColumn = (side: Side, S: ReturnType<typeof useSide>, title: string) => (
     <section aria-label={`Project ${side}`} className={"card cmp-col" + (winnerSide === side ? " col-winner" : "")}>
       <header className="cmp-col-head">
-        <span className="eyebrow">{title}</span>
-        <input aria-label={`Project ${side} name`} className="cmp-name" value={S.form.project_name} onChange={e => S.setForm({ ...S.form, project_name: e.target.value })} />
+        <label className="cmp-identity">
+          <span className="eyebrow">{title}</span>
+          <input aria-label={`Project ${side} name`} className="cmp-name" placeholder="Name your project"
+            value={S.form.project_name} onChange={e => S.setForm({ ...S.form, project_name: e.target.value })} />
+          <span className="cmp-pencil" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 5l4 4M4 20l4.8-1L20 7.8a2.8 2.8 0 0 0-4-4L4.9 15z" />
+            </svg>
+          </span>
+        </label>
       </header>
       <PresetRow active={S.active} onPick={(b, id) => { S.setForm(b); S.setActive(id); }} />
       <div className="cmp-fields">

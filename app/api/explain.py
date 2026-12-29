@@ -9,8 +9,8 @@ from typing import Optional
 
 import numpy as np
 import shap
-from fastapi import APIRouter, Depends, HTTPException, Response
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.api.evaluate import MetricProject, NO_STORE, _require_project_model
 from app.auth import UserInfo, optional_auth
@@ -141,11 +141,29 @@ def explain_prediction(project: MetricProject, response: Response):
     }
 
 
+WATERFALL_JSON = "application/vnd.sora.waterfall+json"
+
+
 @router.post("/predict/explain/waterfall")
-def explain_waterfall(project: MetricProject, caller: Optional[UserInfo] = Depends(optional_auth)):
+def explain_waterfall(project: MetricProject, caller: Optional[UserInfo] = Depends(optional_auth),
+                      accept: Optional[str] = Header(default=None)):
+    """PNG by default. The SPA explicitly requests the full-precision values behind it."""
+    result = verified_explanation(project)
+    if accept == WATERFALL_JSON:
+        # Keep the nine effects, their model-space values and both endpoints
+        # from a single validated inference. All are on the 0–1 output scale.
+        return JSONResponse({
+            "model_identity": result.identity,
+            "base_value": result.base,
+            "probability": result.probability,
+            "features": [
+                {"name": name, "value": float(value), "shap_value": float(effect)}
+                for name, value, effect in zip(result.names, result.values, result.effects, strict=True)
+            ],
+        }, media_type=WATERFALL_JSON, headers={**NO_STORE, "Vary": "Accept"})
+
     from app.pyplot_lock import exclusive_pyplot
 
-    result = verified_explanation(project)
     # A signed-in caller neither reads nor populates the anonymous PNG cache.
     # The same project can have different scaled values, effects or base after
     # a reload or quarter boundary. Key by the actual inputs to the plot.
